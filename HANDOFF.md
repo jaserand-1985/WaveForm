@@ -53,6 +53,25 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   zoom on kicks; Cubes has 0. The drop's zoom (`punch_impact`) is unchanged. Its speed on a kick was up to 2.7x its
   median, now 1.3x (the flow's own). `qa` on Break The Sky passes (flash 2, jump 11.9, drop/x 1.49).
 
+- 0.1.0.53: responsiveness (the owner: "work on responsiveness and optimization on this project, anything that isn't a
+  full render", "we do not want to introduce any bugs"). Every change gives the same bytes as before, checked against
+  HEAD's code side by side (scratch engine folders): `cover.backdrop`/`recolor`/`enlarge` on all 40 covers, the analysis
+  on 7 songs x 4-5 drop lists, every engine command's answers and 26 stills. `cover`: the 8-bit decode from a table,
+  `_in_gamut` works again only on the colours still off screen, the min/max filters in numpy, backdrop and recolor in
+  bands of rows on threads (`_by_rows`), `dress(memo=)` kept per song by `preview.dress` (LRU 16; uploads skipped when
+  the engine holds that picture). `analyze_pcm` = `listen` (Heard: all but the drops) + `with_drops`/`drop_part`, and
+  `_fine_curves` makes its long FFT once. `preview.features` keeps `heard-<key>.pkl` (the song, once) and
+  `drops-<key>.pkl` (each drop list, small); the old whole files are still read; files read are touched, and analyses
+  unused for 60 days (and stale .tmp) go (`_prune`): the old layout added 50 MB per drop list, never deleted (1.7 GB in
+  the installed copy). A fresh analysis returns the float16 PCM a cached one has: a song's stills no longer depend on
+  whether its analysis was just made. `_CACHE_V` stays: nothing computes differently. `api`: `_world` imports nothing
+  heavy (audio, drops 0.6 -> 0.2 s), covers and the first `info`'s ffprobes on 6 threads, colors reads the cached cover,
+  and `stills`: the app's picture lane keeps one process per song (`engine.rs` StillServer; it ends on another song,
+  stop_stills, 90 s with nothing asked, or a failure; config, the song file, its analysis key and the shaders are
+  checked each batch). Measured here (the app in screenshot mode, own LOCALAPPDATA): a song's Pick gallery 60 -> 8 s
+  (77 -> 21 s with its first analysis), Default 45 -> 4.5 s, a second batch of a song 0.3 s, a batch after a drop
+  change 43 -> 3 s, info cold 4.6 -> 2.0 s, covers cold 9.7 -> 2.8 s. Checks: selftest, `drop_score` 71 of 76 (as
+  before), acceptance, api_test (now with the lane), cargo test, `the_picture_lane_keeps_its_process_for_the_song`.
 - 0.1.0.52: encoding on the graphics card ("let's add this as an option in settings GPU transcoding. I just want to
   make sure that the four quality presets have the same or better quality than the CPU encoding", "make sure it supports
   Nvidia and Intel gpus"). Settings, Encoding: `video.encoder` cpu|gpu. `stviz/encode.py`: GPU_ENCODERS (h264_nvenc,

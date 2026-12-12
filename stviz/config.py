@@ -14,6 +14,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+EXTS = (".flac", ".m4a", ".mp3", ".mp4", ".wav")                 # the song files read (a songs folder, songs added)
 
 # Keys added after config.toml was first written, with the value that changes nothing.
 DEFAULTS = {

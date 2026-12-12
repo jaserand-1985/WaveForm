@@ -48,6 +48,16 @@ def oklab(rgb) -> np.ndarray:
     return np.cbrt(np.asarray(rgb, np.float64) @ _M1.T) @ _M2.T
 
 
+# An 8-bit code as linear light, (code / 255) ** 2.2, worked out once for each of the 256 codes: a picture is looked up
+# in it (_decode) instead of raising millions of pixels to a power. The same numbers.
+_DECODE = (np.arange(256, dtype=np.float64) / 255) ** 2.2
+
+
+def _decode(img: Image.Image) -> np.ndarray:
+    """An RGB picture as linear rgb (h, w, 3) float64: (np.asarray(img, np.float64) / 255) ** 2.2."""
+    return _DECODE[np.asarray(img)]
+
+
 def linear(lab) -> np.ndarray:
     """Oklab (..., 3) -> linear rgb (..., 3), not clipped"""
     return (np.asarray(lab, np.float64) @ _M2I.T) ** 3 @ _M1I.T
@@ -92,14 +102,32 @@ def enlarge(sq: Image.Image, side: int = 2560) -> Image.Image:
         up = img.resize((n, n), Image.Resampling.LANCZOS)
         r = 0.62 * k                                              # about one source pixel
         w = 2 * int(np.ceil(r)) + 1
-        a = np.asarray(up, np.float32)
-        lo = np.asarray(up.filter(ImageFilter.MinFilter(w)), np.float32)
-        hi = np.asarray(up.filter(ImageFilter.MaxFilter(w)), np.float32)
-        t = np.clip(((hi - lo).max(axis=2, keepdims=True) - 14.0) / 40.0, 0.0, 1.0)
+        px = np.asarray(up)
+        a = px.astype(np.float32)
+        lo8, hi8 = _rank(px, w, np.minimum), _rank(px, w, np.maximum)
+        lo, hi = lo8.astype(np.float32), hi8.astype(np.float32)
+        span = hi8 - lo8                                          # the widest of the three channels' spreads
+        t = np.clip((np.maximum(np.maximum(span[..., 0], span[..., 1]), span[..., 2])[..., None].astype(np.float32) - 14.0) / 40.0, 0.0, 1.0)
         edge = t * t * (3.0 - 2.0 * t)                            # 0 in flat areas and soft gradients, 1 on real edges
         out = a + 1.5 * edge * (a - np.asarray(up.filter(ImageFilter.GaussianBlur(r)), np.float32))
-        img = Image.fromarray(np.clip(np.clip(out, lo, hi), 0, 255).astype(np.uint8))
+        img = Image.fromarray(np.clip(out, lo, hi).astype(np.uint8))   # lo and hi are 0..255 already
     return img
+
+
+def _rank(px: np.ndarray, w: int, pick) -> np.ndarray:
+    """PIL's MinFilter(w) (pick np.minimum) or MaxFilter(w) (np.maximum) of an (h, w, 3) uint8 picture, the same numbers
+    a tenth of the time: a row then a column at a time (exact for a minimum or a maximum), the edge pixels repeated
+    outward as PIL's filter does (Image.expand)."""
+    m = w // 2
+    p = np.pad(px, ((m, m), (m, m), (0, 0)), mode="edge")
+    h, wd = px.shape[:2]
+    rows = p[:, :wd]
+    for k in range(1, w):
+        rows = pick(rows, p[:, k:k + wd])
+    out = rows[:h]
+    for k in range(1, w):
+        out = pick(out, rows[k:k + h])
+    return out
 
 
 def sprite(img: Image.Image, diameter_px: int, rim: float = 0.3) -> Image.Image:
@@ -203,11 +231,7 @@ def emblem(own: str | None = None) -> Image.Image:
     A round one's own edge is the edge of the picture; a transparent one stands on black. own: the chosen picture as
     the render's settings say (a queued song keeps the one chosen with it); None: as config.toml and user.json say."""
     if own is None:
-        from . import config
-        try:
-            own = str(config.load()["look"].get("badge") or "")
-        except (OSError, ValueError):
-            own = ""
+        own = _settings_badge()
     for path in ([Path(os.path.expanduser(own))] if own else []) + [ROOT / "assets" / "badge.png"]:
         try:
             img = Image.open(path)
@@ -225,6 +249,15 @@ def emblem(own: str | None = None) -> Image.Image:
     raise OSError(f"no badge: {ROOT / 'assets' / 'badge.png'} is missing")
 
 
+def _settings_badge() -> str:
+    """The picture Settings chose for the Default looks' disc (config [look] badge); "" for WaveForm's own."""
+    from . import config
+    try:
+        return str(config.load()["look"].get("badge") or "")
+    except (OSError, ValueError):
+        return ""
+
+
 def emblem_palette() -> list[str]:
     """The channel's own five colours, at the house lightness and chroma like every palette: the
     emblem's violet as the primary, its cyan as the bright second and the hot accent, over its
@@ -234,14 +267,26 @@ def emblem_palette() -> list[str]:
 
 
 def _in_gamut(L, C, H):
-    """Oklab L, C, H arrays -> linear rgb, each colour's chroma taken down until it fits on screen."""
-    C = C.copy()
-    for _ in range(24):
-        lin = linear(np.stack([L, C * np.cos(H), C * np.sin(H)], -1))
-        bad = (lin.min(-1) < -1e-4) | (lin.max(-1) > 1.0 + 1e-4)
+    """Oklab L, C, H arrays -> linear rgb, each colour's chroma taken down until it fits on screen (a tenth less at a
+    time, 24 tries at most). After the first try only the colours still off the screen are worked out again: the
+    others' chroma does not change, so neither does their colour."""
+    cos, sin = np.cos(H), np.sin(H)
+    lin = linear(np.stack([L, C * cos, C * sin], -1))
+    flat = lin.reshape(-1, 3)
+    L, cos, sin = np.ravel(L), np.ravel(cos), np.ravel(sin)
+    C = np.ravel(C).copy()
+    todo, sub = np.arange(len(C)), flat
+    for _ in range(23):
+        lo = np.minimum(np.minimum(sub[:, 0], sub[:, 1]), sub[:, 2])
+        hi = np.maximum(np.maximum(sub[:, 0], sub[:, 1]), sub[:, 2])
+        bad = (lo < -1e-4) | (hi > 1.0 + 1e-4)
         if not bad.any():
             break
-        C[bad] *= 0.9
+        todo = todo[bad]
+        C[todo] *= 0.9
+        c = C[todo]
+        sub = linear(np.stack([L[todo], c * cos[todo], c * sin[todo]], -1))
+        flat[todo] = sub
     return np.clip(lin, 0.0, 1.0)
 
 
@@ -256,15 +301,18 @@ def recolor(img: Image.Image, like: Image.Image, hv: tuple | None = None) -> Ima
     there is chroma. hv: hues() given (palette_hues(): a song's own colours), in place of the cover's."""
     hp, hs, _, vivid = hv if hv is not None else hues(like)
     d = float(_turn(hs - hp))
-    lab = oklab((np.asarray(img.convert("RGB"), np.float64) / 255) ** 2.2)
-    L, C, H = lab[..., 0], np.hypot(lab[..., 1], lab[..., 2]), np.arctan2(lab[..., 2], lab[..., 1])
-    t = np.clip(_turn(H - np.radians(_EM_CYAN)) / np.radians(_EM_VIOLET - _EM_CYAN), -0.3, 1.3)   # 0 at the cyan end, 1 at the violet
-    if abs(d) > 1e-6:
-        H2 = hp + (1.0 - t) * float(np.clip(d, -np.radians(100.0), np.radians(100.0)))
-    else:
-        H2 = hp + (t - 0.5) * np.radians(40.0)
-    lin = _in_gamut(L, C * (0.25 + 0.75 * vivid), H2)
-    return Image.fromarray((lin ** (1 / 2.2) * 255 + 0.5).astype(np.uint8), "RGB")
+
+    def rows(px: np.ndarray) -> np.ndarray:
+        lab = oklab(_decode(px))
+        L, C, H = lab[..., 0], np.hypot(lab[..., 1], lab[..., 2]), np.arctan2(lab[..., 2], lab[..., 1])
+        t = np.clip(_turn(H - np.radians(_EM_CYAN)) / np.radians(_EM_VIOLET - _EM_CYAN), -0.3, 1.3)   # 0 at the cyan end, 1 at the violet
+        if abs(d) > 1e-6:
+            H2 = hp + (1.0 - t) * float(np.clip(d, -np.radians(100.0), np.radians(100.0)))
+        else:
+            H2 = hp + (t - 0.5) * np.radians(40.0)
+        lin = _in_gamut(L, C * (0.25 + 0.75 * vivid), H2)
+        return (lin ** (1 / 2.2) * 255 + 0.5).astype(np.uint8)
+    return Image.fromarray(_by_rows(rows, np.asarray(img.convert("RGB"))), "RGB")
 
 
 def backdrop(img: Image.Image, colors: list[str], strength: float, size=(1920, 1080)) -> Image.Image:
@@ -280,14 +328,29 @@ def backdrop(img: Image.Image, colors: list[str], strength: float, size=(1920, 1
     k = max(size[0] / img.width, size[1] / img.height)
     img = img.resize((max(size[0], round(img.width * k)), max(size[1], round(img.height * k))), Image.Resampling.LANCZOS)
     x, y = (img.width - size[0]) // 2, (img.height - size[1]) // 2
-    lab = oklab((np.asarray(img.crop((x, y, x + size[0], y + size[1])), np.float64) / 255) ** 2.2)
     stops = oklab((np.array([[int(h[i:i + 2], 16) for i in (1, 3, 5)] for h in colors], np.float64) / 255) ** 2.2)
-    L = lab[..., 0]
-    lab[..., 1] += strength * (np.interp(L, stops[:, 0], stops[:, 1]) - lab[..., 1])   # toward the palette's colour at this lightness
-    lab[..., 2] += strength * (np.interp(L, stops[:, 0], stops[:, 2]) - lab[..., 2])
-    C, H = np.hypot(lab[..., 1], lab[..., 2]), np.arctan2(lab[..., 2], lab[..., 1])
-    C *= 1.0 - 0.4 * strength                                       # a palette stop is more vivid than a backdrop should be
-    return Image.fromarray((_in_gamut(L, C, H) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8), "RGB")
+
+    def rows(px: np.ndarray) -> np.ndarray:
+        lab = oklab(_decode(px))
+        L = lab[..., 0]
+        lab[..., 1] += strength * (np.interp(L, stops[:, 0], stops[:, 1]) - lab[..., 1])   # toward the palette's colour at this lightness
+        lab[..., 2] += strength * (np.interp(L, stops[:, 0], stops[:, 2]) - lab[..., 2])
+        C, H = np.hypot(lab[..., 1], lab[..., 2]), np.arctan2(lab[..., 2], lab[..., 1])
+        C *= 1.0 - 0.4 * strength                                   # a palette stop is more vivid than a backdrop should be
+        return (_in_gamut(L, C, H) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8)
+    return Image.fromarray(_by_rows(rows, np.asarray(img.crop((x, y, x + size[0], y + size[1])))), "RGB")
+
+
+def _by_rows(fn, px: np.ndarray) -> np.ndarray:
+    """fn(px) for an (h, w, 3) picture, worked out in bands of rows on several threads at once (numpy lets go of the
+    interpreter while it works on arrays): each pixel's arithmetic is its own, so the picture is the same as in one go,
+    in about a third of the time (half the processors, at most 8 threads)."""
+    n = max(1, min(8, (os.cpu_count() or 1) // 2, len(px) // 64))
+    if n == 1:
+        return fn(px)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=n) as pool:
+        return np.concatenate(list(pool.map(fn, np.array_split(px, n))))
 
 
 def colors(art: Image.Image, palette_name: str) -> list[str] | None:
@@ -296,8 +359,11 @@ def colors(art: Image.Image, palette_name: str) -> list[str] | None:
     return palette(art) if palette_name == "cover" else emblem_palette() if palette_name == "emblem" else None
 
 
+MEMO_SIZE = 16          # pictures dress() keeps in a memo (a cover's backdrops, badges and sprites)
+
+
 def dress(art: Image.Image, meta: dict, palette_name: str, px: int, pal_colors: list[str] | None = None, badge: str | None = None,
-          tuned: bool = False, disc: str | None = None):
+          tuned: bool = False, disc: str | None = None, memo: dict | None = None):
     """What a world gets of a song's cover: (the picture behind u_art, the disc's sprite `px` across).
     Every world but one: the cover's square, enlarged, and the cover in the disc. The channel look
     (meta "disc_art": "emblem"): the cover as backdrop() and the emblem in the disc, in the cover's
@@ -305,18 +371,39 @@ def dress(art: Image.Image, meta: dict, palette_name: str, px: int, pal_colors: 
     pal_colors: the look's five colours as hex (colors(), or the named palette's). badge: emblem()'s own.
     tuned: pal_colors are the song's own colours (look_colors()): the emblem takes them, whatever their source.
     disc: the song's own choice for the middle of the channel look (its tuning's "badge"): "cover" its cover, as it is;
-    "waveform" WaveForm's badge; else a picture's path, in place of Settings' badge. None: Settings'."""
+    "waveform" WaveForm's badge; else a picture's path, in place of Settings' badge. None: Settings'.
+    memo: a dict kept with this cover (art) by a caller that dresses several looks of one song (stviz.preview: the app's
+    pictures): each picture is made once and handed out again, the same object, while the arguments that made it are the
+    same. The backdrop and the recoloured badge take a second or more each. It keeps the MEMO_SIZE used last: each
+    colour tried in the app's Colors sheet makes another backdrop (6 MB)."""
+    memo = {} if memo is None else memo
+
+    def kept(key, make):
+        if key in memo:
+            memo[key] = memo.pop(key)                             # used last: the last to go
+        else:
+            memo[key] = make()
+            while len(memo) > MEMO_SIZE:
+                memo.pop(next(iter(memo)))
+        return memo[key]
+
     if meta.get("disc_art") != "emblem":
-        return enlarge(square(art)), sprite(art, px)
+        return kept(("big",), lambda: enlarge(square(art))), kept(("sprite", px), lambda: sprite(art, px))
     own = palette_name != "cover"
-    back = backdrop(art, pal_colors or (emblem_palette() if own else palette(art)), 0.75 if own else 0.25)
+    cols = tuple(pal_colors) if pal_colors else None
+    back = kept(("backdrop", own, cols), lambda: backdrop(art, pal_colors or (emblem_palette() if own else palette(art)), 0.75 if own else 0.25))
     if disc == "cover":
-        return back, sprite(art, px)
+        return back, kept(("sprite", px), lambda: sprite(art, px))
     if disc is not None:
         badge = "" if disc == "waveform" else disc
+    if badge is None:                                             # Settings' badge, read now: the key needs its name
+        badge = _settings_badge()
     if tuned and pal_colors:
-        return back, sprite(recolor(emblem(badge), art, palette_hues(pal_colors)), px, rim=0.0)
-    return back, sprite(emblem(badge) if own else recolor(emblem(badge), art), px, rim=0.0)
+        key, make = ("badge", badge, "tuned", cols), lambda: recolor(emblem(badge), art, palette_hues(pal_colors))
+    else:
+        key, make = ("badge", badge, own), lambda: emblem(badge) if own else recolor(emblem(badge), art)
+    mark = kept(key, make)
+    return back, kept(("sprite of", key, px), lambda: sprite(mark, px, rim=0.0))
 
 
 # ------------------------------------------------------------------- a song's own colours

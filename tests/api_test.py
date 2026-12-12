@@ -90,6 +90,23 @@ with tempfile.TemporaryDirectory() as d:
     code, out, err = call("still", {"song": str(d / "songs" / "Api Test.wav"), "width": 320, "height": 180, "items": items})
     print("stills: exit", code, [(o["look"], o["at"], bool(o["path"])) for o in out])
     assert code == 0 and len(out) == 3 and out[0]["path"] and out[1]["path"] is None and out[2]["path"], err[-800:]
+    # The app's picture lane: requests one a line to one process (stills), each closed by {"event": "batch"}; the same
+    # pictures as still makes them, a request that fails says so and the next is answered; the end of stdin ends it.
+    lane = [{"song": str(d / "songs" / "Api Test.wav"), "width": 320, "height": 180,
+             "items": [{"look": "emblem", "at": "calm", "out": str(d / "pic" / "s1.jpg")}, {"look": "no_such_visual", "at": "drop", "out": str(d / "pic" / "s2.jpg")}]},
+            {"song": str(d / "no such song.wav"), "items": [{"look": "emblem", "at": "drop", "out": str(d / "pic" / "s3.jpg")}]},
+            {"song": str(d / "songs" / "Api Test.wav"), "width": 320, "height": 180, "items": [{"look": "default_v3", "at": "drop", "out": str(d / "pic" / "s4.jpg")}]}]
+    r = subprocess.run([PY, "-m", "stviz.api", "stills"], input=("\n".join(json.dumps(x) for x in lane) + "\nnot json\n").encode(),
+                       capture_output=True, cwd=str(ROOT), env=env)
+    out = [json.loads(l) for l in r.stdout.decode("utf-8").splitlines() if l.strip()]
+    ends = [k for k, o in enumerate(out) if o.get("event") == "batch"]
+    print("stills lane: exit", r.returncode, [o.get("event") or (o["look"], bool(o["path"])) for o in out])
+    assert r.returncode == 0 and len(ends) == 4, (out, r.stderr.decode("utf-8", "replace")[-800:])
+    assert [(o["look"], bool(o["path"])) for o in out[:ends[0]]] == [("emblem", True), ("no_such_visual", False)], out
+    assert [o.get("event") for o in out[ends[0] + 1:ends[1]]] == ["error"] and [bool(o["path"]) for o in out[ends[1] + 1:ends[2]]] == [True], out
+    assert [o.get("event") for o in out[ends[2] + 1:ends[3]]] == ["error"], out
+    assert (d / "pic" / "s1.jpg").read_bytes() == (d / "pic" / "a.jpg").read_bytes(), "the lane drew another picture than still"
+    assert (d / "pic" / "s4.jpg").read_bytes() == (d / "pic" / "c.jpg").read_bytes(), "the lane drew another picture than still"
     # Songs added from anywhere (dropped on the app) are listed beside the songs folder's and only read; one in the
     # videos folder is left out (its video would be written over it); a songs folder that does not exist is then no
     # problem. In the copy's user.json, put back afterwards.

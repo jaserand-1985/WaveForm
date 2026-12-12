@@ -3,8 +3,8 @@
 //! and comes back as a `Msg` over a channel, with a repaint request, so the window never waits.
 //!
 //! One render at a time, in its own Job Object so Stop also ends ffmpeg. Stills run in a second,
-//! low-priority lane: one process per batch of pictures of one song; asking for another song
-//! drops what is queued and ends the batch in progress.
+//! low-priority lane: one process per song (`stills`), kept between its batches of pictures; asking
+//! for another song drops what is queued and ends that process.
 
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -749,46 +749,84 @@ impl Engine {
     fn start_lane(&self) {
         let (lane, location, send) = (self.lane.clone(), self.location.clone(), self.sender());
         std::thread::spawn(move || {
+            // The engine process of the song the pictures are of, kept from one batch to the next (StillServer).
+            let mut server: Option<StillServer> = None;
             loop {
-                let (generation, song, items) = {
+                let next = {
                     let Ok(mut state) = lane.state.lock() else { return };
-                    while state.queue.is_empty() && !state.stopped {
-                        let Ok(next) = lane.wake.wait(state) else { return };
-                        state = next;
+                    loop {
+                        if state.stopped {
+                            break Next::Stop;
+                        }
+                        if !state.queue.is_empty() {
+                            break Next::Batch(state.generation, state.song.clone(), std::mem::take(&mut state.queue));
+                        }
+                        if server.is_none() {
+                            let Ok(woken) = lane.wake.wait(state) else { return };
+                            state = woken;
+                        } else {
+                            let Ok((woken, timeout)) = lane.wake.wait_timeout(state, LANE_IDLE) else { return };
+                            state = woken;
+                            if timeout.timed_out() && state.queue.is_empty() && !state.stopped {
+                                break Next::Idle;
+                            }
+                        }
                     }
-                    if state.stopped {
-                        return;
-                    }
-                    (state.generation, state.song.clone(), std::mem::take(&mut state.queue))
                 };
-                let Some(job) = Job::new().map(Arc::new) else { return };
-                if let Ok(mut slot) = lane.running.lock() {
-                    *slot = Some(job.clone());
+                let (generation, song, items) = match next {
+                    Next::Stop => return, // the process goes with `server`
+                    Next::Idle => {
+                        end_server(&lane, &mut server);
+                        continue;
+                    }
+                    Next::Batch(generation, song, items) => (generation, song, items),
+                };
+                // A process for another song, or one that has ended (stopped for a newer song, by stop_stills, or failed).
+                if server.as_mut().is_some_and(|s| s.song != song || s.job.killed() || !matches!(s.child.try_wait(), Ok(None))) {
+                    end_server(&lane, &mut server);
+                }
+                let wanted = || lane.state.lock().is_ok_and(|s| s.generation == generation);
+                if server.is_none() && wanted() {
+                    match StillServer::start(&location, &song) {
+                        Ok(started) => {
+                            if let Ok(mut slot) = lane.running.lock() {
+                                *slot = Some(started.job.clone());
+                            }
+                            server = Some(started);
+                        }
+                        Err(message) => log(&format!("engine stills: {message}")),
+                    }
                 }
                 let request = json!({
                     "song": song, "width": 640, "height": 360,
                     "items": items.iter().map(|i| json!({"look": i.look, "at": i.at, "out": i.out, "colors": i.colors})).collect::<Vec<_>>(),
                 });
                 let mut answered = Vec::new();
-                let mut on_line = |line: Value| {
-                    let out = line.get("out").or_else(|| line.get("path")).and_then(Value::as_str).map(PathBuf::from);
-                    let ok = line.get("path").is_some_and(|p| !p.is_null());
-                    // A failed picture names no path: it is the first item not answered yet.
-                    let item = match out {
-                        Some(out) => items.iter().find(|i| i.out == out),
-                        None => items.iter().find(|i| !answered.contains(&i.out)),
+                let mut whole = false;
+                if let Some(s) = server.as_mut().filter(|_| wanted()) {
+                    let job = s.job.clone();
+                    let mut on_line = |line: Value| {
+                        let out = line.get("out").or_else(|| line.get("path")).and_then(Value::as_str).map(PathBuf::from);
+                        let ok = line.get("path").is_some_and(|p| !p.is_null());
+                        // A failed picture names no path: it is the first item not answered yet. A failed request (the song
+                        // cannot be read) answers none.
+                        let item = match out {
+                            Some(out) => items.iter().find(|i| i.out == out),
+                            None if line.get("event").is_some() => None,
+                            None => items.iter().find(|i| !answered.contains(&i.out)),
+                        };
+                        if let Some(item) = item {
+                            answered.push(item.out.clone());
+                            send(Msg::Still { out: item.out.clone(), ok });
+                        }
+                        if lane.state.lock().is_ok_and(|s| s.generation != generation) {
+                            job.kill();
+                        }
                     };
-                    if let Some(item) = item {
-                        answered.push(item.out.clone());
-                        send(Msg::Still { out: item.out.clone(), ok });
-                    }
-                    if lane.state.lock().is_ok_and(|s| s.generation != generation) {
-                        job.kill();
-                    }
-                };
-                let _ = location.run("still", Some(&request), &job, &mut on_line);
-                if let Ok(mut slot) = lane.running.lock() {
-                    *slot = None;
+                    whole = s.batch(&request, &mut on_line);
+                }
+                if !whole {
+                    end_server(&lane, &mut server); // it ended part way: the next batch starts another
                 }
                 // Whatever the batch did not answer (a stopped batch, a song that could not be read).
                 for item in items.iter().filter(|i| !answered.contains(&i.out)) {
@@ -796,6 +834,94 @@ impl Engine {
                 }
             }
         });
+    }
+}
+
+/// How long the picture lane keeps its engine process after its last picture: it holds the song (a few hundred MB) and
+/// a graphics context.
+const LANE_IDLE: Duration = Duration::from_secs(90);
+
+/// What the picture lane does next.
+enum Next {
+    Batch(u64, String, Vec<StillItem>),
+    /// Nothing asked for in LANE_IDLE: the process goes.
+    Idle,
+    /// The engine is being dropped.
+    Stop,
+}
+
+/// The picture lane's engine process (`stills`): one per song, kept between batches while that song is the one asked
+/// for. A batch of a song already shown then costs what its pictures cost (tens of ms each), not the engine's start (a
+/// second) and the pictures of the cover (a second or two). In its own Job Object: another song, Stop and the app's end
+/// kill it there.
+struct StillServer {
+    song: String,
+    job: Arc<Job>,
+    child: std::process::Child,
+    stdin: Option<std::process::ChildStdin>,
+    lines: std::io::Split<BufReader<std::process::ChildStdout>>,
+    stderr: Option<std::thread::JoinHandle<String>>,
+}
+
+impl StillServer {
+    fn start(location: &Location, song: &str) -> Result<StillServer, String> {
+        let job = Job::new().map(Arc::new).ok_or("Windows refused to make a job object for the engine.")?;
+        let mut child = location.command("stills").spawn().map_err(|e| format!("The engine could not start: {e}"))?;
+        job.assign(&child);
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            job.kill();
+            let _ = child.wait();
+            return Err("the engine's pipes could not be opened".into());
+        };
+        let stderr = child.stderr.take().map(|mut pipe| std::thread::spawn(move || read_tail(&mut pipe, STDERR_KEPT)));
+        Ok(StillServer { song: song.to_string(), job, child, stdin: Some(stdin), lines: BufReader::new(stdout).split(b'\n'), stderr })
+    }
+
+    /// Sends one batch (a `still` request, one line) and hands each answer to `on_line`. True when the engine answered
+    /// it to its end; false when the process ended (stopped, or failed): it takes no more.
+    fn batch(&mut self, request: &Value, on_line: &mut dyn FnMut(Value)) -> bool {
+        let Some(stdin) = self.stdin.as_mut() else { return false };
+        if stdin.write_all(format!("{request}\n").as_bytes()).and_then(|()| stdin.flush()).is_err() {
+            return false;
+        }
+        // By bytes, as Location::run reads: a line that is not UTF-8 must not end the reading.
+        for line in &mut self.lines {
+            let Ok(line) = line else { return false };
+            let line = String::from_utf8_lossy(&line);
+            if line.trim().is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<Value>(&line) {
+                Ok(value) if value.get("event").and_then(Value::as_str) == Some("batch") => return true,
+                Ok(value) => on_line(value),
+                Err(_) => log(&format!("engine stills: not JSON: {line}")),
+            }
+        }
+        false
+    }
+}
+
+impl Drop for StillServer {
+    /// Its end: stdin closed (where the engine stops), and anything left of it killed with its job.
+    fn drop(&mut self) {
+        drop(self.stdin.take());
+        self.job.kill();
+        let _ = self.child.wait();
+        if let Some(err) = self.stderr.take().and_then(|t| t.join().ok()).filter(|e| !e.trim().is_empty()) {
+            log(&format!("engine stills stderr:\n{err}"));
+        }
+    }
+}
+
+/// Ends the lane's process, if there is one, and lets go of its job.
+fn end_server(lane: &Lane, server: &mut Option<StillServer>) {
+    if let Some(ended) = server.take() {
+        if let Ok(mut slot) = lane.running.lock()
+            && slot.as_ref().is_some_and(|job| Arc::ptr_eq(job, &ended.job))
+        {
+            *slot = None;
+        }
+        drop(ended);
     }
 }
 
@@ -914,6 +1040,78 @@ mod tests {
         let (_, code) = events_until_exit(&rx, |_| {});
         assert_eq!(code, Some(0));
         assert!(dir.join("out").join("Two.mp4").exists() && !dir.join("out").join("Two.part.mp4").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Waits for one Msg::Still per path in `outs` and returns them in the order they came (path, ok).
+    fn stills_answered(rx: &std::sync::mpsc::Receiver<Msg>, outs: &[PathBuf]) -> Vec<(PathBuf, bool)> {
+        let mut got = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(240);
+        while got.len() < outs.len() && Instant::now() < deadline {
+            if let Ok(Msg::Still { out, ok }) = rx.recv_timeout(Duration::from_secs(1))
+                && outs.contains(&out)
+            {
+                got.push((out, ok));
+            }
+        }
+        got
+    }
+
+    #[test]
+    #[ignore]
+    fn the_picture_lane_keeps_its_process_for_the_song() {
+        let (engine, rx, dir) = setup("stills");
+        let song = |name: &str| dir.join("songs").join(format!("{name}.wav")).to_string_lossy().to_string();
+        let item = |look: &str, at: &str, tag: &str| StillItem { look: look.into(), at: at.into(), out: dir.join(format!("{tag}.jpg")), colors: None };
+        let pythons = || engine_processes(&engine.location.root);
+
+        // Two batches of one song: both answered, by one process that stays between them.
+        let first = vec![item("emblem", "drop", "a1"), item("ocean", "calm", "a2")];
+        let started = Instant::now();
+        engine.stills(&song("One"), first.clone());
+        let got = stills_answered(&rx, &first.iter().map(|i| i.out.clone()).collect::<Vec<_>>());
+        eprintln!("first batch: {got:?} in {:?}", started.elapsed());
+        assert!(got.len() == 2 && got.iter().all(|(p, ok)| *ok && p.is_file()));
+        let second = vec![item("default_v2", "groove", "a3"), item("nebula", "drop", "a4"), item("no_such_visual", "drop", "a5")];
+        let started = Instant::now();
+        engine.stills(&song("One"), second.clone());
+        let got = stills_answered(&rx, &second.iter().map(|i| i.out.clone()).collect::<Vec<_>>());
+        eprintln!("second batch: {got:?} in {:?}", started.elapsed());
+        assert_eq!(got.iter().map(|(_, ok)| *ok).collect::<Vec<_>>(), [true, true, false], "a look that does not exist fails alone");
+        if engine.location.is_bundled() {
+            assert_eq!(pythons(), 1, "one engine process for the lane");
+        }
+
+        // Another song: a new process, the old one gone.
+        let other = vec![item("emblem", "calm", "b1")];
+        engine.stills(&song("Two"), other.clone());
+        let got = stills_answered(&rx, &[other[0].out.clone()]);
+        assert!(got.len() == 1 && got[0].1, "{got:?}");
+
+        // Stopped (an update, the app's end): the next batch starts another process and is answered.
+        engine.stop_stills();
+        std::thread::sleep(Duration::from_millis(300));
+        let after = vec![item("cubes", "drop", "b2")];
+        engine.stills(&song("Two"), after.clone());
+        let got = stills_answered(&rx, &[after[0].out.clone()]);
+        assert!(got.len() == 1 && got[0].1, "after stop_stills: {got:?}");
+
+        // A song that cannot be read: its pictures fail, and the lane goes on.
+        std::fs::write(dir.join("songs").join("Broken.wav"), b"not a wave file").unwrap();
+        let broken = vec![item("emblem", "drop", "c1")];
+        engine.stills(&song("Broken"), broken.clone());
+        let got = stills_answered(&rx, &[broken[0].out.clone()]);
+        assert!(got.len() == 1 && !got[0].1, "{got:?}");
+        let again = vec![item("emblem", "groove", "c2")];
+        engine.stills(&song("One"), again.clone());
+        let got = stills_answered(&rx, &[again[0].out.clone()]);
+        assert!(got.len() == 1 && got[0].1, "{got:?}");
+
+        engine.shut_down();
+        std::thread::sleep(Duration::from_millis(500));
+        if engine.location.is_bundled() {
+            assert_eq!(pythons(), 0, "the lane's process ends with the engine");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -45,6 +45,7 @@ parse it. Exit code 0 done, 1 could not start or a song failed, 2 the request wa
 | `info` | none | one object: `api`, `root`, `songs_dir`, `output_dir`, `songs[]`, `visuals[]`, `default`, `quality`, `qualities{}`, `estimate{}`, `settings{}`, `problems[]`, `free_bytes` (on the videos folder's drive) |
 | `render` | a job | events, one per line (below) |
 | `still` | `{"song", "look", "at", "width", "height", "out"}`, or `"items": [{"look", "at", "out"}]` for several pictures of one song in one process | `{"path", "look", "at"}` per picture (`"path": null` and a `message` when one fails) |
+| `stills` | `still` requests for one song, one JSON object a line, as they come (the app's picture lane: one process per song) | each answered as `still` answers it, then `{"event":"batch"}`; a request that fails says `{"event":"error","message"}` first. The song's analysis and cover, the graphics and the pictures made of the cover stay from one request to the next, and are made again when the song's file, its drops (or a setting that changes its analysis), a shader or the size changes. The end of stdin ends it |
 | `covers` | `{"out_dir", "size"}` | `{"title", "path"}` per song, then `{"event":"end","count"}` |
 | `settings` | settings object | `{"saved", "settings"}`: user.json keeps what differs from config.toml (so a later default still arrives) and what was chosen before until it is changed back to the default, and the drops placed in the app; a quality or default look that no longer exists is let go; a videos folder in the songs folder is refused |
 | `timeline` | `{"song", "points"}` | `{"title", "seconds", "level": [0..1], "hits": [[s, strength]], "found": [{"t", "main"}], "pinned", "source"}` |
@@ -125,7 +126,9 @@ If the app needs something the engine does not say, add it to `stviz/api.py`, it
 
 - The UI thread never waits for the engine. `engine.rs` owns the process and a thread per pipe; it sends typed
   messages over a channel and asks egui for a repaint. One render process at a time; `still` and `covers`
-  requests queue behind each other in a second, low priority lane and are dropped when the song changes.
+  requests queue behind each other in a second, low priority lane and are dropped when the song changes. The lane
+  keeps one `stills` process for the song shown (ended when the song changes, by Stop, after 90 s with nothing asked,
+  or when it fails), so a batch of a song already shown does not start the engine again.
 - No panic may take the window down while a render runs: no `unwrap` on anything that comes from the engine or
   the disk. A line that is not JSON is logged and skipped.
 - The engine is found at `<exe folder>\.venv\Scripts\python.exe` with `<exe folder>` as working directory; when

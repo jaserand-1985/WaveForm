@@ -5,6 +5,7 @@
                                                     settings, problems
     python -m stviz.api render   < job.json         render a job: one JSON object per line as things happen
     python -m stviz.api still    < request.json     one picture of a visual on a song (for the app's gallery)
+    python -m stviz.api stills   < requests         still requests for one song, one a line, in one process (the app's lane)
     python -m stviz.api covers   < request.json     every song's cover as a small JPEG (for the app's song list)
     python -m stviz.api settings < settings.json    save the app's settings to user.json; prints what is now in force
     python -m stviz.api timeline < request.json     one song for the drop timeline: loudness, hard hits, drops found and pinned
@@ -139,10 +140,11 @@ def _settings(cfg: dict) -> dict:
 
 
 def _world(cfg: dict):
-    from .__main__ import EXTS, _preflight, _saved_look
-    from . import gl
+    """(songs folder or None, videos folder, the songs, the ones with a video). Light on purpose: the quick commands
+    (audio, drops) find their song through it, and importing the renderer (numpy, OpenGL) took them half a second."""
+    EXTS = config.EXTS
     # songs_dir "" is no folder at all (the app's Clear): only the songs added from elsewhere are listed.
-    songs_dir, out_dir = (Path(cfg["songs_dir"]) if cfg["songs_dir"] else None), gl.ROOT / cfg["output_dir"]
+    songs_dir, out_dir = (Path(cfg["songs_dir"]) if cfg["songs_dir"] else None), config.ROOT / cfg["output_dir"]
     songs = [p for p in songs_dir.iterdir() if p.is_file() and p.suffix.lower() in EXTS] if songs_dir and songs_dir.is_dir() else []
     # Songs added from anywhere (dropped on the app), only read like the folder's. A title the folder has already
     # stays the folder's; a file in the videos folder is left out (its video would be written over it).
@@ -154,7 +156,7 @@ def _world(cfg: dict):
             have.add(p.stem.lower())
     songs.sort(key=lambda p: p.name.lower())
     done = {s for s in songs if (out_dir / (s.stem + ".mp4")).exists()}
-    return songs_dir, out_dir, songs, done, _preflight, _saved_look
+    return songs_dir, out_dir, songs, done
 
 
 def _has_added(songs: list, songs_dir: Path | None) -> bool:
@@ -165,46 +167,41 @@ def _has_added(songs: list, songs_dir: Path | None) -> bool:
 
 def _tag_lyrics(songs: list) -> dict:
     """Which songs hold lyrics in their tags, cached in .cache/lyric_tags.json like the durations."""
-    from . import gl, timing
-    path = gl.ROOT / ".cache" / "lyric_tags.json"
-    try:
-        old = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        old = {}
-    new, out = {}, {}
-    for s in songs:
-        st = s.stat()
-        key = f"{s}|{st.st_size}|{int(st.st_mtime)}"
-        new[key] = out[s] = old[key] if key in old else bool(timing.tag_text(s))
-    if new != old:
-        try:
-            config.write_atomic(path, json.dumps(new))
-        except OSError:
-            pass
-    return out
+    from . import timing
+    return _per_song("lyric_tags.json", songs, lambda s: bool(timing.tag_text(s)))
 
 
 def _durations(songs: list) -> dict:
     """Each song's length in seconds, cached in .cache/durations.json by path, size and modified time (ffprobe
     costs about 40 ms a song, and info runs at every start of the app)."""
-    from .__main__ import _duration
-    from . import gl
-    path = gl.ROOT / ".cache" / "durations.json"
+    from .encode import duration
+    return _per_song("durations.json", songs, lambda s: round(duration(s), 2))
+
+
+def _per_song(name: str, songs: list, probe) -> dict:
+    """{song: probe(song)}, kept in .cache/<name> by path, size and modified time: only a song new or changed since is
+    probed (ffprobe), a few at a time (a first start probes 40 songs twice: 5 s one by one). One look at each file: a
+    song copied in meanwhile changes nothing here."""
+    from concurrent.futures import ThreadPoolExecutor
+    path = config.ROOT / ".cache" / name
     try:
         old = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         old = {}
-    new, out = {}, {}
+    keys = {}
     for s in songs:
         st = s.stat()
-        key = f"{s}|{st.st_size}|{int(st.st_mtime)}"
-        new[key] = out[s] = old[key] if key in old else round(_duration(s), 2)   # one look at each file: one copied
-    if new != old:                                                              # in meanwhile changes nothing here
+        keys[s] = f"{s}|{st.st_size}|{int(st.st_mtime)}"
+    todo = [s for s in songs if keys[s] not in old]
+    with ThreadPoolExecutor(max_workers=max(1, min(6, os.cpu_count() or 1))) as pool:
+        found = dict(zip(todo, pool.map(probe, todo)))
+    new = {keys[s]: old[keys[s]] if s not in found else found[s] for s in songs}
+    if new != old:
         try:
             config.write_atomic(path, json.dumps(new))
         except OSError:                                              # a folder that is not writable: no cache, same answer
             pass
-    return out
+    return {s: new[keys[s]] for s in songs}
 
 
 def checks() -> list[str]:
@@ -231,9 +228,9 @@ RENDER_X = {"draft": 0.35, "standard": 1.0, "high": 1.9, "4k": 3.8}   # 4k: 1.8-
 
 def info() -> int:
     from . import gl, looks
-    from .__main__ import MB_PER_S
+    from .__main__ import MB_PER_S, _preflight as preflight, _saved_look as saved_look
     cfg = config.load()
-    songs_dir, out_dir, songs, done, preflight, saved_look = _world(cfg)
+    songs_dir, out_dir, songs, done = _world(cfg)
     try:
         secs = _durations(songs) if songs else {}
         tagged = _tag_lyrics(songs) if songs else {}
@@ -298,11 +295,11 @@ def info() -> int:
 
 
 def render(job: dict) -> int:
-    from .__main__ import Job, run
+    from .__main__ import Job, run, _preflight as preflight
     from . import looks
     over = clean(job.get("settings") or {})
     cfg = config.load(over)
-    songs_dir, out_dir, songs, done, preflight, _ = _world(cfg)
+    songs_dir, out_dir, songs, done = _world(cfg)
     quality = job.get("quality") or cfg["video"]["quality"]
     with quiet():
         problems = preflight(cfg, songs_dir, quality, _has_added(songs, songs_dir))
@@ -341,6 +338,44 @@ def still(req: dict) -> int:
     written, in order. A picture that fails gives {"path": null, "look", "at", "message"} and the rest go on.
     An item's "colors" are the song's own colours for that picture (null: none), in place of the saved ones (the app's
     Colours sheet shows them before they are saved)."""
+    _still_batch(req, {})
+    return 0
+
+
+def stills(req, more) -> int:
+    """The app's picture lane: `still` requests for one song, one after another in one process. The first comes with
+    the command (req), the next ones as one JSON object a line on stdin (more); each is answered as `still` answers it,
+    then {"event": "batch"} closes it (a request that fails says {"event": "error", "message"} first). The end of stdin
+    ends the process.
+    What a request sets up stays for the next one: the song's analysis and cover, the graphics, the pictures made of the
+    cover (a second or two to start, against tens of milliseconds a picture after that). Each is made again when what it
+    came from has changed meanwhile: the song's file (another song: everything), its drops or a setting that changes its
+    analysis, a shader on disk, the picture's size. Settings are read again for every request, as `still` reads them."""
+    state: dict = {}
+    try:
+        while True:
+            try:
+                if isinstance(req, Exception):
+                    raise req
+                if not isinstance(req, dict):
+                    raise ValueError("the request must be a JSON object")
+                _still_batch(req, state)
+            except (Exception, SystemExit) as e:                     # a song that cannot be read, a wrong request
+                say({"event": "error", "message": (f"missing: {e}" if isinstance(e, KeyError) else str(e)) or type(e).__name__})
+            say({"event": "batch"})
+            line = more.readline()
+            if not line:
+                return 0
+            try:
+                req = json.loads(line.decode("utf-8-sig") or "null")
+            except ValueError as e:
+                req = ValueError(f"the request is not JSON: {e}")
+    finally:
+        _still_close(state)
+
+
+def _still_batch(req: dict, state: dict) -> None:
+    """One `still` request; state keeps what it sets up for the next one (stills), {} for one alone."""
     from . import looks, preview
     cfg = config.load()
     items = req.get("items") or [{"look": req.get("look", "default"), "at": req.get("at", "drop"), "out": req["out"]}]
@@ -348,8 +383,7 @@ def still(req: dict) -> int:
                         samples=int(req.get("samples", 2)), palette=req.get("palette", "cover"), ring=req.get("ring", "auto"),
                         no_disc=False, seed=float(req.get("seed", 0.37)))
     with quiet():
-        song = preview.load_song(a.song, a.fps)
-        eng = preview._engine(a)
+        song, eng = _still_setup(a, state)
     # As a render would draw it: the channel look in the colours Settings chose, no ring when rings are off.
     from . import gl
     man, colors = gl.manifest(), cfg["look"].get("emblem_colors", "cover")
@@ -368,6 +402,8 @@ def still(req: dict) -> int:
             a.tuning = cover.tuning(it["colors"] if "colors" in it else saved)
             with quiet():
                 world = preview._load(eng, scene)
+                if eng.lyrics is not None:
+                    eng.lyrics.release()                                # the engine may stay for the next request
                 eng.lyrics, eng.layout = None, (0.0, 1.0)
                 if lines:                                                   # the song's lyrics, as its video shows them
                     eng.lyrics = lyr.Track(eng, lines, timing.style_for(cfg, song.name), preview._pal(song, world, a),
@@ -378,7 +414,54 @@ def still(req: dict) -> int:
             say({"path": str(it["out"]), "look": scene, "at": at})
         except Exception as e:                                       # a scene that does not compile, a full disk
             say({"path": None, "look": scene, "at": at, "message": str(e)})
-    return 0
+
+
+def _still_setup(a, state: dict):
+    """(the song, the engine) for a `still` request: the ones state kept from the request before while they still hold,
+    else made again and kept there. The song's file is another (another song, or a new master of it): everything again.
+    Its analysis is another (its drops, a setting): the song again, its cover and the pictures made of it kept. The
+    shaders on disk or the picture's size changed: the engine again (it compiles each scene once)."""
+    from . import preview
+    path = preview._song(a.song)
+    st = Path(path).stat()
+    file = (str(Path(path).resolve()), st.st_size, st.st_mtime_ns)
+    if state.get("file") != file:
+        _still_close(state)
+        state["file"] = file
+    analysis = preview.analysis_key(path, a.fps)
+    if state.get("analysis") != analysis:
+        if state.get("art") is None:
+            state["art"] = preview.cover_art(path)
+        song = preview.Song(path, preview.features(path, a.fps), state["art"])
+        song.__dict__["_dressed"] = state.setdefault("dressed", {})   # the cover's pictures (preview.dress) outlive a new drop list
+        state.update(analysis=analysis, song=song)
+    look = (a.res, a.samples, _shaders_stamp())
+    if state.get("look") != look:
+        if state.get("eng") is not None:
+            state.pop("eng").close()
+        state["eng"] = preview._engine(a)
+        state["look"] = look
+    return state["song"], state["eng"]
+
+
+def _still_close(state: dict) -> None:
+    """Lets go of what _still_setup kept: the engine's graphics context first (its textures and programs with it)."""
+    if state.get("eng") is not None:
+        state["eng"].close()
+    state.clear()
+
+
+def _shaders_stamp() -> tuple:
+    """Every shader file's path, size and modified time: one edited, added or removed changes it."""
+    root, out = config.ROOT / "shaders", []
+    for folder, _, files in os.walk(root):
+        for name in files:
+            try:
+                st = os.stat(os.path.join(folder, name))
+            except OSError:
+                continue
+            out.append((folder, name, st.st_size, st.st_mtime_ns))
+    return tuple(sorted(out))
 
 
 def covers(req: dict) -> int:
@@ -388,27 +471,36 @@ def covers(req: dict) -> int:
     Beside each <title>.jpg a <title>.key holds the file it was made from: its path, size and modified time. Any
     change makes a new one. "Newer than the song" was not enough: the owner's songs moved to FLACs dated before the
     pictures (made from the old MP4s), and a tagger that puts new art in keeps the file's date."""
+    from concurrent.futures import ThreadPoolExecutor
     from . import cover
     cfg = config.load()
-    _, _, songs, _, _, _ = _world(cfg)
+    _, _, songs, _ = _world(cfg)
     dst, size, n = Path(req["out_dir"]), int(req.get("size", 160)), 0
     dst.mkdir(parents=True, exist_ok=True)
-    for s in songs:
+
+    def make(s: Path) -> str | None:
+        """The song's small cover, made when it is not there from this very file; its path, or None (no cover in the file,
+        or one that cannot be read). Runs on a worker thread: ffmpeg does the reading, the threads only wait for it."""
         out, key = dst / (s.stem + ".jpg"), dst / (s.stem + ".key")
         try:
             st = s.stat()
             stamp = f"{s.resolve()}|{st.st_size}|{st.st_mtime_ns}|{size}"
             if not (out.exists() and key.exists() and key.read_text(encoding="utf-8") == stamp):
-                with quiet():
-                    img = cover.square(cover.load(str(s))).convert("RGB").resize((size, size))
+                img = cover.square(cover.load(str(s))).convert("RGB").resize((size, size))
                 buf = io.BytesIO()                                   # whole or not at all: a killed run leaves no half cover
                 img.save(buf, "JPEG", quality=88)
                 config.write_atomic(out, buf.getvalue())
                 config.write_atomic(key, stamp)
-            say({"title": s.stem, "path": str(out)})
-            n += 1
-        except Exception:                                        # no cover in the file, or one that cannot be read
-            say({"title": s.stem, "path": None})
+            return str(out)
+        except Exception:
+            return None
+
+    # Several at once (a first start reads 40 songs' covers: 9 s one by one), answered in the list's order as they come;
+    # only this thread writes the answers (say() writes to the app, whatever quiet() has done with print).
+    with quiet(), ThreadPoolExecutor(max_workers=max(1, min(6, os.cpu_count() or 1))) as pool:
+        for s, path in zip(songs, pool.map(make, songs)):
+            say({"title": s.stem, "path": path})
+            n += path is not None
     say({"event": "end", "count": n})
     return 0
 
@@ -468,8 +560,7 @@ def _user() -> dict:
     """user.json as a table; {} when there is none. A damaged one is kept beside it as user.damaged-<time>.json,
     not lost. One that cannot be read just now (held by another program) raises OSError: it is not damaged."""
     import time
-    from . import gl
-    path = gl.ROOT / "user.json"
+    path = config.ROOT / "user.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         config.merge(config.load(user=False), data)                  # raises when config.load could not use it
@@ -487,8 +578,7 @@ def _user() -> dict:
 
 def _write_user(data: dict) -> None:
     """user.json written whole or not at all: a crash or two saves at once never leave half a file."""
-    from . import gl
-    config.write_atomic(gl.ROOT / "user.json", json.dumps(data, indent=1, ensure_ascii=False))
+    config.write_atomic(config.ROOT / "user.json", json.dumps(data, indent=1, ensure_ascii=False))
 
 
 def _drop_entry(x, seconds: float):
@@ -507,7 +597,7 @@ def _drop_entry(x, seconds: float):
 
 def _song_path(title: str) -> Path:
     cfg = config.load()
-    _, _, songs, _, _, _ = _world(cfg)
+    _, _, songs, _ = _world(cfg)
     hit = next((s for s in songs if s.stem.lower() == str(title).lower()), None)
     if hit is None:
         raise ValueError(f'no song called "{title}"')
@@ -544,7 +634,6 @@ def drops(req: dict) -> int:
     """{"song": title, "drops": [73.4, "113.0 soft", ...] | null} -> {"saved", "pinned", "source"}. The list goes to
     user.json [drops] (config.toml keeps its own list; this one wins for the song). null removes it: the song goes back
     to its config.toml list, or to the drop finder."""
-    from . import gl
     song = _song_path(req["song"])
     want = req.get("drops")
     user = _user()
@@ -554,14 +643,14 @@ def drops(req: dict) -> int:
     else:
         if not isinstance(want, list):
             raise ValueError('"drops" must be a list of drops ([] for none), or null')
-        from .__main__ import _duration
-        seconds = _duration(song)
+        from .encode import duration
+        seconds = duration(song)
         table[song.stem] = sorted((_drop_entry(x, seconds) for x in want), key=lambda x: float(str(x).split()[0]))
     if not table:
         user.pop("drops", None)
     _write_user(user)
     cfg = config.load()
-    say({"saved": str(gl.ROOT / "user.json"), "pinned": cfg.get("drops", {}).get(song.stem),
+    say({"saved": str(config.ROOT / "user.json"), "pinned": cfg.get("drops", {}).get(song.stem),
          "source": "app" if song.stem in table else "config" if song.stem in cfg.get("drops", {}) else None})
     return 0
 
@@ -588,8 +677,9 @@ def colors(req: dict) -> int:
         say({"saved": str(gl.ROOT / "user.json"), "colors": own})
         return 0
     cfg = config.load()
+    from . import preview
     with quiet():
-        art = cover.load(str(song))
+        art = preview.cover_art(str(song))                      # cover.load, kept on disk like the pictures' (ffmpeg: 0.3 s)
     say({"title": song.stem, "cover": cover.palette(art), "emblem": cover.emblem_palette(), "palettes": gl.palette_hex(),
          "colors": (cfg.get("colors") or {}).get(song.stem), "lightness": [light for light, _ in cover._LC]})
     return 0
@@ -825,9 +915,12 @@ def main(argv=None) -> int:
     try:
         if cmd == "info":
             return info()
+        if cmd == "stills":                                          # requests one a line, as they come: read the first only
+            first = sys.stdin.buffer.readline().decode("utf-8-sig")
+            return stills(json.loads(first or "null"), sys.stdin.buffer)
         if cmd not in ("render", "still", "covers", "settings", "timeline", "drops", "audio", "lyrics", "speech", "colors", "encoders"):
-            raise ValueError("say what to do: info, render, still, covers, settings, timeline, drops, audio, lyrics, speech, "
-                             "colors or encoders (python -m stviz.api)")
+            raise ValueError("say what to do: info, render, still, stills, covers, settings, timeline, drops, audio, lyrics, "
+                             "speech, colors or encoders (python -m stviz.api)")
         src = Path(argv[1]).read_text(encoding="utf-8") if len(argv) > 1 else sys.stdin.buffer.read().decode("utf-8-sig")
         req = json.loads(src or "{}")
         if not isinstance(req, dict):

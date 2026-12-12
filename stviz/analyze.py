@@ -65,6 +65,28 @@ class Features:
         return np.clip(0.5 * (w[0::2] + w[1::2]) / self._peak, -1, 1).astype(np.float32)
 
 
+@dataclass
+class Heard:
+    """Everything analyze_pcm works out of a song that its drops do not change (listen()); with_drops() adds the drops,
+    in a fraction of a second. stviz.preview keeps this on disk, so another drop list for a song (placed in the app's
+    Drops sheet, or the finder's own for its timeline) does not analyse the whole song again."""
+    fps: int
+    n: int                    # frames in the file
+    n_out: int                # frames to render (Features.n)
+    spec: np.ndarray          # Features.spec
+    s: dict                   # Features.s but for "drop", "build" and "impact" (DROP_SCALARS)
+    hits: np.ndarray          # Features.hits
+    secs: list                # the loud sections the energy curve found (_find_drops), frames
+    drums: np.ndarray         # the drum hits as the drop finder reads them (_drums)
+    curves: tuple             # (pl, bs, sub, air): _drops_from's four curves, dB per frame
+    _pcm: np.ndarray
+    _lp: np.ndarray
+    _peak: float
+
+
+DROP_SCALARS = ("drop", "build", "impact")      # the scalars the drops make (drop_part)
+
+
 # ------------------------------------------------------------------------------------ helpers
 
 def decode(path: str) -> np.ndarray:
@@ -232,12 +254,12 @@ def _fine_curves(mono):
     perc = np.median(D, axis=1)
 
     m = 1 << int(np.ceil(np.log2(max(len(mono), 2))))            # a power of two: the one long FFT stays fast
-    X = np.fft.rfft(mono, m)
+    X = np.fft.rfft(mono, m)                                     # both filters below are made from it (it was made twice)
     ff = np.fft.rfftfreq(m, 1 / SR)
     ease = lambda t: (lambda u: u * u * (3 - 2 * u))(np.clip(t, 0, 1))
     x = np.fft.irfft(X * (ease((ff - 18) / 30) * ease((230 - ff) / 110)), m)[:len(mono)]   # wide soft edges: a sharp filter rings before the kick
-    del X
     c = np.concatenate([[0.0], np.cumsum(x * x, dtype=np.float64)])
+    del x                                                        # X stays instead: the memory used is as it was
     w, i = int(0.020 * SR), np.arange(n) * FINE_HOP
     lo, hi = np.clip(i - w // 2, 0, len(mono)), np.clip(i + w // 2, 0, len(mono))
     p = (c[hi] - c[lo]) / np.maximum(hi - lo, 1)
@@ -246,7 +268,6 @@ def _fine_curves(mono):
     pad = np.pad(ldb, (f120, 0), mode="edge")
     win = np.lib.stride_tricks.sliding_window_view(pad, f120 + 1)[:n]             # row t: ldb[t - f120 .. t]
     base = np.maximum(win[:, f120 - f30:f120].min(1), np.median(win[:, :f120 - f40 + 1], axis=1))
-    X = np.fft.rfft(mono, m)
     y = np.fft.irfft(X * (ease((ff - 90) / 30) * ease((250 - ff) / 100)), m)[:len(mono)]
     del X
     cy = np.concatenate([[0.0], np.cumsum(y * y, dtype=np.float64)])
@@ -408,9 +429,15 @@ def _drop_starts(secs, hits, pw, freqs, fps, pins=None):
 
     secs: the loud sections the energy curve found (_find_drops), frames. pins: the song's drops by ear, see below.
     """
+    return _drops_from(secs, hits, *_drop_curves(pw, freqs), fps, pins)
+
+
+def _drop_curves(pw, freqs) -> tuple:
+    """_drops_from's four curves from the power spectrum, dB per frame: loudness (A-weighted), bass (45-160 Hz), sub-bass
+    (30-70 Hz) and highs (5-16 kHz)."""
     pl = 10 * np.log10((pw * _aweight(freqs)).sum(1) + 1e-12)                                  # loudness (A-weighted)
     band = lambda lo, hi: 10 * np.log10(pw[:, (freqs >= lo) & (freqs < hi)].mean(1) + 1e-12)   # noqa: E731
-    return _drops_from(secs, hits, pl, band(45, 160), band(30, 70), band(5000, 16000), fps, pins)
+    return pl, band(45, 160), band(30, 70), band(5000, 16000)
 
 
 def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto"):
@@ -724,7 +751,13 @@ def _find_drops(e_fast, e_slow, fps, n):
 def analyze_pcm(pcm: np.ndarray, fps: int = 60, trim: bool = True, drops_at=None, find_drops: bool = True) -> Features:
     """trim: end the video 2 s after the last audible sound instead of at the end of the file.
     find_drops: False = the song has no drops at all: no ring, no flash, no build (config.toml [timing] drops).
-    drops_at: the song's drops by ear (config.toml [drops]): the whole list, see _drops_from."""
+    drops_at: the song's drops by ear (config.toml [drops]): the whole list, see _drops_from.
+    In two parts: listen() (everything the drops do not change: nearly all the work) and with_drops()."""
+    return with_drops(listen(pcm, fps, trim), drops_at, find_drops)
+
+
+def listen(pcm: np.ndarray, fps: int = 60, trim: bool = True) -> Heard:
+    """analyze_pcm but for the drops: everything that does not depend on the song's drop list (Heard)."""
     assert SR % fps == 0, "fps must divide 48000 (24, 25, 30, 50, 60)"
     hop, mono = SR // fps, pcm.mean(1)
     n = int(np.ceil(len(mono) / hop))
@@ -778,7 +811,38 @@ def analyze_pcm(pcm: np.ndarray, fps: int = 60, trim: bool = True, drops_at=None
     n_out = min(n, int(loud[-1] + 2.0 * fps)) if trim and len(loud) else n   # drop padded silence, keep 2 s tail
 
     secs = [(a, min(b, n_out)) for a, b in _find_drops(e_fast, e_slow, fps, n) if a < n_out - 4 * fps]
-    found = _drop_starts(secs, hits, pw, freqs, fps, pins=drops_at) if find_drops else []   # a drop starts on its hit, to the frame
+
+    s = {
+        "bass": _env(bass_raw, fps, 0.010, 0.20),
+        "mid": _env(mid_raw, fps, 0.020, 0.25),
+        "high": _env(high_raw, fps, 0.010, 0.18),
+        "level": _env(level_raw, fps, 0.020, 0.30),
+        "energy": e_slow,
+        "kick": _impulse(n, bf, ba, fps, 0.18),
+        "hit": _impulse(n, hp, ha, fps, 0.12),
+        "kick_acc": _acc(n, bf, ba, fps),
+        "hit_acc": _acc(n, hp, ha, fps),
+        # never multiply time by a reactive value (it jumps backwards); integrate a speed instead
+        "flow": np.cumsum((0.4 + 1.2 * _gauss(e_fast, 0.25 * fps)) / fps).astype(np.float32),
+        "loud": _loudness(pw, freqs, fps),
+    }
+    s = {k: np.ascontiguousarray(v[:n_out], np.float32) for k, v in s.items()}
+
+    pad = 4096
+    lp = np.convolve(mono, np.ones(96, np.float32) / 96, mode="same")
+    return Heard(
+        fps=fps, n=n, n_out=n_out, spec=spec[:n_out].astype(np.float32), s=s,
+        hits=np.ascontiguousarray(beat[beat[:, 0] < n_out]), secs=secs, drums=hits, curves=_drop_curves(pw, freqs),
+        _pcm=np.pad(pcm, ((pad, pad + hop), (0, 0))), _lp=np.pad(lp, (pad, pad + hop)),
+        _peak=float(np.percentile(np.abs(pcm), 99.9) * 1.1 + 1e-9),
+    )
+
+
+def drop_part(h: Heard, drops_at=None, find_drops: bool = True) -> dict:
+    """The song's drops on what listen() heard, as Features has them: {"drops", "rings", and DROP_SCALARS' curves}.
+    drops_at and find_drops as analyze_pcm takes them."""
+    fps, n, n_out = h.fps, h.n, h.n_out
+    found = _drops_from(h.secs, h.drums, *h.curves, fps, pins=drops_at) if find_drops else []   # a drop starts on its hit, to the frame
     found = [(a, min(b, n_out), main) for a, b, main in found if a < n_out - 2 * fps]
     drops = [(a, b) for a, b, _ in found]
     mask = np.zeros(n, np.float32)
@@ -793,36 +857,17 @@ def analyze_pcm(pcm: np.ndarray, fps: int = 60, trim: bool = True, drops_at=None
         t = np.arange(n - a) / fps
         impact[a:] = np.maximum(impact[a:], np.exp(-t / 0.5))
         prev_end = b
+    s = {"drop": _env(mask, fps, 0.06, 1.2), "build": build, "impact": impact}
+    return {"drops": [(float(round(a / fps, 3)), float(round(b / fps, 3))) for a, b in drops],
+            "rings": [float(round(a / fps, 3)) for a, _, main in found if main],
+            **{k: np.ascontiguousarray(v[:n_out], np.float32) for k, v in s.items()}}
 
-    s = {
-        "bass": _env(bass_raw, fps, 0.010, 0.20),
-        "mid": _env(mid_raw, fps, 0.020, 0.25),
-        "high": _env(high_raw, fps, 0.010, 0.18),
-        "level": _env(level_raw, fps, 0.020, 0.30),
-        "energy": e_slow,
-        "kick": _impulse(n, bf, ba, fps, 0.18),
-        "hit": _impulse(n, hp, ha, fps, 0.12),
-        "kick_acc": _acc(n, bf, ba, fps),
-        "hit_acc": _acc(n, hp, ha, fps),
-        # never multiply time by a reactive value (it jumps backwards); integrate a speed instead
-        "flow": np.cumsum((0.4 + 1.2 * _gauss(e_fast, 0.25 * fps)) / fps).astype(np.float32),
-        "drop": _env(mask, fps, 0.06, 1.2),
-        "build": build,
-        "impact": impact,
-        "loud": _loudness(pw, freqs, fps),
-    }
-    s = {k: np.ascontiguousarray(v[:n_out], np.float32) for k, v in s.items()}
 
-    pad = 4096
-    lp = np.convolve(mono, np.ones(96, np.float32) / 96, mode="same")
-    return Features(
-        fps=fps, n=n_out, duration=n_out / fps, spec=spec[:n_out].astype(np.float32), s=s,
-        drops=[(float(round(a / fps, 3)), float(round(b / fps, 3))) for a, b in drops],
-        rings=[float(round(a / fps, 3)) for a, _, main in found if main],
-        hits=np.ascontiguousarray(beat[beat[:, 0] < n_out]),
-        _pcm=np.pad(pcm, ((pad, pad + hop), (0, 0))), _lp=np.pad(lp, (pad, pad + hop)),
-        _peak=float(np.percentile(np.abs(pcm), 99.9) * 1.1 + 1e-9),
-    )
+def with_drops(h: Heard, drops_at=None, find_drops: bool = True, part: dict | None = None) -> Features:
+    """Features: what listen() heard, with the drops (drop_part(h, drops_at, find_drops), or `part` when it is at hand)."""
+    part = drop_part(h, drops_at, find_drops) if part is None else part
+    return Features(fps=h.fps, n=h.n_out, duration=h.n_out / h.fps, spec=h.spec, s={k: h.s[k] if k in h.s else part[k] for k in SCALARS},
+                    drops=part["drops"], rings=part["rings"], hits=h.hits, _pcm=h._pcm, _lp=h._lp, _peak=h._peak)
 
 
 def analyze(path: str, fps: int = 60, trim: bool = True, drops_at=None, find_drops: bool = True) -> Features:

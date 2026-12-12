@@ -30,11 +30,12 @@ from pathlib import Path
 from . import config
 from .gl import ROOT, Engine, disc_spec, manifest, palettes
 from .cover import load as load_cover
+from .encode import duration as _duration
 from .looks import Look, choose, keep, legacy, load_state, recall, remember, resolve, save_state, visuals
 from .mood import measure, place
 from .pipeline import prepare, render_song
 
-EXTS = (".flac", ".m4a", ".mp3", ".mp4", ".wav")
+EXTS = config.EXTS
 STATE = ROOT / "state.json"
 MB_PER_S = 4.5          # MiB of video per second of music at 2560x1440 60 fps (measured 3 to 4.5)
 
@@ -86,15 +87,6 @@ def _awake(on: bool) -> None:
     """Keep Windows from sleeping while a batch runs (ES_CONTINUOUS | ES_SYSTEM_REQUIRED)."""
     if sys.platform == "win32":
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000)
-
-
-def _duration(song: Path) -> float:
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(song)],
-                       capture_output=True, text=True)
-    try:
-        return float(r.stdout.strip())
-    except ValueError:
-        return 180.0
 
 
 def _describe(look: Look) -> str:

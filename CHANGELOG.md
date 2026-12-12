@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0.53
+
+- The pictures in the Look column come many times faster. A Default look took 4 to 7 seconds a picture; now the first picture of a song takes a second or two and the next ones a fraction of a second. A song's Pick gallery fills in about 8 seconds (it took a minute; the first time WaveForm listens to a song, about 20 seconds instead of 80), and once a song is shown, another look picked, a setting or a color changed brings its new pictures without starting the engine again.
+- Drops placed or moved in the Drops sheet no longer make WaveForm listen to the whole song again before its pictures (5 to 6 seconds a song): only the drops are worked out again. What WaveForm keeps of the songs it has listened to no longer grows by a whole song (50 MB and more) with every drop list, and what has not been used for 60 days goes.
+- Listen in the Drops sheet starts sooner, and the first start of WaveForm reads the songs' covers and lengths in well under half the time.
+
 ## 0.1.0.52
 
 - Settings, Encoding: the graphics card can encode the videos (NVIDIA, AMD or Intel, whichever works on the PC). At every quality it is set to give the same picture as the CPU or better, measured against the CPU's videos at each quality with the film grain in dark parts counted, in files about three times the size. 4K videos are made 1.4 to 1.6 times as fast (at 1440p, about as fast as on the CPU), and the CPU stays free. Each video it makes is checked against what was rendered: one that is not right, or an encoder that stops, is made again on the CPU, and the list of finished songs says so.

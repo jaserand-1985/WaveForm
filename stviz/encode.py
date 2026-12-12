@@ -16,6 +16,16 @@ def audio_codec(path: str) -> str:
     return r.stdout.strip()
 
 
+def duration(song) -> float:
+    """A song file's length in seconds (ffprobe); 180 when it cannot say."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(song)],
+                       capture_output=True, text=True)
+    try:
+        return float(r.stdout.strip())
+    except ValueError:
+        return 180.0
+
+
 # The graphics cards' H.264 encoders, in the order they are tried: on a computer with two (a laptop's Intel graphics
 # beside an NVIDIA or AMD card), the separate card's is the better one and comes first. Each lists its settings from
 # the best mode a recent driver has to plainer ones; the first that encodes a test clip that decodes as it went in is

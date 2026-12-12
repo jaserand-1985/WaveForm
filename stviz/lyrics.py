@@ -356,6 +356,13 @@ class Track:
                 self.pics.pop(old).tex.release()
         return p
 
+    def release(self) -> None:
+        """Frees the line pictures' textures, for an engine that goes on without this track (stviz.api stills keeps its
+        engine from one batch of pictures to the next; a closed engine frees them anyway)."""
+        for p in self.pics.values():
+            p.tex.release()
+        self.pics.clear()
+
     # -- the moment -------------------------------------------------------------------------------------------
     def at(self, t: float) -> tuple[int, int]:
         """(the line being sung or last sung, the next one): indices, -1 for none."""

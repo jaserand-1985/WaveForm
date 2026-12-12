@@ -43,7 +43,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from . import config, cover
-from .analyze import Features, analyze, drop_mix
+from .analyze import Features, decode, drop_mix, drop_part, listen, with_drops
 from .cover import _art  # noqa: F401  (kept importable from here)
 from .encode import open_encoder
 from .gl import ROOT, Engine, cover_px, hex_to_linear, manifest, palettes, song_gain, song_soft
@@ -100,24 +100,87 @@ def _atomic_write(path: Path, data: bytes) -> None:
 
 
 def features(song: str, fps: int = 60, pins="config", find: bool | None = None) -> Features:
-    """analyze() with a disk cache. The PCM kept for the waveform is stored as float16.
+    """analyze() with a disk cache, in two parts: what the song sounds like (analyze.listen: nearly all the work, one file
+    per song, the PCM kept for the waveform as float16) and its drops on that (analyze.drop_part: a small file per drop
+    list). So another drop list (the app's Drops sheet, the finder's own for its timeline) costs a fraction of a second,
+    not a whole analysis, and the folder no longer gains the whole song again for each list.
     pins: the song's drops by ear; "config" = its list in the settings, None = none (what the finder finds alone).
     find: drop finding on or off; None = as the settings say."""
+    at, find, trim, key = _analysis(song, fps, pins, find)
+    folder = CACHE / "analysis"
+    _prune(folder)
+    f = _cached(folder / f"{key}.pkl")                  # a whole analysis in one file, as WaveForm 0.1.0.52 and before kept them
+    if f is not None:
+        return dataclasses.replace(f, _pcm=f._pcm.astype(np.float32), _lp=f._lp.astype(np.float32))
+    heard = folder / f"heard-{_key(song, fps, trim)}.pkl"
+    h = _cached(heard)
+    if h is None:                                       # missing, or written by an older version: listen again
+        fresh = listen(decode(song), fps, trim)
+        h = dataclasses.replace(fresh, _pcm=fresh._pcm.astype(np.float16), _lp=fresh._lp.astype(np.float16))
+        _atomic_write(heard, pickle.dumps(h, protocol=pickle.HIGHEST_PROTOCOL))
+    # As kept on disk, also the first time: a song's pictures are the same whether its analysis was just made or read.
+    h = dataclasses.replace(h, _pcm=h._pcm.astype(np.float32), _lp=h._lp.astype(np.float32))
+    drops = folder / f"drops-{key}.pkl"
+    part = _cached(drops)
+    if part is None:
+        part = drop_part(h, at, find)
+        _atomic_write(drops, pickle.dumps(part, protocol=pickle.HIGHEST_PROTOCOL))
+    return with_drops(h, part=part)
+
+
+def _analysis(song: str, fps: int, pins, find) -> tuple:
+    """(the drop list, drop finding on or off, trim, the cache key) that features() works with for this song now."""
     cfg = _cfg()
     trim = bool(cfg["timing"]["trim_silence"])
     at = cfg.get("drops", {}).get(Path(song).stem) if pins == "config" else pins
     find = bool(cfg["timing"].get("drops", True)) if find is None else find
     pins_key = None if at is None else tuple(str(x) for x in at)       # [] (no drops) is not None (the finder's)
-    path = CACHE / "analysis" / f"{_key(song, fps, trim, find, pins_key)}.pkl"
+    return at, find, trim, _key(song, fps, trim, find, pins_key)
+
+
+def analysis_key(song: str, fps: int = 60, pins="config", find: bool | None = None) -> str:
+    """What features() is keyed by now: the song's file, its drop list and the settings that change the analysis. While
+    it is the same, so is the analysis (stviz.api stills keeps a song's between batches of pictures)."""
+    return _analysis(song, fps, pins, find)[3]
+
+
+def _cached(path: Path):
+    """What the pickle at path holds, None when there is none or it cannot be read (written by an older version). A file
+    read is marked as used (its modified time), for _prune."""
     try:
-        f = pickle.loads(path.read_bytes())
-        return dataclasses.replace(f, _pcm=f._pcm.astype(np.float32), _lp=f._lp.astype(np.float32))
-    except Exception:                                   # missing, or written by an older version: analyse again
+        data = pickle.loads(path.read_bytes())
+    except Exception:
+        return None
+    try:
+        os.utime(path)
+    except OSError:
         pass
-    f = analyze(song, fps, trim=trim, drops_at=at, find_drops=find)
-    small = dataclasses.replace(f, _pcm=f._pcm.astype(np.float16), _lp=f._lp.astype(np.float16))
-    _atomic_write(path, pickle.dumps(small, protocol=pickle.HIGHEST_PROTOCOL))
-    return f
+    return data
+
+
+_PRUNED = False
+UNUSED_DAYS = 60
+
+
+def _prune(folder: Path) -> None:
+    """Once a run: the analyses no picture has read for UNUSED_DAYS days go (a song file replaced, a drop list left
+    behind: each was the whole song again, 50 MB and more), and the half-written files of a run that was stopped."""
+    global _PRUNED
+    if _PRUNED:
+        return
+    _PRUNED = True
+    now = time.time()
+    try:
+        entries = list(os.scandir(folder))
+    except OSError:
+        return
+    for e in entries:
+        try:
+            age = now - e.stat().st_mtime
+            if (e.name.endswith(".pkl") and age > UNUSED_DAYS * 86400) or (e.name.endswith(".tmp") and age > 86400):
+                os.unlink(e.path)
+        except OSError:                                 # being read or written just now: another time
+            pass
 
 
 def cover_art(song: str) -> Image.Image:
@@ -220,17 +283,26 @@ def dress(eng: Engine, song: Song, a, *worlds) -> None:
     eng.ring_soft = float(worlds[0].meta.get("ring_soft", 0.0)) if worlds and worlds[0] is not None else 0.0
     eng.react = cover.reacting(_cfg().get("react"), getattr(a, "tuning", None))   # Settings', or the song's own (stviz.api still)
     meta = worlds[0].meta if worlds and worlds[0] is not None else {}
+    memo = song.__dict__.setdefault("_dressed", {})       # the pictures made of this cover so far (cover.dress)
     if meta.get("disc_art") == "emblem":                  # the channel look: the cover as backdrop, the emblem in the disc
         own = getattr(a, "tuning", None)
         name, cols = _pal_hex(song, worlds[0], a) if cover.recolored(own) else ("cover" if a.palette == "cover" else "emblem", None)
-        back, spr = cover.dress(song.art, meta, name, cover_px(eng.h, *worlds), cols, tuned=cover.recolored(own), disc=(own or {}).get("badge"))
+        back, spr = cover.dress(song.art, meta, name, cover_px(eng.h, *worlds), cols, tuned=cover.recolored(own), disc=(own or {}).get("badge"),
+                                memo=memo)
+    else:                                                 # the cover's square enlarged, and the cover in the disc
+        back, spr = cover.dress(song.art, meta, "cover", cover_px(eng.h, *worlds), memo=memo)
+    _show(eng, back, None if a.no_disc else spr)
+
+
+def _show(eng: Engine, back, spr) -> None:
+    """eng.set_art(back) and eng.set_cover(spr), each left out while the engine still holds that very picture: in a
+    batch of pictures of one song the 2560-pixel cover goes to the graphics card once, not once a picture."""
+    held = eng.__dict__.get("_shown", (None, None, None, None))
+    if not (held[0] is back and held[1] is eng.art):
         eng.set_art(back)
-        eng.set_cover(None if a.no_disc else spr)
-        return
-    if not hasattr(song, "_big"):
-        object.__setattr__(song, "_big", cover.enlarge(cover.square(song.art)))
-    eng.set_art(song._big)
-    eng.set_cover(None if a.no_disc else cover.sprite(song.art, cover_px(eng.h, *worlds)))
+    if not (held[2] is spr and held[3] is eng.cover):
+        eng.set_cover(spr)
+    eng._shown = (back, eng.art, spr, eng.cover)
 
 
 def render_still(eng: Engine, f: Features, scene, i: int, pal, seed=0.37, ring=None) -> Image.Image:
