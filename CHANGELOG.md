@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0.54
+
+- Choosing another song in the Look column brings its pictures sooner. The engine that makes them now stays from song to song with every look already prepared, and a second one waits ready for when you switch while the first is still busy. The first one starts with WaveForm, so the first pictures after opening it come sooner too (the Default looks' first in about two and a half seconds instead of three and a half).
+- WaveForm listens to a song it has not heard before in about half the time (2.5 seconds instead of 5 to 6), so that song's first pictures and its Drops timeline come sooner.
+- Each picture after a song's first takes about a third of the time it did.
+
 ## 0.1.0.53
 
 - The pictures in the Look column come many times faster. A Default look took 4 to 7 seconds a picture; now the first picture of a song takes a second or two and the next ones a fraction of a second. A song's Pick gallery fills in about 8 seconds (it took a minute; the first time WaveForm listens to a song, about 20 seconds instead of 80), and once a song is shown, another look picked, a setting or a color changed brings its new pictures without starting the engine again.

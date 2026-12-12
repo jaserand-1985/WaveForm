@@ -53,6 +53,27 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   zoom on kicks; Cubes has 0. The drop's zoom (`punch_impact`) is unchanged. Its speed on a kick was up to 2.7x its
   median, now 1.3x (the flow's own). `qa` on Break The Sky passes (flash 2, jump 11.9, drop/x 1.49).
 
+- 0.1.0.54: responsiveness, second round (same request). Same bytes again, checked against 0.1.0.53 side by side
+  (every engine command, 26 stills, the analysis on 7 songs x 4-5 drop lists, `enlarge` at 4 sizes x 3 covers). The
+  picture lane's `stills` process now stays from song to song (the engine and its compiled scenes kept; another song
+  resets only the song's state in `_still_setup`) and a spare one waits ready (`engine.rs`: `spare`, the first started
+  with the engine; a busy process is killed on a song change and the spare takes over; `processes` lets Stop end idle
+  ones too). Idle, a `stills` process warms itself (`_still_warm`: the engine, then each scene compiled, a request
+  first). It reads stdin with `os.read` only when `PeekNamedPipe` says a line has come (`_Lines`): a thread blocked in a
+  read of stdin hung the process, as Windows holds every DLL load (numpy's, the GPU driver's) until such a read
+  returns. A batch makes the other kind of cover picture than its first picture's on a thread meanwhile
+  (`_make_ahead`; a world's enlarged cover, a Default look's backdrop and badge). Per picture: the beat grid is kept per
+  hits (`analyze._GRIDS`; hit_table was rebuilt whenever two looks' softness differed, 0.1-0.5 s each) and its scan runs
+  on threads; the palette is kept per song (`preview._pal_hex`). Analysis 5.6 -> 2.4 s: `listen` runs the picture's
+  hits, the short-window STFT and the oscilloscope low-pass on threads beside the long window; `_stft` chunks on
+  threads (strided frames, no index array); `_fine_curves` perc beside the low curves; `_band` builds the long FFT's
+  filters only where they are not 0; `_env` follows a 1-D curve in Python floats rounded as numpy stores them
+  (`_env_line`). `enlarge`: its blur beside the rank filters, the rest in row bands. Measured (app start to pictures,
+  screenshot mode, own LOCALAPPDATA, against 0.1.0.53): Default first 3.4 -> 2.5 s, all 3.8 -> 2.9 s; Pick 6.3 ->
+  4.3-5.0 s; a song switch in a warm process 1.9 -> 1.3-1.5 s for 3-4 looks; timeline of a new song 5.4 -> 3.7 s. The
+  window's own frame costs 0.5-1.3 ms (measured headless, release). Checks: selftest, `drop_score` 71 of 76, acceptance,
+  api_test (the lane's protocol), cargo test, the ignored engine tests (the lane test now covers an idle song switch, a
+  busy one through the spare, Stop with idle processes).
 - 0.1.0.53: responsiveness (the owner: "work on responsiveness and optimization on this project, anything that isn't a
   full render", "we do not want to introduce any bugs"). Every change gives the same bytes as before, checked against
   HEAD's code side by side (scratch engine folders): `cover.backdrop`/`recolor`/`enlarge` on all 40 covers, the analysis

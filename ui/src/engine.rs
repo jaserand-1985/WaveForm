@@ -3,8 +3,9 @@
 //! and comes back as a `Msg` over a channel, with a repaint request, so the window never waits.
 //!
 //! One render at a time, in its own Job Object so Stop also ends ffmpeg. Stills run in a second,
-//! low-priority lane: one process per song (`stills`), kept between its batches of pictures; asking
-//! for another song drops what is queued and ends that process.
+//! low-priority lane: a `stills` process kept from batch to batch and song to song, and a spare one
+//! ready beside it; asking for another song drops what is queued and ends the batch in progress
+//! (with its process, if it was busy: the spare takes over).
 
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -287,7 +288,10 @@ struct LaneState {
 struct Lane {
     state: Mutex<LaneState>,
     wake: Condvar,
+    /// The job of the batch in flight, while it is: another song asked for meanwhile ends it (and its process).
     running: Mutex<Option<Arc<Job>>>,
+    /// The jobs of the lane's processes (the one at work and the spare), busy or not: Stop ends them all.
+    processes: Mutex<Vec<Arc<Job>>>,
 }
 
 type Task = Box<dyn FnOnce() + Send>;
@@ -307,7 +311,7 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(location: Location, tx: Sender<Msg>, ctx: egui::Context) -> Engine {
-        let lane = Arc::new(Lane { state: Mutex::new(LaneState::default()), wake: Condvar::new(), running: Mutex::new(None) });
+        let lane = Arc::new(Lane { state: Mutex::new(LaneState::default()), wake: Condvar::new(), running: Mutex::new(None), processes: Mutex::default() });
         let (writer, tasks) = std::sync::mpsc::channel::<Task>();
         std::thread::spawn(move || {
             for task in tasks {
@@ -706,7 +710,8 @@ impl Engine {
         self.stop_listening();
     }
 
-    /// Drops the pictures queued and the batch in progress (a render needs the GPU).
+    /// Drops the pictures queued and the batch in progress, and ends the lane's processes, busy or not (an update is
+    /// about to replace the engine; the app closes).
     pub fn stop_stills(&self) {
         if let Ok(mut state) = self.lane.state.lock() {
             state.queue.clear();
@@ -714,6 +719,11 @@ impl Engine {
         }
         if let Some(job) = self.lane.running.lock().ok().and_then(|slot| slot.clone()) {
             job.kill();
+        }
+        if let Ok(jobs) = self.lane.processes.lock() {
+            for job in jobs.iter() {
+                job.kill();
+            }
         }
     }
 
@@ -727,7 +737,7 @@ impl Engine {
     }
 
     /// Asks for pictures of one song. Another song than last time drops the queue and the batch
-    /// in progress. Each picture comes back as `Msg::Still`.
+    /// in progress (with its process; an idle one stays and takes the new song). Each picture comes back as `Msg::Still`.
     pub fn stills(&self, song: &str, items: Vec<StillItem>) {
         let Ok(mut state) = self.lane.state.lock() else { return };
         if state.song != song {
@@ -749,8 +759,13 @@ impl Engine {
     fn start_lane(&self) {
         let (lane, location, send) = (self.lane.clone(), self.location.clone(), self.sender());
         std::thread::spawn(move || {
-            // The engine process of the song the pictures are of, kept from one batch to the next (StillServer).
+            // The engine process at work, kept from one batch to the next and from one song to the next while it is not
+            // busy (StillServer), and a spare, ready (warmed) for when the one at work must go: another song asked for
+            // while it was busy with the last one.
             let mut server: Option<StillServer> = None;
+            // Started with the engine, so it gets ready (its imports, the graphics, the scenes compiled) while the window
+            // reads the song list: the first pictures asked for do not wait for all that.
+            let mut spare: Option<StillServer> = StillServer::start_in(&lane, &location);
             loop {
                 let next = {
                     let Ok(mut state) = lane.state.lock() else { return };
@@ -761,7 +776,7 @@ impl Engine {
                         if !state.queue.is_empty() {
                             break Next::Batch(state.generation, state.song.clone(), std::mem::take(&mut state.queue));
                         }
-                        if server.is_none() {
+                        if server.is_none() && spare.is_none() {
                             let Ok(woken) = lane.wake.wait(state) else { return };
                             state = woken;
                         } else {
@@ -774,28 +789,25 @@ impl Engine {
                     }
                 };
                 let (generation, song, items) = match next {
-                    Next::Stop => return, // the process goes with `server`
+                    Next::Stop => return, // the processes go with `server` and `spare`
                     Next::Idle => {
                         end_server(&lane, &mut server);
+                        end_server(&lane, &mut spare);
                         continue;
                     }
                     Next::Batch(generation, song, items) => (generation, song, items),
                 };
-                // A process for another song, or one that has ended (stopped for a newer song, by stop_stills, or failed).
-                if server.as_mut().is_some_and(|s| s.song != song || s.job.killed() || !matches!(s.child.try_wait(), Ok(None))) {
+                // One that has ended (killed for a newer song while busy, by stop_stills, or failed) goes; the spare
+                // takes the work, else a new one starts.
+                if server.as_mut().is_some_and(|s| !s.alive()) {
                     end_server(&lane, &mut server);
+                }
+                if spare.as_mut().is_some_and(|s| !s.alive()) {
+                    end_server(&lane, &mut spare);
                 }
                 let wanted = || lane.state.lock().is_ok_and(|s| s.generation == generation);
                 if server.is_none() && wanted() {
-                    match StillServer::start(&location, &song) {
-                        Ok(started) => {
-                            if let Ok(mut slot) = lane.running.lock() {
-                                *slot = Some(started.job.clone());
-                            }
-                            server = Some(started);
-                        }
-                        Err(message) => log(&format!("engine stills: {message}")),
-                    }
+                    server = spare.take().or_else(|| StillServer::start_in(&lane, &location));
                 }
                 let request = json!({
                     "song": song, "width": 640, "height": 360,
@@ -805,6 +817,9 @@ impl Engine {
                 let mut whole = false;
                 if let Some(s) = server.as_mut().filter(|_| wanted()) {
                     let job = s.job.clone();
+                    if let Ok(mut slot) = lane.running.lock() {
+                        *slot = Some(job.clone());
+                    }
                     let mut on_line = |line: Value| {
                         let out = line.get("out").or_else(|| line.get("path")).and_then(Value::as_str).map(PathBuf::from);
                         let ok = line.get("path").is_some_and(|p| !p.is_null());
@@ -824,38 +839,45 @@ impl Engine {
                         }
                     };
                     whole = s.batch(&request, &mut on_line);
+                    if let Ok(mut slot) = lane.running.lock() {
+                        *slot = None;
+                    }
                 }
                 if !whole {
-                    end_server(&lane, &mut server); // it ended part way: the next batch starts another
+                    end_server(&lane, &mut server); // it ended part way: the spare, or another, takes the next batch
                 }
                 // Whatever the batch did not answer (a stopped batch, a song that could not be read).
                 for item in items.iter().filter(|i| !answered.contains(&i.out)) {
                     send(Msg::Still { out: item.out.clone(), ok: false });
+                }
+                // A spare made ready meanwhile, once the batch the window waited for is done (not beside it).
+                if whole && spare.is_none() && lane.state.lock().is_ok_and(|s| !s.stopped) {
+                    spare = StillServer::start_in(&lane, &location);
                 }
             }
         });
     }
 }
 
-/// How long the picture lane keeps its engine process after its last picture: it holds the song (a few hundred MB) and
-/// a graphics context.
+/// How long the picture lane keeps its engine processes after its last picture: each holds a song (a few hundred MB)
+/// and a graphics context.
 const LANE_IDLE: Duration = Duration::from_secs(90);
 
 /// What the picture lane does next.
 enum Next {
     Batch(u64, String, Vec<StillItem>),
-    /// Nothing asked for in LANE_IDLE: the process goes.
+    /// Nothing asked for in LANE_IDLE: the processes go.
     Idle,
     /// The engine is being dropped.
     Stop,
 }
 
-/// The picture lane's engine process (`stills`): one per song, kept between batches while that song is the one asked
-/// for. A batch of a song already shown then costs what its pictures cost (tens of ms each), not the engine's start (a
-/// second) and the pictures of the cover (a second or two). In its own Job Object: another song, Stop and the app's end
-/// kill it there.
+/// One of the picture lane's engine processes (`stills`), kept from one batch to the next and from song to song: a
+/// batch then costs what its pictures cost (tens of ms each), not the engine's start (a second), the scenes' compiling
+/// (a tenth of a second to more than half a second each) and the pictures of the cover (a second or two, once a song).
+/// It gets itself ready meanwhile (stviz.api stills). In its own Job Object: another song asked for while it is busy,
+/// Stop and the app's end kill it there.
 struct StillServer {
-    song: String,
     job: Arc<Job>,
     child: std::process::Child,
     stdin: Option<std::process::ChildStdin>,
@@ -864,7 +886,7 @@ struct StillServer {
 }
 
 impl StillServer {
-    fn start(location: &Location, song: &str) -> Result<StillServer, String> {
+    fn start(location: &Location) -> Result<StillServer, String> {
         let job = Job::new().map(Arc::new).ok_or("Windows refused to make a job object for the engine.")?;
         let mut child = location.command("stills").spawn().map_err(|e| format!("The engine could not start: {e}"))?;
         job.assign(&child);
@@ -874,7 +896,28 @@ impl StillServer {
             return Err("the engine's pipes could not be opened".into());
         };
         let stderr = child.stderr.take().map(|mut pipe| std::thread::spawn(move || read_tail(&mut pipe, STDERR_KEPT)));
-        Ok(StillServer { song: song.to_string(), job, child, stdin: Some(stdin), lines: BufReader::new(stdout).split(b'\n'), stderr })
+        Ok(StillServer { job, child, stdin: Some(stdin), lines: BufReader::new(stdout).split(b'\n'), stderr })
+    }
+
+    /// start(), its job listed in the lane's (Stop ends it), or None when it could not start (said in engine.log).
+    fn start_in(lane: &Lane, location: &Location) -> Option<StillServer> {
+        match StillServer::start(location) {
+            Ok(started) => {
+                if let Ok(mut jobs) = lane.processes.lock() {
+                    jobs.push(started.job.clone());
+                }
+                Some(started)
+            }
+            Err(message) => {
+                log(&format!("engine stills: {message}"));
+                None
+            }
+        }
+    }
+
+    /// Not killed and still running.
+    fn alive(&mut self) -> bool {
+        !self.job.killed() && matches!(self.child.try_wait(), Ok(None))
     }
 
     /// Sends one batch (a `still` request, one line) and hands each answer to `on_line`. True when the engine answered
@@ -913,13 +956,16 @@ impl Drop for StillServer {
     }
 }
 
-/// Ends the lane's process, if there is one, and lets go of its job.
+/// Ends one of the lane's processes, if there is one, and lets go of its job.
 fn end_server(lane: &Lane, server: &mut Option<StillServer>) {
     if let Some(ended) = server.take() {
         if let Ok(mut slot) = lane.running.lock()
             && slot.as_ref().is_some_and(|job| Arc::ptr_eq(job, &ended.job))
         {
             *slot = None;
+        }
+        if let Ok(mut jobs) = lane.processes.lock() {
+            jobs.retain(|job| !Arc::ptr_eq(job, &ended.job));
         }
         drop(ended);
     }
@@ -1079,18 +1125,41 @@ mod tests {
         eprintln!("second batch: {got:?} in {:?}", started.elapsed());
         assert_eq!(got.iter().map(|(_, ok)| *ok).collect::<Vec<_>>(), [true, true, false], "a look that does not exist fails alone");
         if engine.location.is_bundled() {
-            assert_eq!(pythons(), 1, "one engine process for the lane");
+            assert!(pythons() <= 2, "the lane's process and its spare, no more");
         }
 
-        // Another song: a new process, the old one gone.
+        // Another song while the process is idle: it takes the song.
         let other = vec![item("emblem", "calm", "b1")];
+        let started = Instant::now();
         engine.stills(&song("Two"), other.clone());
         let got = stills_answered(&rx, &[other[0].out.clone()]);
+        eprintln!("another song, the process idle: {got:?} in {:?}", started.elapsed());
         assert!(got.len() == 1 && got[0].1, "{got:?}");
+
+        // Another song while it is busy: the batch in progress ends (its pictures are not made), the spare takes the new song.
+        std::thread::sleep(Duration::from_secs(8)); // the spare gets ready meanwhile
+        let busy: Vec<StillItem> = ["aurora", "blob", "bokeh", "clouds", "cubes", "eclipse", "gridrun", "mandala", "saturn", "skyline"]
+            .iter()
+            .enumerate()
+            .map(|(k, look)| item(look, "drop", &format!("c{k}")))
+            .collect();
+        engine.stills(&song("Two"), busy.clone());
+        std::thread::sleep(Duration::from_millis(150));
+        let switched = vec![item("default_v3", "drop", "c99")];
+        let started = Instant::now();
+        engine.stills(&song("One"), switched.clone());
+        let mut outs: Vec<PathBuf> = busy.iter().map(|i| i.out.clone()).collect();
+        outs.push(switched[0].out.clone());
+        let got = stills_answered(&rx, &outs);
+        eprintln!("switched while busy: the new song's picture {:?} after {:?}", got.iter().find(|(p, _)| p == &switched[0].out), started.elapsed());
+        assert!(got.iter().any(|(p, ok)| p == &switched[0].out && *ok), "{got:?}");
 
         // Stopped (an update, the app's end): the next batch starts another process and is answered.
         engine.stop_stills();
         std::thread::sleep(Duration::from_millis(300));
+        if engine.location.is_bundled() {
+            assert_eq!(pythons(), 0, "Stop ends the lane's processes, the idle ones too");
+        }
         let after = vec![item("cubes", "drop", "b2")];
         engine.stills(&song("Two"), after.clone());
         let got = stills_answered(&rx, &[after[0].out.clone()]);

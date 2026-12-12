@@ -12,8 +12,12 @@ visuals feel "tight": impulses peak on the exact frame of the hit, and `build` r
 """
 from __future__ import annotations
 
+import hashlib
+import os
 import subprocess
 import sys
+from array import array
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
@@ -98,15 +102,25 @@ def decode(path: str) -> np.ndarray:
 
 
 def _stft(x, n_fft, hop, n):
-    """|STFT|, frame i centred on sample i*hop. Chunked so memory stays bounded."""
+    """|STFT|, frame i centred on sample i*hop. In chunks of 1024 frames, so memory stays bounded, worked out on a few
+    threads at once (each chunk is its own numbers; numpy's FFT lets go of the interpreter while it works). A chunk's
+    frames are a strided view of the signal, not copied out through an index array."""
     xp = np.pad(x, (n_fft // 2, n_fft + hop))
     win = np.hanning(n_fft).astype(np.float32)
     out = np.empty((n, n_fft // 2 + 1), np.float32)
-    for a in range(0, n, 1024):
+    frames = np.lib.stride_tricks.sliding_window_view(xp, n_fft)     # row k: xp[k : k + n_fft]
+
+    def part(a):
         b = min(a + 1024, n)
-        idx = np.arange(a, b)[:, None] * hop + np.arange(n_fft)[None, :]
-        out[a:b] = np.abs(np.fft.rfft(xp[idx] * win, axis=1))
+        out[a:b] = np.abs(np.fft.rfft(frames[a * hop:(b - 1) * hop + 1:hop] * win, axis=1))
+    with ThreadPoolExecutor(max_workers=_workers(4)) as pool:
+        list(pool.map(part, range(0, n, 1024)))
     return out
+
+
+def _workers(most: int) -> int:
+    """Threads for one part of the analysis: at most `most`, and at most half the processors (a render may be running)."""
+    return max(1, min(most, (os.cpu_count() or 1) // 2))
 
 
 def _band_matrix(n_fft, fmin=30.0, fmax=16000.0):
@@ -125,15 +139,37 @@ def _band_matrix(n_fft, fmin=30.0, fmax=16000.0):
 
 
 def _env(x, fps, attack, release):
-    """Attack/release follower (seconds). attack=0 -> instant rise."""
+    """Attack/release follower (seconds). attack=0 -> instant rise. A single curve (1-D, float32 or float64) is followed
+    by _env_line: the same numbers, fifteen times as fast."""
     a = 1.0 if attack <= 0 else 1 - np.exp(-1 / (fps * attack))
     r = 1 - np.exp(-1 / (fps * release))
+    if x.ndim == 1 and x.dtype in (np.float32, np.float64) and len(x):
+        return _env_line(x, float(a), float(r))
     y = np.empty_like(x)
     y[0] = x[0]
     for i in range(1, len(x)):
         d = x[i] - y[i - 1]
         y[i] = y[i - 1] + d * np.where(d > 0, a, r)
     return y
+
+
+def _env_line(x, a: float, r: float) -> np.ndarray:
+    """_env's steps for one curve in Python floats, each result rounded to the curve's own precision as numpy stores it
+    (an array("f") slot rounds as a float32 array does): x[i] - y[i-1] at that precision, the rest in double, as numpy
+    works out a float32 value times a float64 one. A Python loop of numpy steps took 50 ms a curve, and held up the
+    analysis's other threads."""
+    code = "f" if x.dtype == np.float32 else "d"
+    xs = x.tolist()
+    out = array(code, bytes(x.itemsize * len(xs)))
+    step = array(code, [0.0])
+    out[0] = xs[0]
+    prev = out[0]
+    for i in range(1, len(xs)):
+        step[0] = xs[i] - prev
+        d = step[0]
+        out[i] = prev + d * (a if d > 0 else r)
+        prev = out[i]
+    return np.frombuffer(out, np.dtype(code)).copy()
 
 
 def _gauss(x, sigma):
@@ -241,8 +277,17 @@ def _fine_curves(mono):
               back has not been hit again).
     punch   : the 90-250 Hz band's level in dB over 10 ms: where a kick's punch is, a held bass's upper part, and little
               of a snare. A kick under a loud bass hardly lifts the 30-150 Hz band, but its punch here rises 15-30 dB in a
-              few milliseconds and dies within 0.2 s (_hits: attack and decay)."""
+              few milliseconds and dies within 0.2 s (_hits: attack and decay).
+    perc is worked out on a thread of its own meanwhile: nothing of it is shared with the other two."""
     n = len(mono) // FINE_HOP
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        perc = pool.submit(_perc_curve, mono, n)
+        lowrise, punch = _low_curves(mono, n)
+        return perc.result().astype(np.float32), lowrise.astype(np.float32), punch.astype(np.float32)
+
+
+def _perc_curve(mono, n):
+    """_fine_curves' perc (see there), n frames."""
     S = _stft(mono, 1024, FINE_HOP, n) ** 2
     fr = np.fft.rfftfreq(1024, 1 / SR)
     e = np.geomspace(150, 16000, 45)
@@ -251,13 +296,28 @@ def _fine_curves(mono):
     L = 10 * np.log10(B + np.percentile(B, 99, axis=0) * 10 ** -4.5 + 1e-20)
     D = np.zeros_like(L)
     D[3:] = np.maximum(L[3:] - np.minimum(L[1:-2], L[:-3]), 0)
-    perc = np.median(D, axis=1)
+    return np.median(D, axis=1)
 
+
+def _band(ff, lo, lo_w, hi, hi_w):
+    """A band-pass with soft edges on the frequencies ff (ascending): ease((ff - lo) / lo_w) * ease((hi - ff) / hi_w), ease
+    a smoothstep clipped to 0..1. Worked out only between lo and hi: outside, one of the two is 0 and so is the product
+    (the same +0.0 as working it out), a hundredth of the frequencies of a whole song's FFT."""
+    def ease(t):
+        u = np.clip(t, 0, 1)
+        return u * u * (3 - 2 * u)
+    out = np.zeros_like(ff)
+    a, b = np.searchsorted(ff, lo, "right"), np.searchsorted(ff, hi, "left")
+    out[a:b] = ease((ff[a:b] - lo) / lo_w) * ease((hi - ff[a:b]) / hi_w)
+    return out
+
+
+def _low_curves(mono, n):
+    """_fine_curves' (lowrise, punch) (see there), n frames."""
     m = 1 << int(np.ceil(np.log2(max(len(mono), 2))))            # a power of two: the one long FFT stays fast
     X = np.fft.rfft(mono, m)                                     # both filters below are made from it (it was made twice)
     ff = np.fft.rfftfreq(m, 1 / SR)
-    ease = lambda t: (lambda u: u * u * (3 - 2 * u))(np.clip(t, 0, 1))
-    x = np.fft.irfft(X * (ease((ff - 18) / 30) * ease((230 - ff) / 110)), m)[:len(mono)]   # wide soft edges: a sharp filter rings before the kick
+    x = np.fft.irfft(X * _band(ff, 18, 30, 230, 110), m)[:len(mono)]   # wide soft edges: a sharp filter rings before the kick
     c = np.concatenate([[0.0], np.cumsum(x * x, dtype=np.float64)])
     del x                                                        # X stays instead: the memory used is as it was
     w, i = int(0.020 * SR), np.arange(n) * FINE_HOP
@@ -268,14 +328,14 @@ def _fine_curves(mono):
     pad = np.pad(ldb, (f120, 0), mode="edge")
     win = np.lib.stride_tricks.sliding_window_view(pad, f120 + 1)[:n]             # row t: ldb[t - f120 .. t]
     base = np.maximum(win[:, f120 - f30:f120].min(1), np.median(win[:, :f120 - f40 + 1], axis=1))
-    y = np.fft.irfft(X * (ease((ff - 90) / 30) * ease((250 - ff) / 100)), m)[:len(mono)]
+    y = np.fft.irfft(X * _band(ff, 90, 30, 250, 100), m)[:len(mono)]
     del X
     cy = np.concatenate([[0.0], np.cumsum(y * y, dtype=np.float64)])
     w10 = int(0.010 * SR)
     lo, hi = np.clip(i - w10 // 2, 0, len(mono)), np.clip(i + w10 // 2, 0, len(mono))
     q = (cy[hi] - cy[lo]) / np.maximum(hi - lo, 1)
     punch = 10 * np.log10(q + np.percentile(q, 99) * 1e-4 + 1e-20)
-    return perc.astype(np.float32), np.maximum(ldb - base, 0).astype(np.float32), punch.astype(np.float32)
+    return np.maximum(ldb - base, 0), punch
 
 
 def _locmax(o, r):
@@ -377,7 +437,22 @@ def _loudness(pw, freqs, fps):
     return _env(np.clip(10 ** ((db - avg) / 20.0), 0.0, 2.0).astype(np.float32), fps, 0.05, 0.4)
 
 
+_GRIDS: dict = {}       # _beat_grid's answers by the hits they came from: gl.hit_table asks again for every look of a song
+
+
 def _beat_grid(hits, fps, period=None):
+    """_beat_grid_of, each answer kept (the last 16): the same hits give the same grid, and the scan takes a tenth of a
+    second or more."""
+    hits = np.asarray(hits)
+    key = (hashlib.sha1(np.ascontiguousarray(hits).tobytes()).hexdigest(), hits.shape, hits.dtype.str, fps, period)
+    if key not in _GRIDS:
+        if len(_GRIDS) >= 16:
+            _GRIDS.pop(next(iter(_GRIDS)))
+        _GRIDS[key] = _beat_grid_of(hits, fps, period)
+    return _GRIDS[key]
+
+
+def _beat_grid_of(hits, fps, period=None):
     """The song's beat from its drum hits: (period, phase, step) in seconds, or None when the hits keep no steady
     tempo. A hit is on the beat when (time - phase) is a whole number of steps.
 
@@ -397,8 +472,15 @@ def _beat_grid(hits, fps, period=None):
 
     def coh(ps):
         out = np.empty(len(ps))
-        for i in range(0, len(ps), 500):
+
+        def part(i):                                             # 500 periods: each its own numbers, in its own rows
             out[i:i + 500] = np.abs((w[None, :] * np.exp(4j * np.pi * t[None, :] / ps[i:i + 500, None])).sum(1))
+        starts = range(0, len(ps), 500)
+        if len(starts) > 1:                                      # the scan's 18 parts on several threads at once
+            with ThreadPoolExecutor(max_workers=_workers(8)) as pool:
+                list(pool.map(part, starts))
+        else:
+            part(0)
         return out / w.sum()
 
     P = period
@@ -761,7 +843,18 @@ def listen(pcm: np.ndarray, fps: int = 60, trim: bool = True) -> Heard:
     assert SR % fps == 0, "fps must divide 48000 (24, 25, 30, 50, 60)"
     hop, mono = SR // fps, pcm.mean(1)
     n = int(np.ceil(len(mono) / hop))
+    # The drum hits for the picture (the longest part), the short window's spectrum and the low-passed signal for the
+    # oscilloscope need nothing of the long window's: they are worked out on threads of their own meanwhile.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        beat_job = pool.submit(_hits, mono, fps)
+        short_job = pool.submit(_stft, mono, 2048, hop, n)
+        lp_job = pool.submit(np.convolve, mono, np.ones(96, np.float32) / 96, "same")
+        return _listened(pcm, fps, trim, hop, mono, n, short_job, beat_job, lp_job)
 
+
+def _listened(pcm, fps, trim, hop, mono, n, short_job, beat_job, lp_job) -> Heard:
+    """listen()'s work, the short window's spectrum, the picture's drum hits and the low-passed signal coming from
+    short_job, beat_job and lp_job."""
     # --- long window: spectrum picture and band levels ------------------------------------
     NF = 4096
     pw = _stft(mono, NF, hop, n) ** 2
@@ -786,13 +879,13 @@ def listen(pcm: np.ndarray, fps: int = 60, trim: bool = True) -> Heard:
 
     # --- short window: onsets ------------------------------------------------------------
     NS = 2048
-    ms = _stft(mono, NS, hop, n)
+    ms = short_job.result()                                       # _stft(mono, NS, hop, n)
     fs = np.fft.rfftfreq(NS, 1 / SR)
     scale = np.percentile(ms, 99.9) + 1e-9
     kp, ka, ko = _onsets(ms, fs, 30, 150, fps, scale)
     hp, ha, ho = _onsets(ms, fs, 2000, 10000, fps, scale)
     hits = _drums(ms, fs, fps, scale)                             # for the drop finder
-    beat = _hits(mono, fps)                                       # for the picture
+    beat = beat_job.result()                                      # _hits(mono, fps): for the picture
     beat = beat[beat[:, 0] < n]
     bf = beat[:, 0].astype(int)
     ba = np.clip((beat[:, 1] - 0.40) / 0.50, 0.0, 1.0)
@@ -829,7 +922,7 @@ def listen(pcm: np.ndarray, fps: int = 60, trim: bool = True) -> Heard:
     s = {k: np.ascontiguousarray(v[:n_out], np.float32) for k, v in s.items()}
 
     pad = 4096
-    lp = np.convolve(mono, np.ones(96, np.float32) / 96, mode="same")
+    lp = lp_job.result()                                          # np.convolve(mono, np.ones(96, np.float32) / 96, "same")
     return Heard(
         fps=fps, n=n, n_out=n_out, spec=spec[:n_out].astype(np.float32), s=s,
         hits=np.ascontiguousarray(beat[beat[:, 0] < n_out]), secs=secs, drums=hits, curves=_drop_curves(pw, freqs),

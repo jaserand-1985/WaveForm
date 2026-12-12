@@ -32,6 +32,7 @@ import dataclasses
 import difflib
 import hashlib
 import io
+import json
 import os
 import pickle
 import tempfile
@@ -254,8 +255,16 @@ def _ring(eng: Engine, world, a):
 
 def _pal_hex(song: Song, world, a) -> tuple[str, list[str]]:
     """(the palette in force, its five colours as hex): --palette's, with the song's own colours when a.tuning holds
-    them (the app's stills: stviz.api still)."""
-    return cover.look_colors(song.art, _pal_name(world, a), getattr(a, "tuning", None))
+    them (the app's stills: stviz.api still). Kept with the song (the last 32 asked for): working them out of the cover
+    took 20 ms a picture."""
+    name, tuning = _pal_name(world, a), getattr(a, "tuning", None)
+    key, memo = (name, json.dumps(tuning, sort_keys=True)), song.__dict__.setdefault("_palettes", {})
+    if key not in memo:
+        if len(memo) >= 32:
+            memo.pop(next(iter(memo)))
+        memo[key] = cover.look_colors(song.art, name, tuning)
+    name, cols = memo[key]
+    return name, list(cols)
 
 
 def _pal(song: Song, world, a) -> np.ndarray:
@@ -269,6 +278,16 @@ def _pal_name(world, a) -> str:
 def dress(eng: Engine, song: Song, a, *worlds) -> None:
     """Load this song's cover into the engine: u_art for disc_art(), and the cover sprite (unless --no-disc).
     Also the song's size (how hard its kicks hit), from its mood, as the pipeline sets it."""
+    eng.song, eng.soft = song_size(song)
+    eng.hit_soft = float(worlds[0].meta.get("hit_soft", 0.0)) if worlds and worlds[0] is not None else 0.0
+    eng.ring_soft = float(worlds[0].meta.get("ring_soft", 0.0)) if worlds and worlds[0] is not None else 0.0
+    eng.react = cover.reacting(_cfg().get("react"), getattr(a, "tuning", None))   # Settings', or the song's own (stviz.api still)
+    back, spr = pictures(song, a, eng.h, *worlds)
+    _show(eng, back, None if a.no_disc else spr)
+
+
+def song_size(song: Song) -> tuple[float, float]:
+    """(song_gain, song_soft) of the song's mood, worked out once a Song."""
     if not hasattr(song, "_gain"):
         from . import mood
         try:
@@ -278,20 +297,20 @@ def dress(eng: Engine, song: Song, a, *worlds) -> None:
             gain, soft = 1.0, 0.0
         object.__setattr__(song, "_gain", gain)
         object.__setattr__(song, "_soft", soft)
-    eng.song, eng.soft = song._gain, song._soft
-    eng.hit_soft = float(worlds[0].meta.get("hit_soft", 0.0)) if worlds and worlds[0] is not None else 0.0
-    eng.ring_soft = float(worlds[0].meta.get("ring_soft", 0.0)) if worlds and worlds[0] is not None else 0.0
-    eng.react = cover.reacting(_cfg().get("react"), getattr(a, "tuning", None))   # Settings', or the song's own (stviz.api still)
+    return song._gain, song._soft
+
+
+def pictures(song: Song, a, h: int, *worlds, memo: dict | None = None):
+    """(the picture behind u_art, the disc's sprite) of the song's cover for this look, a frame h pixels high: cover.dress
+    with the look's colours (a.palette, a.tuning), kept in memo (None: the song's own, the pictures made of its cover
+    so far). Nothing of the engine: it may run on a thread (stviz.api makes a batch's other kind of picture ahead)."""
     meta = worlds[0].meta if worlds and worlds[0] is not None else {}
-    memo = song.__dict__.setdefault("_dressed", {})       # the pictures made of this cover so far (cover.dress)
+    memo = song.__dict__.setdefault("_dressed", {}) if memo is None else memo
     if meta.get("disc_art") == "emblem":                  # the channel look: the cover as backdrop, the emblem in the disc
         own = getattr(a, "tuning", None)
         name, cols = _pal_hex(song, worlds[0], a) if cover.recolored(own) else ("cover" if a.palette == "cover" else "emblem", None)
-        back, spr = cover.dress(song.art, meta, name, cover_px(eng.h, *worlds), cols, tuned=cover.recolored(own), disc=(own or {}).get("badge"),
-                                memo=memo)
-    else:                                                 # the cover's square enlarged, and the cover in the disc
-        back, spr = cover.dress(song.art, meta, "cover", cover_px(eng.h, *worlds), memo=memo)
-    _show(eng, back, None if a.no_disc else spr)
+        return cover.dress(song.art, meta, name, cover_px(h, *worlds), cols, tuned=cover.recolored(own), disc=(own or {}).get("badge"), memo=memo)
+    return cover.dress(song.art, meta, "cover", cover_px(h, *worlds), memo=memo)   # the cover's square enlarged, the cover in the disc
 
 
 def _show(eng: Engine, back, spr) -> None:

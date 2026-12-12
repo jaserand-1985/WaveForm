@@ -94,6 +94,7 @@ def enlarge(sq: Image.Image, side: int = 2560) -> Image.Image:
     neighbourhood. That limit keeps the edges crisp without halos or ringing. Nothing is
     invented: it is the same picture with firmer edges. A cover that is already big enough comes
     back unchanged."""
+    from concurrent.futures import ThreadPoolExecutor
     from PIL import ImageFilter
     img = sq.convert("RGB")
     while img.width < side:
@@ -103,15 +104,32 @@ def enlarge(sq: Image.Image, side: int = 2560) -> Image.Image:
         r = 0.62 * k                                              # about one source pixel
         w = 2 * int(np.ceil(r)) + 1
         px = np.asarray(up)
-        a = px.astype(np.float32)
-        lo8, hi8 = _rank(px, w, np.minimum), _rank(px, w, np.maximum)
-        lo, hi = lo8.astype(np.float32), hi8.astype(np.float32)
-        span = hi8 - lo8                                          # the widest of the three channels' spreads
-        t = np.clip((np.maximum(np.maximum(span[..., 0], span[..., 1]), span[..., 2])[..., None].astype(np.float32) - 14.0) / 40.0, 0.0, 1.0)
-        edge = t * t * (3.0 - 2.0 * t)                            # 0 in flat areas and soft gradients, 1 on real edges
-        out = a + 1.5 * edge * (a - np.asarray(up.filter(ImageFilter.GaussianBlur(r)), np.float32))
-        img = Image.fromarray(np.clip(out, lo, hi).astype(np.uint8))   # lo and hi are 0..255 already
+        with ThreadPoolExecutor(max_workers=2) as pool:           # the blur (PIL) beside the two rank filters (numpy)
+            blur = pool.submit(lambda: np.asarray(up.filter(ImageFilter.GaussianBlur(r))))
+            lo8, hi8 = _rank(px, w, np.minimum), _rank(px, w, np.maximum)
+            soft = blur.result()
+
+        def rows(s: slice) -> np.ndarray:                         # each pixel's own arithmetic: any band of rows at a time
+            a, lo, hi = px[s].astype(np.float32), lo8[s].astype(np.float32), hi8[s].astype(np.float32)
+            span = hi8[s] - lo8[s]                                # the widest of the three channels' spreads
+            t = np.clip((np.maximum(np.maximum(span[..., 0], span[..., 1]), span[..., 2])[..., None].astype(np.float32) - 14.0) / 40.0, 0.0, 1.0)
+            edge = t * t * (3.0 - 2.0 * t)                        # 0 in flat areas and soft gradients, 1 on real edges
+            out = a + 1.5 * edge * (a - soft[s].astype(np.float32))
+            return np.clip(out, lo, hi).astype(np.uint8)          # lo and hi are 0..255 already
+        img = Image.fromarray(_bands(rows, n))
     return img
+
+
+def _bands(fn, h: int) -> np.ndarray:
+    """fn(slice of rows) for the rows of an h-row picture, in bands on several threads (as _by_rows), joined."""
+    k = max(1, min(8, (os.cpu_count() or 1) // 2, h // 64))
+    cuts = np.linspace(0, h, k + 1).astype(int)
+    parts = [slice(int(a), int(b)) for a, b in zip(cuts[:-1], cuts[1:])]
+    if k == 1:
+        return fn(parts[0])
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=k) as pool:
+        return np.concatenate(list(pool.map(fn, parts)))
 
 
 def _rank(px: np.ndarray, w: int, pick) -> np.ndarray:

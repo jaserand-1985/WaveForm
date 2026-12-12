@@ -342,41 +342,118 @@ def still(req: dict) -> int:
     return 0
 
 
-def stills(req, more) -> int:
-    """The app's picture lane: `still` requests for one song, one after another in one process. The first comes with
-    the command (req), the next ones as one JSON object a line on stdin (more); each is answered as `still` answers it,
-    then {"event": "batch"} closes it (a request that fails says {"event": "error", "message"} first). The end of stdin
-    ends the process.
-    What a request sets up stays for the next one: the song's analysis and cover, the graphics, the pictures made of the
-    cover (a second or two to start, against tens of milliseconds a picture after that). Each is made again when what it
-    came from has changed meanwhile: the song's file (another song: everything), its drops or a setting that changes its
-    analysis, a shader on disk, the picture's size. Settings are read again for every request, as `still` reads them."""
+def stills(more) -> int:
+    """The app's picture lane: `still` requests, one JSON object a line on stdin (more), each answered as `still`
+    answers it, then {"event": "batch"} closes it (a request that fails says {"event": "error", "message"} first). The
+    end of stdin ends the process.
+    What a request sets up stays for the next one: the song's analysis and cover, the pictures made of the cover, the
+    graphics and every scene compiled (a second or more to start, against tens of milliseconds a picture after that).
+    Each is made again when what it came from has changed meanwhile: the song's file (another song: all that is the
+    song's), its drops or a setting that changes its analysis, a shader on disk, the picture's size. Settings are read
+    again for every request, as `still` reads them.
+    While no request waits, the process gets ready for one (_still_warm): the graphics for the app's 640x360 pictures,
+    then each scene compiled, one at a time, a request taking its turn between two. The app keeps one such process
+    spare, for the moment it must end the one at work (another song asked for while it is busy).
+    more: stdin's file descriptor."""
     state: dict = {}
+    warm = _still_warm(state)
+    lines = _Lines(more)
     try:
         while True:
+            line = lines.next(wait=warm is None)
+            if line == b"":                                      # nothing asked yet: a step of getting ready
+                try:
+                    with quiet():
+                        next(warm)
+                except StopIteration:
+                    warm = None
+                except Exception:                                # (_still_warm leaves what fails to its picture)
+                    warm = None
+                continue
+            if line is None:
+                return 0
             try:
-                if isinstance(req, Exception):
-                    raise req
+                req = json.loads(line.decode("utf-8-sig") or "null")
                 if not isinstance(req, dict):
                     raise ValueError("the request must be a JSON object")
                 _still_batch(req, state)
             except (Exception, SystemExit) as e:                     # a song that cannot be read, a wrong request
-                say({"event": "error", "message": (f"missing: {e}" if isinstance(e, KeyError) else str(e)) or type(e).__name__})
+                message = f"the request is not JSON: {e}" if isinstance(e, json.JSONDecodeError) else f"missing: {e}" if isinstance(e, KeyError) else str(e)
+                say({"event": "error", "message": message or type(e).__name__})
             say({"event": "batch"})
-            line = more.readline()
-            if not line:
-                return 0
-            try:
-                req = json.loads(line.decode("utf-8-sig") or "null")
-            except ValueError as e:
-                req = ValueError(f"the request is not JSON: {e}")
     finally:
         _still_close(state)
 
 
+class _Lines:
+    """The lines on a pipe (stdin), read with os.read on this thread only. Whether one has come is asked of the pipe
+    (PeekNamedPipe), which does not wait. A thread waiting in a read of stdin would make the process hang: Windows holds
+    every DLL loaded meanwhile (numpy's, the graphics driver's) until that read returns, as each DLL's C runtime asks the
+    standard handles what they are when it starts."""
+
+    def __init__(self, fd: int):
+        self.fd, self.buf, self.ended = fd, b"", False
+        if sys.platform == "win32":
+            import msvcrt
+            msvcrt.setmode(fd, os.O_BINARY)
+
+    def _waiting(self) -> bool:
+        """Bytes, or the pipe's end, are there to read without waiting."""
+        if sys.platform != "win32":
+            import select
+            return bool(select.select([self.fd], [], [], 0)[0])
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+        avail = wintypes.DWORD(0)
+        ok = ctypes.windll.kernel32.PeekNamedPipe(wintypes.HANDLE(msvcrt.get_osfhandle(self.fd)), None, 0, None, ctypes.byref(avail), None)
+        return not ok or avail.value > 0                         # an error is the pipe's end (or not a pipe): the read says
+
+    def next(self, wait: bool) -> bytes | None:
+        """The next whole line; None at the end of the input; b"" when none has come yet and not to wait for one."""
+        while b"\n" not in self.buf:
+            if self.ended:
+                line, self.buf = self.buf, b""
+                return line or None
+            if not wait and not self._waiting():
+                return b""
+            data = os.read(self.fd, 1 << 16)
+            if data:
+                self.buf += data
+            else:
+                self.ended = True
+        line, self.buf = self.buf.split(b"\n", 1)
+        return line + b"\n"
+
+
+def _still_warm(state: dict):
+    """Steps that get a `stills` process ready before its first request, one a call: the engine for the app's pictures
+    (640x360, 2 samples, as _still_batch makes it) unless a request has made one, then every scene the app shows
+    compiled on it, in the order it asks for them (the Default looks, the rings, the worlds, the new ones, the legacy
+    ones; not those in testing). A scene that does not compile is left for its picture to say so."""
+    from . import gl, preview
+    yield
+    if state.get("eng") is None:
+        a = SimpleNamespace(res="640x360", samples=2)
+        state["eng"], state["look"] = preview._engine(a), (a.res, a.samples, _shaders_stamp())
+        yield
+    eng = state["eng"]
+    rank = {"optin": 0, "circle": 1, "main": 2, "pick": 3, "legacy": 4}
+    order = sorted((min(rank.get(r, 9) for r in m["roles"]), sid) for sid, m in gl.manifest().items())
+    for r, sid in order:
+        if r == 9 or state.get("eng") is not eng:               # testing only; or a request made another engine meanwhile
+            continue
+        try:
+            preview._load(eng, sid)
+        except Exception:
+            pass
+        yield
+
+
 def _still_batch(req: dict, state: dict) -> None:
     """One `still` request; state keeps what it sets up for the next one (stills), {} for one alone."""
-    from . import looks, preview
+    from concurrent.futures import ThreadPoolExecutor
+    from . import gl, lyrics as lyr, timing
     cfg = config.load()
     items = req.get("items") or [{"look": req.get("look", "default"), "at": req.get("at", "drop"), "out": req["out"]}]
     a = SimpleNamespace(song=req["song"], fps=60, res=f'{int(req.get("width", 960))}x{int(req.get("height", 540))}',
@@ -385,48 +462,104 @@ def _still_batch(req: dict, state: dict) -> None:
     with quiet():
         song, eng = _still_setup(a, state)
     # As a render would draw it: the channel look in the colours Settings chose, no ring when rings are off.
-    from . import gl
     man, colors = gl.manifest(), cfg["look"].get("emblem_colors", "cover")
     if "ring" not in req and not cfg["look"].get("circle", True):
         a.ring = "none"
-    from . import cover, lyrics as lyr, timing
     saved = (cfg.get("colors") or {}).get(song.name)
     lrc = lyr.path_for(gl.ROOT, song.name)
     lines = lyr.parse_lrc(lyr.read_text_any(lrc), song.f.duration) if timing.wanted(cfg, song.name) and lrc.is_file() else []
-    for it in items:
-        scene, at = it.get("look", "default"), str(it.get("at", "drop"))
+    with ThreadPoolExecutor(max_workers=1) as pool:
         try:
-            scene = looks.resolve(scene, cfg) or cfg["look"].get("default", "emblem")
-            if "palette" not in req:
-                a.palette = colors if man.get(scene, {}).get("disc_art") == "emblem" else "cover"
-            a.tuning = cover.tuning(it["colors"] if "colors" in it else saved)
             with quiet():
-                world = preview._load(eng, scene)
-                if eng.lyrics is not None:
-                    eng.lyrics.release()                                # the engine may stay for the next request
-                eng.lyrics, eng.layout = None, (0.0, 1.0)
-                if lines:                                                   # the song's lyrics, as its video shows them
-                    eng.lyrics = lyr.Track(eng, lines, timing.style_for(cfg, song.name), preview._pal(song, world, a),
-                                           cfg["title"]["font"], world=world.meta.get("disc_art") != "emblem")
-                    eng.layout = lyr.LAYOUT if cfg["look"].get("lyrics_room", True) else (0.0, 1.0)
-                img = preview.shot(eng, song, world, preview._frame_index(song.f, at), a)
-                preview._save(img, Path(it["out"]))
-            say({"path": str(it["out"]), "look": scene, "at": at})
-        except Exception as e:                                       # a scene that does not compile, a full disk
-            say({"path": None, "look": scene, "at": at, "message": str(e)})
+                ahead = _make_ahead(pool, eng, song, items, req, cfg, man, colors, saved, a)
+        except Exception:                                            # only a head start: each picture makes what it needs
+            ahead = {}
+        for it in items:
+            _still_item(it, req, cfg, man, colors, saved, a, eng, song, lines, ahead)
+
+
+def _still_item(it, req, cfg, man, colors, saved, a, eng, song, lines, ahead) -> None:
+    """One picture of a `still` request, answered with say()."""
+    from . import cover, looks, lyrics as lyr, preview, timing
+    scene, at = it.get("look", "default"), str(it.get("at", "drop"))
+    try:
+        scene = looks.resolve(scene, cfg) or cfg["look"].get("default", "emblem")
+        kind = "emblem" if man.get(scene, {}).get("disc_art") == "emblem" else "world"
+        if kind in ahead:                                            # its cover's pictures were made on a thread: join them
+            job, made = ahead.pop(kind)
+            try:
+                job.result()
+            except Exception:
+                pass
+            memo = song.__dict__.setdefault("_dressed", {})
+            for key, value in made.items():
+                memo.setdefault(key, value)
+        if "palette" not in req:
+            a.palette = colors if kind == "emblem" else "cover"
+        a.tuning = cover.tuning(it["colors"] if "colors" in it else saved)
+        with quiet():
+            world = preview._load(eng, scene)
+            if eng.lyrics is not None:
+                eng.lyrics.release()                                    # the engine may stay for the next request
+            eng.lyrics, eng.layout = None, (0.0, 1.0)
+            if lines:                                                   # the song's lyrics, as its video shows them
+                eng.lyrics = lyr.Track(eng, lines, timing.style_for(cfg, song.name), preview._pal(song, world, a),
+                                       cfg["title"]["font"], world=world.meta.get("disc_art") != "emblem")
+                eng.layout = lyr.LAYOUT if cfg["look"].get("lyrics_room", True) else (0.0, 1.0)
+            img = preview.shot(eng, song, world, preview._frame_index(song.f, at), a)
+            preview._save(img, Path(it["out"]))
+        say({"path": str(it["out"]), "look": scene, "at": at})
+    except Exception as e:                                           # a scene that does not compile, a full disk
+        say({"path": None, "look": scene, "at": at, "message": str(e)})
+
+
+def _make_ahead(pool, eng, song, items, req, cfg, man, colors, saved, a) -> dict:
+    """The slow pictures of the song's cover (a world's enlarged cover; a Default look's backdrop and badge: a few
+    tenths of a second each) that the batch needs for another kind of look than its first picture's, and that the song
+    does not have yet, set going on pool while the first picture is made: {kind: (the job, the dict it fills)}.
+    _still_item joins a kind's when it comes to it. The job works on a copy of the song (its own memos), so nothing is
+    written from two threads at once. What fails here is left to the picture it is for, which says so as before."""
+    import copy
+    from . import cover, looks, preview
+    memo = song.__dict__.setdefault("_dressed", {})
+    first, wanted = None, {}
+    for it in items:
+        try:
+            scene = looks.resolve(it.get("look", "default"), cfg) or cfg["look"].get("default", "emblem")
+            kind = "emblem" if man.get(scene, {}).get("disc_art") == "emblem" else "world"
+            first = first or kind
+            if kind == first or kind in wanted or (kind == "world" and ("big",) in memo) or (kind == "emblem" and any(k[0] == "backdrop" for k in memo)):
+                continue
+            b = SimpleNamespace(**vars(a))
+            if "palette" not in req:
+                b.palette = colors if kind == "emblem" else "cover"
+            b.tuning = cover.tuning(it["colors"] if "colors" in it else saved)
+            wanted[kind] = (b, preview._load(eng, scene))           # compiled here: the graphics are this thread's
+        except Exception:
+            continue
+    jobs = {}
+    for kind, (b, world) in wanted.items():
+        twin = copy.copy(song)
+        twin.__dict__["_palettes"] = dict(song.__dict__.get("_palettes", {}))
+        made = dict(memo)
+        jobs[kind] = (pool.submit(preview.pictures, twin, b, eng.h, world, memo=made), made)
+    return jobs
 
 
 def _still_setup(a, state: dict):
     """(the song, the engine) for a `still` request: the ones state kept from the request before while they still hold,
-    else made again and kept there. The song's file is another (another song, or a new master of it): everything again.
-    Its analysis is another (its drops, a setting): the song again, its cover and the pictures made of it kept. The
-    shaders on disk or the picture's size changed: the engine again (it compiles each scene once)."""
+    else made again and kept there. The song's file is another (another song, or a new master of it): the song again,
+    all of it. Its analysis is another (its drops, a setting): the song again, its cover and the pictures made of it
+    kept. The shaders on disk or the picture's size changed: the engine again. Another song keeps the engine: it compiles
+    each scene once (a tenth of a second to more than half a second each), and every frame sets all that is the song's
+    (as preview's review draws several songs with one engine)."""
     from . import preview
     path = preview._song(a.song)
     st = Path(path).stat()
     file = (str(Path(path).resolve()), st.st_size, st.st_mtime_ns)
     if state.get("file") != file:
-        _still_close(state)
+        for key in ("analysis", "song", "art", "dressed"):
+            state.pop(key, None)
         state["file"] = file
     analysis = preview.analysis_key(path, a.fps)
     if state.get("analysis") != analysis:
@@ -915,9 +1048,8 @@ def main(argv=None) -> int:
     try:
         if cmd == "info":
             return info()
-        if cmd == "stills":                                          # requests one a line, as they come: read the first only
-            first = sys.stdin.buffer.readline().decode("utf-8-sig")
-            return stills(json.loads(first or "null"), sys.stdin.buffer)
+        if cmd == "stills":                                          # requests one a line, as they come
+            return stills(sys.stdin.fileno())
         if cmd not in ("render", "still", "covers", "settings", "timeline", "drops", "audio", "lyrics", "speech", "colors", "encoders"):
             raise ValueError("say what to do: info, render, still, stills, covers, settings, timeline, drops, audio, lyrics, "
                              "speech, colors or encoders (python -m stviz.api)")
