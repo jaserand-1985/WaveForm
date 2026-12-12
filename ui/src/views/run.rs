@@ -470,6 +470,7 @@ impl App {
                     flash: 0.0,
                     flash_over_s: 0.0,
                     message: Some(message),
+                    note: None,
                 });
                 run.failed += 1;
             }
@@ -610,6 +611,9 @@ impl App {
         }
         if response.clicked() {
             ui.ctx().data_mut(|d| d.insert_temp(id, !open));
+        }
+        if let Some(note) = &done.note {
+            ui.label(RichText::new(note).font(theme::small()).color(CAUTION));
         }
         if let Some(message) = &done.message {
             ui.label(RichText::new(message).font(theme::small()).color(ERROR));

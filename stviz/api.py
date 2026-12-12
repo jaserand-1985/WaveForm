@@ -11,6 +11,7 @@
     python -m stviz.api drops    < request.json     save one song's drops by ear (user.json [drops]), or remove them
     python -m stviz.api audio    < request.json     a stretch of a song as a WAV file, to listen to round a drop
     python -m stviz.api colors   < request.json     one song's colours to start from, and its own (user.json [colors]); or save them
+    python -m stviz.api encoders < request.json     the graphics card encoder a render here would use ({"gpu": ...} or null)
 
 Everything goes to stdout as UTF-8 JSON, one object per line, flushed at once. Nothing else is ever written
 there (the engine's own console text is swallowed), so a reader can parse every line. stderr carries Python
@@ -51,6 +52,7 @@ SETTINGS = {
     ("output_dir",): (str, None),
     ("added_songs",): (list, None),                          # song files from anywhere, only read (dropped on the app)
     ("video", "quality"): (str, None),
+    ("video", "encoder"): (str, ("cpu", "gpu")),              # "gpu": the graphics card encodes, when one here can
     ("timing", "drops"): (bool, None),                       # false: no drop finding (no ring, no flash, no build-up)
     ("timing", "fade_in"): (float, (0.0, 10.0)),
     ("timing", "fade_out"): (float, (0.0, 10.0)),
@@ -216,6 +218,9 @@ def checks() -> list[str]:
         bad.append(f'config.toml: [video] quality "{cfg["video"]["quality"]}" is not one of [quality]: {", ".join(cfg["quality"])}')
     if cfg["look"].get("default", "emblem") not in looks.visuals():
         bad.append(f'config.toml: [look] default "{cfg["look"].get("default")}" is not a visual')
+    for name, q in cfg["quality"].items():                          # the graphics card's quantizer, measured per preset
+        if not (isinstance(q.get("gpu_qp"), int) and 0 <= q["gpu_qp"] <= 51 and isinstance(q.get("gpu_size"), (int, float)) and q["gpu_size"] > 0):
+            bad.append(f"config.toml: [quality.{name}] needs gpu_qp (0..51) and gpu_size (its videos' size against x264's)")
     return bad
 
 
@@ -276,8 +281,9 @@ def info() -> int:
                      "lyrics_style": (cfg.get("lyrics_styles") or {}).get(s.stem),
                      "colors": (cfg.get("colors") or {}).get(s.stem)})
     estimate = {}
+    gpu = cfg["video"].get("encoder") == "gpu"
     for name, q in cfg["quality"].items():                     # the same size formula as the runner's plan
-        scale = (q["width"] * q["height"] * q["fps"] / (2560 * 1440 * 60)) ** 0.6
+        scale = (q["width"] * q["height"] * q["fps"] / (2560 * 1440 * 60)) ** 0.6 * (q.get("gpu_size", 1.0) if gpu else 1.0)
         estimate[name] = {"mb_per_s": round(MB_PER_S * scale, 3), "render_x": RENDER_X.get(name, 1.0)}
     import shutil
     drive = next((p for p in (out_dir, *out_dir.parents) if p.is_dir()), None)    # the folder may not exist yet
@@ -589,6 +595,16 @@ def colors(req: dict) -> int:
     return 0
 
 
+def encoders(req: dict) -> int:
+    """{} -> {"gpu": {"maker": "AMD", "codec": "h264_amf"} | null}: the graphics card encoder a render here would use with
+    [video] encoder = "gpu" (stviz/encode.py: the first of NVIDIA, AMD, Intel whose test encode decodes right). A second
+    or two: a test encode per mode tried."""
+    from . import encode
+    found = encode.gpu_encoder()
+    say({"gpu": {"maker": found[0], "codec": found[1]} if found else None})
+    return 0
+
+
 def audio(req: dict) -> int:
     """{"song": title, "start": seconds, "seconds": 10, "out": "clip.wav"} -> {"path"}: that stretch of the song as
     16-bit WAV, decoded by ffmpeg exactly as the analysis hears it (the edit list honoured)."""
@@ -809,15 +825,15 @@ def main(argv=None) -> int:
     try:
         if cmd == "info":
             return info()
-        if cmd not in ("render", "still", "covers", "settings", "timeline", "drops", "audio", "lyrics", "speech", "colors"):
-            raise ValueError("say what to do: info, render, still, covers, settings, timeline, drops, audio, lyrics, speech or "
-                             "colors (python -m stviz.api)")
+        if cmd not in ("render", "still", "covers", "settings", "timeline", "drops", "audio", "lyrics", "speech", "colors", "encoders"):
+            raise ValueError("say what to do: info, render, still, covers, settings, timeline, drops, audio, lyrics, speech, "
+                             "colors or encoders (python -m stviz.api)")
         src = Path(argv[1]).read_text(encoding="utf-8") if len(argv) > 1 else sys.stdin.buffer.read().decode("utf-8-sig")
         req = json.loads(src or "{}")
         if not isinstance(req, dict):
             raise ValueError("the request must be a JSON object")
         return {"render": render, "still": still, "covers": covers, "settings": settings, "timeline": timeline, "drops": drops,
-                "audio": audio, "lyrics": lyrics, "speech": speech, "colors": colors}[cmd](req)
+                "audio": audio, "lyrics": lyrics, "speech": speech, "colors": colors, "encoders": encoders}[cmd](req)
     except (ValueError, KeyError, OSError) as e:                     # a wrong request, a broken settings file
         say({"event": "error", "message": str(e) if not isinstance(e, KeyError) else f"missing: {e}"})
         return 2

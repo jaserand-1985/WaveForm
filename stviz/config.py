@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # Keys added after config.toml was first written, with the value that changes nothing.
 DEFAULTS = {
     "timing": {"drops": True},                                   # false: no drop finding at all (no rings, flashes, builds)
+    "video": {"encoder": "cpu"},                                 # "gpu": the graphics card encodes (stviz/encode.py), when one can
     "react": {"camera": 1.0, "kick_light": 1.0, "flash": 1.0},   # multipliers on the house reactions (gl.HOUSE)
     "look": {"default": "emblem", "emblem_colors": "cover", "badge": "",      # badge: a picture for the Default looks' disc; empty: WaveForm's
              "lyrics": True, "lyrics_style": "highlight",        # lyrics in the video, when a song has them (stviz/lyrics.py)

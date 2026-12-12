@@ -53,6 +53,25 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   zoom on kicks; Cubes has 0. The drop's zoom (`punch_impact`) is unchanged. Its speed on a kick was up to 2.7x its
   median, now 1.3x (the flow's own). `qa` on Break The Sky passes (flash 2, jump 11.9, drop/x 1.49).
 
+- 0.1.0.52: encoding on the graphics card ("let's add this as an option in settings GPU transcoding. I just want to
+  make sure that the four quality presets have the same or better quality than the CPU encoding", "make sure it supports
+  Nvidia and Intel gpus"). Settings, Encoding: `video.encoder` cpu|gpu. `stviz/encode.py`: GPU_ENCODERS (h264_nvenc,
+  h264_amf, h264_qsv, each with a best and a plainer mode), `gpu_encoder()` tries them in that order and takes the first
+  whose 1 s test encode decodes right (PSNR > 30: AMD's HEVC/AV1 "high_quality" usage wrote green/empty files on the
+  2026-12 driver, silently), `video_args()` (also `tools/encoder_check.py`'s). Every frame one QP (NVENC/QSV I/B
+  factors set to 1). config.toml per preset: `gpu_qp` draft 14, standard/high/4k 18; `gpu_size` 3.7/3.2/3.2/3.1 (size
+  estimate). Measured (`tools/encoder_check.py`'s method, lossless 8 s references of The Infinite Inside round its
+  drop at each preset, Emblem/Nebula/Ocean): the coarsest QP as good as x264 CRF 16 on VMAF mean, VMAF worst 1 %,
+  dark-area PSNR and dark-area grain kept (within 0.01). VMAF alone passed QP 20 everywhere; the grain is what binds
+  (draft Emblem ties x264 at QP 14). Pipeline: `render_song` wraps `_render`; a GPU encoder that stops or exits badly,
+  or a file whose 12 sampled frames' 16x9 luminance differs from the rendered frames' (`_decodes_as_rendered`, > 12
+  cd/m2; good files 0.1, a broken one 23+), raises BrokenVideo and the song is made again on the CPU
+  (`stats.encoder_note`, the done event, the finished row in amber). The sidecar records `encoder`. AMF will not start
+  below ~384 px wide (acceptance 6b renders 640x360); AMD's driver crashed once (0xC0000409) in the measurements, not
+  again on the same clip. NVIDIA and Intel are unmeasured (no such card here): same QPs; `python
+  tools\encoder_check.py <song>` measures any card. Real renders (the 52 s synthetic
+  song, CPU -> GPU): High Default v2 49 -> 43 s, Nebula 139 -> 135 s; 4K Default v2 140 -> 87 s, Nebula 227 -> 162 s;
+  sizes 2.8-3.3x. At 1440p the render, not x264, is what takes the time.
 - 0.1.0.51: per-song reactions ("'How the picture reacts' settings should also be allowed per song under 'colors'
   button fix spelling lol"). A song's `colors` entry may hold `react` {camera, kick_light, flash} 0..2 (`cover.tuning`;
   not a recolouring: `recolored` ignores it); `cover.reacting(cfg[react], own)` is `Engine.react` in `pipeline` and in

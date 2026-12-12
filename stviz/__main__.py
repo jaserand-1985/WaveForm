@@ -370,6 +370,8 @@ def run(job: Job, cfg: dict, out_dir: Path, done: set, confirm: bool = False, em
 
     out_dir.mkdir(parents=True, exist_ok=True)
     scale = (q["width"] * q["height"] * q["fps"] / (2560 * 1440 * 60)) ** 0.6   # bitrate grows slower than pixels
+    if cfg["video"].get("encoder") == "gpu":
+        scale *= q.get("gpu_size", 1.0)                       # the graphics card's videos are bigger at the same quality
     need = sum(_duration(s) for s in todo) * MB_PER_S * 2**20 * scale
     free = shutil.disk_usage(out_dir).free
     what = ("their saved looks" if job.redo == "keep" else "random look") if not want else "the channel look" if want == cfg["look"].get("default", "emblem") else f"look {want}"
@@ -430,9 +432,12 @@ def run(job: Job, cfg: dict, out_dir: Path, done: set, confirm: bool = False, em
                     print(f"warning: the look of {song.stem} was not kept in looks.json: {e}", file=sys.stderr)
                 tell({"event": "done", "index": k, "title": song.stem, "path": str(out), "seconds": round(stats["seconds"], 1),
                       "mb": round(out.stat().st_size / 2**20, 1), "flash": round(float(stats["flash"]), 2),
-                      "flash_over_s": round(float(stats["flash_over_s"]), 1)})
+                      "flash_over_s": round(float(stats["flash_over_s"]), 1), "encoder": stats.get("encoder"),
+                      "encoder_note": stats.get("encoder_note")})
                 print(f"\r{' ' * 72}\r      done in {_fmt(stats['seconds'])} -> {_show(out)} "
-                      f"({out.stat().st_size / 2**20:.0f} MB)")
+                      f"({out.stat().st_size / 2**20:.0f} MB, {stats.get('encoder', 'x264')})")
+                if stats.get("encoder_note"):
+                    print(f"      {stats['encoder_note']}")
                 if stats["flash_over_s"] > 0:
                     checks += 1
                     print(f"      flashing: up to {stats['flash']:.1f} per second for {stats['flash_over_s']:.1f} s "

@@ -10,30 +10,44 @@ stress_song  = "Break The Sky"     # song `preview qa` measures with: the most s
 quality = "high"                   # draft | standard | high | 4k  (the [quality.*] tables below)
 crf     = 16                       # x264 quality. Lower = bigger and better. 14..20 is the sane range
 preset  = "medium"                 # x264 speed preset
+encoder = "cpu"                    # "gpu": the graphics card encodes (NVIDIA, AMD or Intel, the first that works), at each
+                                   # quality's gpu_qp below; a video it gets wrong is made again on the CPU
+# gpu_qp: the graphics card's quantizer for every frame, the coarsest that gives the same picture as x264 CRF 16 or
+# better at that quality: VMAF (mean and worst 1 %), dark-area PSNR and film grain kept in dark areas, on Emblem,
+# Nebula and Ocean (The Infinite Inside, 8 s round its drop, lossless references; AMD RX 9070 XT, 2026-12-12). gpu_size:
+# its videos' size against x264's there (mean of the three looks), for the size estimate before a render.
 
 [quality.draft]                    # quick look check, about 1 minute per song
 width = 1280
 height = 720
 fps = 30
 samples = 1
+gpu_qp = 14
+gpu_size = 3.7
 
 [quality.standard]
 width = 2560
 height = 1440
 fps = 60
 samples = 2
+gpu_qp = 18
+gpu_size = 3.2
 
 [quality.high]                     # the upload quality: 1440p60, 4x anti-aliasing + motion blur
 width = 2560
 height = 1440
 fps = 60
 samples = 4
+gpu_qp = 18
+gpu_size = 3.2
 
 [quality.4k]                       # 2160p60: pixels a quarter the size of 1440p's, so 2x anti-aliasing smooths as much
 width = 3840
 height = 2160
 fps = 60
 samples = 2
+gpu_qp = 18
+gpu_size = 3.1
 
 [look]
 drop_scene_chance = 0.0            # 0..1: how often a song with drops gets a second scene for them. 0 = one scene per song

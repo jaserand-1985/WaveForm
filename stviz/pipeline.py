@@ -6,13 +6,14 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
 
 import numpy as np
 
-from . import cover
+from . import cover, encode
 from .config import write_atomic
 from .analyze import Features, analyze, drop_mix
 from .encode import open_encoder
@@ -36,9 +37,55 @@ def prepare(song: Path, cfg: dict) -> Features:
                    find_drops=cfg["timing"].get("drops", True))
 
 
+class BrokenVideo(RuntimeError):
+    """The graphics card's encoder stopped, or wrote a video that does not show what was rendered."""
+
+
 def render_song(song: Path, out: Path, cfg: dict, f: Features, look, progress=None) -> dict:
     """Render f with look into out (an .mp4) plus out.look.json. progress(done, total) per frame.
-    Writes to a .part file first: an interrupted render never leaves a half video behind."""
+    Writes to a .part file first: an interrupted render never leaves a half video behind.
+
+    With [video] encoder = "gpu" the graphics card encodes, when one here can (encode.gpu_encoder), at the quality
+    preset's gpu_qp. Its video is checked against the frames that were rendered; if the encoder stopped (AMD's driver
+    crashed once while it was being measured, 2026-12-12, and not again on the same clip) or its video does not show
+    what was rendered, the song is made again on the CPU, and stats["encoder_note"] says why."""
+    gpu = encode.gpu_encoder() if cfg["video"].get("encoder") == "gpu" else None
+    if cfg["video"].get("encoder") == "gpu" and gpu is None:
+        print("warning: no graphics card encoder works on this computer: the CPU encodes", file=sys.stderr)
+    if gpu is None:
+        return _render(song, out, cfg, f, look, progress, None)
+    try:
+        return _render(song, out, cfg, f, look, progress, gpu)
+    except BrokenVideo as e:
+        print(f"warning: {song.stem}: {e}; made again on the CPU", file=sys.stderr, flush=True)
+        stats = _render(song, out, cfg, f, look, progress, None)
+        stats["encoder_note"] = f"The graphics card's video was not right ({e}): made again on the CPU."
+        return stats
+
+
+def _decodes_as_rendered(path: Path, lum: np.ndarray, fps: int, w: int, h: int) -> str | None:
+    """None when the video shows what was rendered: at 12 moments spread over it (clear of the fades), the frame decoded
+    from the file against the 16 x 9 luminance grid the flash check measured from the frame that was sent. Else what is
+    wrong. Encoding moves a cell by a cd/m2 or two; a green or garbled picture by tens."""
+    n = len(lum)
+    worst = 0.0
+    for i in sorted({int(n * (0.1 + 0.8 * k / 11)) for k in range(12)}):
+        try:
+            r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{i / fps:.4f}", "-i", str(path), "-frames:v", "1", "-vf",
+                                "scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int,format=rgb24",
+                                "-f", "rawvideo", "-"], capture_output=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return f"its frame {i} could not be read ({e})"
+        if r.returncode != 0 or len(r.stdout) < w * h * 3:
+            return f"its frame {i} could not be decoded"
+        cells = luminance_cells(thumb(r.stdout[: w * h * 3], w, h))
+        worst = max(worst, min(float(np.abs(cells - lum[j]).mean()) for j in (i - 1, i, i + 1) if 0 <= j < n))
+    print(f"video check: the decoded frames are within {worst:.1f} cd/m2 of the rendered ones", file=sys.stderr)
+    return None if worst < 12.0 else f"its picture differs from the rendered one by {worst:.0f} cd/m2"
+
+
+def _render(song: Path, out: Path, cfg: dict, f: Features, look, progress, gpu) -> dict:
+    """render_song() with one encoder: gpu (encode.gpu_encoder()'s answer) or None, the CPU."""
     q = cfg["quality"][cfg["video"]["quality"]]
     w, h, mode = q["width"], q["height"], cfg["title"]["show"]
     part, enc, t0 = out.with_suffix(".part.mp4"), None, time.time()
@@ -80,7 +127,8 @@ def render_song(song: Path, out: Path, cfg: dict, f: Features, look, progress=No
                 eng.lyrics = lyrics.Track(eng, lines, timing.style_for(cfg, song.stem), pal, cfg["title"]["font"],
                                           world=a.meta.get("disc_art") != "emblem")
                 eng.layout = lyrics.LAYOUT if cfg["look"].get("lyrics_room", True) else (0.0, 1.0)   # Settings: Make room
-        enc = open_encoder(str(part), w, h, f.fps, str(song), f.duration, crf=cfg["video"]["crf"], preset=cfg["video"]["preset"])
+        crf, qp = cfg["video"]["crf"], int(q.get("gpu_qp", 16))
+        enc = open_encoder(str(part), w, h, f.fps, str(song), f.duration, crf=crf, preset=cfg["video"]["preset"], gpu=gpu, qp=qp)
         for i in range(f.n):
             t = i / f.fps
             fade = _ramp(cfg["timing"]["fade_in"], t) * _ramp(cfg["timing"]["fade_out"], f.duration - t)
@@ -89,18 +137,25 @@ def render_song(song: Path, out: Path, cfg: dict, f: Features, look, progress=No
             lum[i] = luminance_cells(thumb(frame, w, h))
             try:
                 enc.stdin.write(frame)
-            except BrokenPipeError:
+            except OSError:                                # BrokenPipeError, or on Windows "Invalid argument": ffmpeg has gone
+                if gpu:
+                    raise BrokenVideo(f"the {gpu[0]} encoder stopped at frame {i}") from None
                 raise RuntimeError("ffmpeg stopped while encoding (disk full? see its message above)") from None
             if progress:
                 progress(i + 1, f.n)
         enc.stdin.close()
         if enc.wait() != 0:
+            if gpu:
+                raise BrokenVideo(f"the {gpu[0]} encoder failed (exit code {enc.returncode & 0xFFFFFFFF:#x})")
             raise RuntimeError(f"ffmpeg failed with exit code {enc.returncode}")
+        if gpu and (wrong := _decodes_as_rendered(part, lum, f.fps, w, h)):
+            raise BrokenVideo(wrong)
         # the scenes were tuned on two songs; this covers every other song x scene x palette x seed
         flashes = flash_rate(lum, f.fps)
         elapsed = time.time() - t0
         stats = {"frames": f.n, "seconds": elapsed, "fps": f.n / elapsed, "drops": len(f.drops),
-                 "flash": float(flashes.max()), "flash_over_s": float((flashes > 3).sum() / f.fps)}
+                 "flash": float(flashes.max()), "flash_over_s": float((flashes > 3).sum() / f.fps),
+                 "encoder": encode.describe(gpu, crf, qp)}
         try:
             os.replace(part, out)
         except PermissionError:
@@ -115,6 +170,7 @@ def render_song(song: Path, out: Path, cfg: dict, f: Features, look, progress=No
                 {**keep, "main": look.main, "drop": look.drop, "circle": circle.id, "palette": look.palette, "colors": colors, "own_colors": own,
                  "seed": look.seed, "mood": look.mood,
                  "drops": [list(d) for d in f.drops], "duration": f.duration, "quality": cfg["video"]["quality"],
+                 "encoder": stats["encoder"],
                  "flash": stats["flash"], "flash_over_s": stats["flash_over_s"]}))
         except OSError as e:                               # the video is made: a sidecar held open is a warning, not a failure
             print(f"warning: {side.name} was not written ({e}); looks.json still keeps the look", file=sys.stderr)

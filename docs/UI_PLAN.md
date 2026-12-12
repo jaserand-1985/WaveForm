@@ -49,6 +49,7 @@ parse it. Exit code 0 done, 1 could not start or a song failed, 2 the request wa
 | `settings` | settings object | `{"saved", "settings"}`: user.json keeps what differs from config.toml (so a later default still arrives) and what was chosen before until it is changed back to the default, and the drops placed in the app; a quality or default look that no longer exists is let go; a videos folder in the songs folder is refused |
 | `timeline` | `{"song", "points"}` | `{"title", "seconds", "level": [0..1], "hits": [[s, strength]], "found": [{"t", "main"}], "pinned", "source"}` |
 | `colors` | `{"song"}`, or `{"song", "set": {...} \| null}` | what the song's colours start from (`cover`, `emblem`, `palettes`: five `#rrggbb` each), its own (`colors`, user.json `colors`) and the tested `lightness` per stop; with `set`, saves its own (`from`, `hue` -180..180, `vivid` 0..2, `stops`: five colours or null, `badge`, `react`: the song's own camera, kick_light, flash 0..2; `stviz.cover.tuning`) -> `{"saved", "colors"}`. A `still` item's `colors` draws it with colours not saved yet |
+| `encoders` | `{}` | `{"gpu": {"maker", "codec"} \| null}`: the graphics card encoder a render would use with `video.encoder` "gpu" (NVIDIA, AMD, Intel: the first whose test encode decodes right; a second or two) |
 | `drops` | `{"song", "drops": [73.4, "113.0 soft"] \| null}` | `{"saved", "pinned", "source"}`: the song's list goes to user.json `drops` and wins over config.toml's; `[]` means no drops; null removes it |
 | `audio` | `{"song", "start", "seconds", "out"}` | `{"path", "start", "seconds"}`: that stretch as a WAV (at most 900 s: the timing editor takes the whole song), to listen round a drop |
 | `lyrics` | `{"song"}` and a change: `text`, `on`, `style`, `skip_parens`, `time`, `timing: {"lines"}` (a timing by hand), `forget_timing` | the song's lyrics as they stand: `lines`, `timed` (auto, hand, own or null), `timed_lines` (every line with `t0` or null, `words`, `end`, `check`), `written_lines`, `marked`, `before`, ... (the docstring of `stviz/api.py lyrics`) |
@@ -210,6 +211,7 @@ Drops are on or off per song, in the Drops sheet ("Drops in this song"): off sav
 | The default look | which version "Default" means (three tiles); its colours: From each cover / The channel's own | `look.default`, `look.emblem_colors` |
 | The picture | Ring round the cover (toggle); Title card: at the start / always / never; artist name | `look.circle`, `title.show`, `title.artist` |
 | Start and end | Fade in, Fade out (seconds). The silent tail is cut by the engine, no switch (`timing.trim_silence` in config.toml) | `timing.fade_in`, `timing.fade_out` |
+| Encoding | Encoded on: CPU / Graphics card, and what this PC has (the engine's `encoders`, asked the first time Settings open: "This PC's: AMD", none, or looking) | `video.encoder` (`cpu`, `gpu`) |
 | Songs and videos | Songs come from, Videos go to, each with Change… and Open; the songs dropped on the window, with Take them off the list | `songs_dir`, `output_dir`, `added_songs` |
 | | Reset everything to the defaults | `settings {}` |
 

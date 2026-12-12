@@ -128,6 +128,10 @@ Everything is saved as you change it.
 - **The picture:** the ring round the cover, the title card (at the start, always, or never) and the artist name on it.
 - **Lyrics:** on or off, the style, and the speech model that times them.
 - **Start and end:** how long each video fades in from black and out to black.
+- **Encoding:** on the CPU (x264, the smallest files) or on the graphics card (NVIDIA, AMD or Intel): the same picture
+  or better at every quality, in files about three times the size. 4K videos are made 1.4 to
+  1.6 times as fast; at 1440p, about as fast as on the CPU. A video the card gets wrong is made
+  again on the CPU.
 - **Songs and videos:** where songs come from, where videos go, and the songs you added from other folders.
 
 ## Updates

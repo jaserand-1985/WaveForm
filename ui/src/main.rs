@@ -214,8 +214,22 @@ pub struct App {
     pub update_later: Option<String>,
     /// The What's new window is open (the update banner's button).
     pub whats_new: bool,
+    /// The graphics card encoder this PC has, for Settings' Encoding choice.
+    pub gpu: GpuCheck,
     /// When to look for an update next (an installed copy: soon after start, then every 6 hours while it runs).
     next_update_check: Option<Instant>,
+}
+
+/// What Settings say about encoding on the graphics card: asked of the engine the first time Settings open.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum GpuCheck {
+    #[default]
+    NotAsked,
+    Asking,
+    /// Its maker: "NVIDIA", "AMD" or "Intel".
+    Found(String),
+    NoneHere,
+    Failed(String),
 }
 
 impl App {
@@ -327,6 +341,7 @@ impl App {
             last_focus_refresh: None,
             update_later: None,
             whats_new: false,
+            gpu: GpuCheck::NotAsked,
             next_update_check: None,
             taskbar: None,
             trouble_seen: 0,
@@ -341,6 +356,7 @@ impl App {
 
     /// Finds the engine and asks it what there is.
     pub fn connect(&mut self, ctx: &egui::Context) {
+        self.gpu = GpuCheck::NotAsked; // another engine may find another encoder (another ffmpeg)
         if let Some(old) = self.engine.take() {
             old.shut_down(); // nothing of the old one may run on unwatched, its threads included
         }
@@ -576,6 +592,7 @@ impl App {
                             flash: 0.0,
                             flash_over_s: 0.0,
                             message: Some(message.into()),
+                            note: None,
                         });
                     }
                 }
@@ -603,6 +620,13 @@ impl App {
             Msg::Drops { song, result } => self.drops_saved(song, result),
             Msg::Colors { song, result } => self.colors_arrived(song, result),
             Msg::ColorsSaved { song, result } => self.colors_saved(song, result),
+            Msg::Encoders(result) => {
+                self.gpu = match result {
+                    Ok(Some(maker)) => GpuCheck::Found(maker),
+                    Ok(None) => GpuCheck::NoneHere,
+                    Err(message) => GpuCheck::Failed(message),
+                }
+            }
             Msg::Audio { out, result } => {
                 if !self.lyric_audio_arrived(&out, &result, ctx) {
                     self.audio_arrived(out, result)
@@ -1418,6 +1442,22 @@ mod screen {
         s.app.save_colors_now();
         assert_eq!(s.app.colors.settled, Some(serde_json::json!({"react": {"flash": 0.0}})), "what is saved and drawn with");
         assert_eq!(s.app.get_f64(&["react", "flash"], 1.0), 1.0, "Settings are as they were");
+    }
+
+    /// Settings' Encoding choice takes a click, the graphics card and back to the CPU, and says what this PC has.
+    #[test]
+    fn the_encoding_choice_takes_a_click() {
+        // A window tall enough for the whole sheet: Encoding is low in its right column.
+        let mut s = Screen::sized(app(), Vec2::new(1280.0, 2200.0));
+        s.app.gpu = GpuCheck::Found("AMD".into());
+        s.app.settings_open = true;
+        s.settle();
+        s.click("Graphics card");
+        assert_eq!(s.app.get_str(&["video", "encoder"], ""), "gpu", "clicking Graphics card");
+        s.settle();
+        s.click("CPU");
+        assert_eq!(s.app.get_str(&["video", "encoder"], ""), "cpu", "clicking CPU");
+        assert!(s.clashes.is_empty(), "{:?}", s.clashes);
     }
 
     /// Settings' sliders take a click where they are drawn, and a double-click puts one back at 100 %.

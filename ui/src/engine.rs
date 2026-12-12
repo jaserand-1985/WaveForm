@@ -69,6 +69,8 @@ pub enum Msg {
         song: String,
         result: Result<Value, String>,
     },
+    /// The graphics card encoder a render here would use (`encoders`): its maker, or None when no card's works.
+    Encoders(Result<Option<String>, String>),
     /// The covers command has ended (every song answered, or it stopped part way).
     CoversDone,
     /// `out` is the clip that was asked for, so a late answer for another one is told apart.
@@ -496,6 +498,13 @@ impl Engine {
     pub fn save_colors(&self, song: &str, own: Option<Value>) {
         let title = song.to_string();
         self.ask("colors", json!({"song": song, "set": own}), move |result| Msg::ColorsSaved { song: title, result });
+    }
+
+    /// Which graphics card encoder works on this PC, for Settings' Encoding choice (`encoders`: a test encode each).
+    pub fn encoders(&self) {
+        self.ask("encoders", json!({}), |result| {
+            Msg::Encoders(result.map(|v| v.get("gpu").and_then(|g| g.get("maker")).and_then(Value::as_str).map(str::to_string)))
+        });
     }
 
     /// A song's lyrics as they stand, after `change` (`{"text"}`, `{"on"}`, `{"time": true}` or nothing: see

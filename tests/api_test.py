@@ -42,6 +42,20 @@ assert code == 2 and out[0]["event"] == "error"
 code, out, err = call("settings", {"react": {"camera": 9}})
 print("bad setting: exit", code, out)
 assert code == 2
+# Encoding on the graphics card (Settings: Encoding): what this PC has, the choice saved and checked, and the size
+# estimate growing with it (config.toml gpu_size).
+code, out, err = call("encoders")
+print("encoders:", code, out)
+assert code == 0 and "gpu" in out[0] and (out[0]["gpu"] is None or out[0]["gpu"]["maker"] in ("NVIDIA", "AMD", "Intel")), (out, err[-400:])
+code, out, _ = call("settings", {"video": {"encoder": "fast"}})
+assert code == 2 and out[0]["event"] == "error", out
+code, out, _ = call("settings", {"video": {"encoder": "gpu"}})
+assert code == 0 and out[0]["settings"]["video"]["encoder"] == "gpu", out
+gpu_estimate = call("info")[1][0]["estimate"]
+call("settings", {})
+code, out, _ = call("info")
+assert out[0]["settings"]["video"]["encoder"] == "cpu", out[0]["settings"]
+assert all(gpu_estimate[q]["mb_per_s"] > e["mb_per_s"] for q, e in out[0]["estimate"].items()), (gpu_estimate, out[0]["estimate"])
 with tempfile.TemporaryDirectory() as d:
     d = Path(d); (d / "songs").mkdir()
     pcm = (np.clip(A.synth_song()[: 48000 * 26], -1, 1) * 32767).astype("<i2")

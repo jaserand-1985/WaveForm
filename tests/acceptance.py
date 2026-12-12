@@ -418,6 +418,58 @@ def test_pipeline():
         assert len(side["drops"]) == 1 and abs(side["duration"] - f.duration) < 0.01 and side["quality"] == "test", side
 
 
+def test_gpu_encoding():
+    """[video] encoder = "gpu" (Settings' Encoding: Graphics card). Where a graphics card here can encode
+    (encode.gpu_encoder), a song is encoded there and comes out as the CPU's would: H.264 High 4:2:0, BT.709 tags, every
+    frame, AAC; the sidecar says which encoder. The check that a card's video shows what was rendered passes it and
+    refuses one turned to a negative; a card's encoder that will not start leaves a video made on the CPU and a note
+    saying why. Without such a card the CPU encodes, and the rest is checked all the same."""
+    P, L = importlib.import_module("stviz.pipeline"), importlib.import_module("stviz.looks")
+    E = importlib.import_module("stviz.encode")
+    c = cfg()
+    c["video"]["encoder"] = "gpu"
+    W, H = 640, 360                                  # AMD's encoder will not start below about 384 wide (2026-12-12)
+    c["quality"]["test"].update(width=W, height=H, gpu_qp=18)
+    look = L.Look(main="aurora", drop=None, palette="static", seed=0.5)
+    gpu = E.gpu_encoder()
+    print(f"      graphics card encoder here: {gpu[0] + ' (' + gpu[1] + ')' if gpu else 'none'}")
+    with tempfile.TemporaryDirectory() as d:
+        song, out = Path(d) / "gpu.wav", Path(d) / "gpu.mp4"
+        _wav(song, A.synth_song())
+        f = P.prepare(song, c)
+        stats = P.render_song(song, out, c, f, look)
+        assert stats["encoder"] == E.describe(gpu, c["video"]["crf"], 18) and "encoder_note" not in stats, stats
+        v = _probe(out, "v:0", "codec_name,profile,width,height,pix_fmt,nb_frames,color_range,color_space,color_transfer,color_primaries")
+        assert (v["codec_name"], v["profile"], v["width"], v["height"], v["pix_fmt"]) == ("h264", "High", W, H, "yuv420p"), v
+        assert (v["color_range"], v["color_space"], v["color_transfer"], v["color_primaries"]) == ("tv", "bt709", "bt709", "bt709"), v
+        assert abs(int(v["nb_frames"]) - f.n) <= 1, v
+        assert _probe(out, "a:0", "codec_name")["codec_name"] == "aac"
+        assert json.loads(out.with_suffix(".look.json").read_text(encoding="utf-8"))["encoder"] == stats["encoder"]
+
+        # The check: the frames of the video against their 16 x 9 luminance (here measured from the video itself).
+        from stviz.preview import luminance_cells, thumb
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-vf",
+                              "scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int,format=rgb24",
+                              "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+        size = W * H * 3
+        lum = np.array([luminance_cells(thumb(raw[k * size:(k + 1) * size], W, H)) for k in range(len(raw) // size)])
+        assert P._decodes_as_rendered(out, lum, 30, W, H) is None
+        neg = Path(d) / "negative.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-vf", "negate", "-c:a", "copy", str(neg)], check=True)
+        assert P._decodes_as_rendered(neg, lum, 30, W, H), "a negative passed the check"
+
+        # A card's encoder that will not start: the song is made on the CPU, and the note says so.
+        keep = E.gpu_encoder
+        E.gpu_encoder = lambda: ("Test", "h264_amf" if gpu is None else gpu[1], ("-rc", "no_such_mode"))
+        try:
+            again = Path(d) / "again.mp4"
+            stats = P.render_song(song, again, c, f, look)
+        finally:
+            E.gpu_encoder = keep
+        assert stats["encoder"] == E.describe(None, c["video"]["crf"], 18) and "CPU" in stats.get("encoder_note", ""), stats
+        assert again.exists() and abs(int(_probe(again, "v:0", "nb_frames")["nb_frames"]) - f.n) <= 1
+
+
 # ------------------------------------------------------------------------------ 7. a/v sync
 
 def test_sync():
@@ -442,7 +494,8 @@ def test_sync():
 def main():
     tests = [("1 analysis", A.selftest), ("2 scenes", test_scenes), ("3 looks", test_looks),
              ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection),
-             ("5b channel look", test_channel_look), ("6 pipeline", test_pipeline), ("7 a/v sync", test_sync)]
+             ("5b channel look", test_channel_look), ("6 pipeline", test_pipeline), ("6b GPU encoding", test_gpu_encoding),
+             ("7 a/v sync", test_sync)]
     bad = 0
     for name, fn in tests:
         try:

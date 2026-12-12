@@ -243,6 +243,9 @@ pub enum Event {
         flash: f64,
         #[serde(default)]
         flash_over_s: f64,
+        /// The graphics card's video was not right and the song was made again on the CPU: why.
+        #[serde(default)]
+        encoder_note: Option<String>,
     },
     Failed {
         title: String,
@@ -302,6 +305,8 @@ pub struct Finished {
     pub flash: f64,
     pub flash_over_s: f64,
     pub message: Option<String>,
+    /// Said about a video that was made all the same (the graphics card's was not right: made on the CPU).
+    pub note: Option<String>,
 }
 
 /// A song waiting in the render queue, with everything chosen for it when it was added: the look, what to do if it is
@@ -390,13 +395,13 @@ impl Run {
                     (current.lyrics, current.at) = (Some(frac), Instant::now());
                 }
             }
-            Event::Done { title, path, seconds, flash, flash_over_s } => {
-                self.finished.push(Finished { title, path: Some(path), seconds, flash, flash_over_s, message: None });
+            Event::Done { title, path, seconds, flash, flash_over_s, encoder_note } => {
+                self.finished.push(Finished { title, path: Some(path), seconds, flash, flash_over_s, message: None, note: encoder_note });
                 self.rendered += 1;
                 self.current = None;
             }
             Event::Failed { title, message } => {
-                self.finished.push(Finished { title, path: None, seconds: 0.0, flash: 0.0, flash_over_s: 0.0, message: Some(message) });
+                self.finished.push(Finished { title, path: None, seconds: 0.0, flash: 0.0, flash_over_s: 0.0, message: Some(message), note: None });
                 self.failed += 1;
                 self.current = None;
             }

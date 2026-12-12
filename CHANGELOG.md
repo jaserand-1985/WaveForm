@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0.52
+
+- Settings, Encoding: the graphics card can encode the videos (NVIDIA, AMD or Intel, whichever works on the PC). At every quality it is set to give the same picture as the CPU or better, measured against the CPU's videos at each quality with the film grain in dark parts counted, in files about three times the size. 4K videos are made 1.4 to 1.6 times as fast (at 1440p, about as fast as on the CPU), and the CPU stays free. Each video it makes is checked against what was rendered: one that is not right, or an encoder that stops, is made again on the CPU, and the list of finished songs says so.
+
 ## 0.1.0.51
 
 - Colors: a song can react its own way. Under the picture, "How this song's picture reacts" has Settings' camera movement, kick brightness and drop flash for that song alone, in its videos and its pictures. Each slider is as in Settings until you move it; Use Settings' or a double-click gives it back.

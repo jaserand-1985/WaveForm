@@ -10,7 +10,11 @@ use serde_json::{Value, json};
 use crate::colors::REACTIONS;
 use crate::theme::{self, HAIRLINE, QUIET, TEXT};
 use crate::views;
-use crate::{App, VERSION, win};
+use crate::{App, GpuCheck, VERSION, win};
+
+/// How big the graphics card's videos are against the CPU's, at the same quality (config.toml's gpu_size, measured per
+/// quality preset: 3.1 to 3.7 times).
+const GPU_SIZE: &str = "about three times the size of";
 
 /// Sets `path` in the settings object, creating tables on the way, and marks it to be saved.
 pub fn set_in(settings: &mut Value, path: &[&str], value: Value) {
@@ -58,6 +62,13 @@ impl App {
         if t <= 0.0 {
             return;
         }
+        // Which graphics card encoder this PC has (Encoding): asked once, the first time the sheet opens.
+        if self.gpu == GpuCheck::NotAsked
+            && let Some(engine) = &self.engine
+        {
+            engine.encoders();
+            self.gpu = GpuCheck::Asking;
+        }
         // Over the look and render columns, sliding in from the right.
         let left = area.left();
         let rect = Rect::from_min_max(egui::pos2(left + (area.right() - left) * (1.0 - t), area.top()), area.max);
@@ -85,7 +96,14 @@ impl App {
                     ui.label(RichText::new(error).font(theme::small()).color(theme::ERROR));
                 }
                 ui.add_space(4.0);
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
+                // A development aid for screenshots (WAVEFORM_SCROLL=600): the sheet opens scrolled down that far.
+                if let Some(down) = std::env::var("WAVEFORM_SCROLL").ok().and_then(|s| s.parse::<f32>().ok())
+                    && ui.input(|i| i.time) < 10.0 // held while the sheet's content arrives
+                {
+                    scroll = scroll.vertical_scroll_offset(down);
+                }
+                scroll.show(ui, |ui| {
                     ui.columns(2, |cols| {
                         self.settings_left(&mut cols[0], window);
                         self.settings_right(&mut cols[1], window);
@@ -314,6 +332,30 @@ impl App {
                 });
             }
             // (A silent tail is cut to 2 s by the engine, config.toml [timing] trim_silence: no choice to make here.)
+        });
+
+        Self::section(ui, "Encoding", "What turns the frames into the video file.", |ui| {
+            let mut encoder = self.get_str(&["video", "encoder"], "cpu");
+            Self::row(ui, "Encoded on", "Where each video is compressed", |ui| {
+                let mut changed = false;
+                changed |= ui.radio_value(&mut encoder, "cpu".to_string(), "CPU").on_hover_text("x264, as always: the smallest files").changed();
+                changed |= ui
+                    .radio_value(&mut encoder, "gpu".to_string(), "Graphics card")
+                    .on_hover_text("Measured at every quality: the same picture as the CPU's or better, in bigger files. 4K is made 1.4 to 1.6 times as fast, and the CPU stays free")
+                    .changed();
+                if changed {
+                    self.set_setting(&["video", "encoder"], json!(encoder));
+                }
+            });
+            let words = match &self.gpu {
+                GpuCheck::NotAsked | GpuCheck::Asking => "Looking for this PC's graphics card encoder…".to_string(),
+                GpuCheck::Found(maker) => {
+                    format!("This PC's: {maker}. Its videos are {GPU_SIZE} the CPU's. A video it gets wrong is made again on the CPU.")
+                }
+                GpuCheck::NoneHere => "No graphics card encoder works on this PC: the CPU encodes either way.".to_string(),
+                GpuCheck::Failed(message) => format!("Could not look for one: {message}"),
+            };
+            views::quiet(ui, words);
         });
 
         Self::section(ui, "Songs and videos", "Where songs are read from and videos are made. Not during a render.", |ui| {
