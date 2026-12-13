@@ -303,7 +303,11 @@ impl App {
                     _ => "fits its mood".to_string(),
                 },
                 LookMode::Default => format!("{} (default)", name(&default)),
-                LookMode::Pick => name(&self.picked),
+                // The ring chosen for it in the Look column, if any (else the one that suits the song).
+                LookMode::Pick => match self.settings.pointer(&format!("/look/rings/{}", self.picked)).and_then(serde_json::Value::as_str) {
+                    Some(ring) => format!("{}, {ring} ring", name(&self.picked)),
+                    None => name(&self.picked),
+                },
             };
             let item =
                 crate::model::Queued { title: title.clone(), look: look.clone(), look_words, redo, quality: quality.clone(), settings: settings.clone() };

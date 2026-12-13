@@ -1337,7 +1337,7 @@ mod screen {
     fn app() -> App {
         let mut app = App::for_test();
         let q = |width, height, fps, samples| model::Quality { width, height, fps, samples };
-        let visual = |id: &str, title: &str, kind: &str| model::Visual { id: id.into(), title: title.into(), kind: kind.into(), emblem: id == "emblem" };
+        let visual = |id: &str, title: &str, kind: &str| model::Visual { id: id.into(), title: title.into(), kind: kind.into(), emblem: id == "emblem", ..Default::default() };
         app.info = Some(Info {
             songs: vec![model::Song { title: "A Song".into(), file: "C:\\music\\A Song.flac".into(), seconds: 180.0, lyrics: Some("timed".into()), lyrics_on: true, ..Default::default() }],
             visuals: vec![visual("emblem", "Emblem", "default"), visual("default_v2", "Default v2", "channel"), visual("ocean", "Ocean", "world")],
@@ -1487,5 +1487,36 @@ mod screen {
                 assert!(r.bottom() <= size.y - 16.0 && r.right() <= size.x - 16.0, "{name} at {r:?} is cut off in a {size:?} window");
             }
         }
+    }
+
+    /// The owner: "an option for different circles for ones that use them, like to be able to choose circle_spikes for
+    /// clouds". A look picked with more than one ring gets a Ring row; a ring chosen there is that look's (Settings'
+    /// look.rings), Auto lets it go; a look with one ring, or rings off in Settings, has no row.
+    #[test]
+    fn a_look_with_a_choice_of_rings_gets_a_ring_row() {
+        let mut app = app();
+        if let Some(info) = app.info.as_mut() {
+            let rings = ["spikes", "bars", "wave"].map(String::from).to_vec();
+            info.visuals.push(model::Visual { id: "clouds".into(), title: "Clouds".into(), kind: "world".into(), rings, ..Default::default() });
+        }
+        (app.mode, app.picked) = (LookMode::Pick, "ocean".into());
+        let mut s = Screen::new(app);
+        assert!(s.find("Spikes").is_none(), "a look with no choice of rings has no Ring row");
+        s.app.picked = "clouds".into();
+        s.settle();
+        assert!(s.clashes.is_empty(), "two controls share an Id with the Ring row: {:?}", s.clashes);
+        s.click("Spikes");
+        assert_eq!(s.app.settings.pointer("/look/rings/clouds"), Some(&serde_json::json!("spikes")));
+        assert!(s.app.settings_dirty.is_some(), "saved a moment later");
+        let queued = s.app.info.clone().map(|info| {
+            s.app.add_to_queue(&info, &["A Song".to_string()], false);
+            s.app.queue.last().map(|q| (q.look_words.clone(), q.settings.pointer("/look/rings/clouds").cloned()))
+        });
+        assert_eq!(queued.flatten(), Some(("Clouds, spikes ring".into(), Some(serde_json::json!("spikes")))), "the song keeps the ring it was added with");
+        s.click("Auto");
+        assert_eq!(s.app.settings.pointer("/look/rings/clouds"), None, "Auto: each song's own again");
+        s.app.settings["look"]["circle"] = serde_json::json!(false);
+        s.settle();
+        assert!(s.find("Spikes").is_none(), "rings off in Settings: no Ring row");
     }
 }

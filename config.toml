@@ -53,6 +53,8 @@ gpu_size = 3.1
 drop_scene_chance = 0.0            # 0..1: how often a song with drops gets a second scene for them. 0 = one scene per song
 drop_scene_share  = 0.35           # most of the song the drop scene may take; the main scene keeps the rest
 circle            = true           # a spectrum ring around the album cover, from the scene's own list. false = no ring (disc and rim only)
+rings             = {}             # look = ring style, e.g. { clouds = "spikes" }: that look's ring, when its list has it.
+                                   # A look not here gets the ring that suits each song's energy. The app's Ring row sets it
 title_pairing     = false          # true: a title word picks its scene ("Sea ..." gets the ocean). Also: --pair-titles
 palette_source    = "cover"        # cover: colours taken from each song's album cover | random: palettes.json in rotation
 default           = "emblem"       # what "default" means (--look default, d in the menu): the channel's own look

@@ -306,6 +306,26 @@ if True:
     code, out, _ = call("settings", {"look": {"lyrics_style": "halo"}})
     assert code == 2 and "one of" in out[0]["message"], out                   # a style that is not offered is refused
     call("settings", {})
+    # A look's own ring (the app's Ring row, [look] rings): refused when not a style's name, saved and listed; its
+    # pictures draw it when no ring is asked for, as one asked for with that ring does; let go, the look's first again.
+    ringed = next(v for v in i["visuals"] if len(v["rings"]) > 1)
+    style = ringed["rings"][-1]
+    code, out, _ = call("settings", {"look": {"rings": {ringed["id"]: 3}}})
+    assert code == 2 and "ring style" in out[0]["message"], out
+    code, out, _ = call("settings", {"look": {"rings": {ringed["id"]: style}}})
+    assert code == 0 and out[0]["settings"]["look"]["rings"] == {ringed["id"]: style}, out
+    with tempfile.TemporaryDirectory() as d:
+        song = str(ROOT / "songs" / "Api Song.wav")
+        def ring_still(name, **ask):
+            code, out, err = call("still", {"song": song, "width": 320, "height": 180, **ask,
+                                            "items": [{"look": ringed["id"], "at": "drop", "out": str(Path(d) / name)}]})
+            assert code == 0 and out[0]["path"], (out, err[-800:])
+            return (Path(d) / name).read_bytes()
+        own, asked = ring_still("own.png"), ring_still("asked.png", ring=style)
+        call("settings", {})
+        first = ring_still("first.png")
+        print("a look's own ring:", ringed["id"], style, "| drawn as asked:", own == asked, "| not the first:", own != first)
+        assert own == asked and own != first, f"{ringed['id']}'s own ring ({style}) was not drawn"
     with tempfile.TemporaryDirectory() as d:
         code, out, err = call("audio", {"song": title, "start": 20, "seconds": 3, "out": str(Path(d) / "a.wav")})
         print("audio:", code, out)

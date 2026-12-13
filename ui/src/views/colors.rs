@@ -552,7 +552,7 @@ mod tests {
         let mut app = App::for_test();
         app.info = Some(Info {
             songs: vec![Song { title: "A".into(), ..Default::default() }, Song { title: "B".into(), ..Default::default() }],
-            visuals: vec![crate::model::Visual { id: "emblem".into(), title: "Emblem".into(), kind: "default".into(), emblem: true }],
+            visuals: vec![crate::model::Visual { id: "emblem".into(), title: "Emblem".into(), kind: "default".into(), emblem: true, ..Default::default() }],
             default: "emblem".into(),
             ..Default::default()
         });

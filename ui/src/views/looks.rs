@@ -95,10 +95,20 @@ impl App {
         self.song_switches(ui);
         ui.add_space(4.0);
 
+        // The ring round the cover, for a look picked here that has a choice of them (its scene's "rings").
+        let rings: Vec<String> = chosen
+            .as_ref()
+            .filter(|_| self.mode != LookMode::Fits && self.settings.pointer("/look/circle") != Some(&serde_json::Value::Bool(false)))
+            .and_then(|id| info.visuals.iter().find(|v| &v.id == id))
+            .map(|v| v.rings.clone())
+            .filter(|r| r.len() > 1)
+            .unwrap_or_default();
+
         // The large picture takes what is left under the gallery, at 16:9, at most the width.
         let width = ui.available_width();
         let large_h = (width * 9.0 / 16.0).min(ui.available_height() * 0.46).max(120.0);
-        let gallery_h = (ui.available_height() - large_h - 52.0).max(110.0);
+        let ring_h = if rings.is_empty() { 0.0 } else { RING_ROW_H };
+        let gallery_h = (ui.available_height() - large_h - 52.0 - ring_h).max(110.0);
         let dim = if self.mode == LookMode::Fits || no_selection { 0.55 } else { 0.0 };
         let columns = ((width + 8.0) / 128.0).floor().max(2.0) as usize;
         let tile_w = ((width - 8.0 * (columns as f32 - 1.0) - 14.0) / columns as f32).floor();
@@ -190,6 +200,9 @@ impl App {
                 });
             }
         });
+        if let Some(id) = chosen.as_ref().filter(|_| !rings.is_empty()) {
+            self.ring_row(ui, id, &rings);
+        }
         let rect = ui.available_rect_before_wrap();
         let h = rect.height().min(rect.width() * 9.0 / 16.0);
         let pic = Rect::from_min_size(rect.min + Vec2::new((rect.width() - h * 16.0 / 9.0) / 2.0, 0.0), Vec2::new(h * 16.0 / 9.0, h));
@@ -207,6 +220,31 @@ impl App {
                 let text = if song.is_none() { "Pick a song to see the looks on it" } else { "The engine picks the world for each song when it is made" };
                 ui.painter().text(pic.center(), egui::Align2::CENTER_CENTER, text, theme::small(), QUIET);
             }
+        }
+    }
+
+    /// The ring round the cover for look `id`, which can have any of `rings`: Auto (the one that suits each song's
+    /// energy, picked when its video is made, as before there was a choice) or one of them, for every video and picture
+    /// of that look (Settings' look.rings; a song in the queue keeps the choice it was added with).
+    fn ring_row(&mut self, ui: &mut egui::Ui, id: &str, rings: &[String]) {
+        let set = self.settings.pointer(&format!("/look/rings/{id}")).and_then(serde_json::Value::as_str);
+        let mut value = set.and_then(|s| rings.iter().position(|r| r == s)).map_or(0, |i| i + 1);
+        let labels: Vec<String> = rings.iter().map(|r| ring_label(r)).collect();
+        let mut options: Vec<(usize, &str, &str)> = vec![(0, "Auto", "The ring that suits each song's energy, picked when its video is made")];
+        options.extend(labels.iter().enumerate().map(|(i, label)| (i + 1, label.as_str(), "This ring in every video of this look")));
+        let mut changed = false;
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Ring").color(theme::TEXT)).on_hover_text("The ring round the cover in this look");
+            changed = views::segmented(ui, &mut value, &options, true);
+        });
+        if changed {
+            let mut table = self.settings.pointer("/look/rings").and_then(serde_json::Value::as_object).cloned().unwrap_or_default();
+            match value.checked_sub(1).and_then(|i| rings.get(i)) {
+                Some(style) => table.insert(id.to_string(), json!(style)),
+                None => table.remove(id),
+            };
+            self.set_setting(&["look", "rings"], serde_json::Value::Object(table));
         }
     }
 
@@ -346,10 +384,11 @@ impl App {
         let root = self.engine.as_ref().map(|e| e.location.root.clone()).unwrap_or_default();
         let setting = |path: &str| self.settings.pointer(path).map_or(String::new(), |v| v.to_string());
         let look = format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}",
             setting("/look/emblem_colors"),
             setting("/look/badge"), // the Default looks' badge
             setting("/look/circle"),
+            setting(&format!("/look/rings/{visual}")), // the ring chosen for this look: its pictures only
             setting("/timing/drops"),
             setting("/react"), // camera, kick brightness and drop flash change the picture too
             song.drops.as_ref().map_or(String::new(), |d| d.to_string()),
@@ -419,6 +458,15 @@ impl App {
             engine.stills(&song.file, items);
         }
     }
+}
+
+/// The Ring row's height with the space above it, taken from the gallery so the large picture keeps its size.
+const RING_ROW_H: f32 = 36.0;
+
+/// A ring style's name in the Ring row: "spikes" is Spikes.
+fn ring_label(style: &str) -> String {
+    let mut chars = style.chars();
+    chars.next().map_or(String::new(), |c| c.to_uppercase().chain(chars).collect())
 }
 
 /// The channel look's versions in a fixed order (the first version, "emblem", is v1): choosing

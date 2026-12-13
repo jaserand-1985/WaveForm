@@ -139,6 +139,9 @@ pub struct Visual {
     pub kind: String,
     /// A channel look (the emblem in its disc): its colours are the cover's or the channel's, as Settings say.
     pub emblem: bool,
+    /// The ring styles round the cover this look can have (its scene's "rings"), the first the one its pictures show
+    /// unless one is chosen for it (Settings' look.rings, the Look column's Ring row).
+    pub rings: Vec<String>,
 }
 
 /// What a song's colours start from (`stviz.api colors`): five colours each, "#rrggbb", background to hot accent.

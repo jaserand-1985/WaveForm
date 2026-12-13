@@ -101,7 +101,7 @@ The settings object (all optional; anything else is refused with a sentence that
      "video":  {"quality": "high"},
      "timing": {"drops": true, "fade_in": 1.5, "fade_out": 3.0, "trim_silence": true},
      "react":  {"camera": 1.0, "kick_light": 1.0, "flash": 1.0},
-     "look":   {"default": "emblem", "emblem_colors": "cover", "circle": true, "title_pairing": false},
+     "look":   {"default": "emblem", "emblem_colors": "cover", "circle": true, "rings": {"clouds": "spikes"}, "title_pairing": false},
      "title":  {"show": "intro", "artist": "StaticTrapeze"}}
 
 `settings` replaces `user.json` with exactly what it is given, so always send the whole object the app holds. An
@@ -177,6 +177,10 @@ selected songs is always visible.
   legacy ones last under a thin "Legacy" heading. Each tile is that visual rendered on the first selected song
   (a still from the engine; a soft placeholder with the visual's name until it arrives). Selected tile: accent
   outline. The large picture under the gallery shows the selected look at three moments (calm, groove, drop).
+  A look whose scene lists more than one ring (`info.visuals[].rings`: Clouds, Skyline, Gridrun, Ridgeline) gets a
+  *Ring* row under it: Auto (the ring that suits each song's energy, picked when its video is made) or one of its
+  rings, kept for that look in every video and picture (`look.rings`, `{visual id: style}`, also under Fits each
+  song). A render takes its job's `look.rings` whole, so a song in the queue keeps the ring it was added with.
 With no song selected the gallery shows the last pictures it had, dimmed.
 
 **Render.** A summary in words ("3 songs, high quality, about 1.6 GB, 14 min"), the question about songs that

@@ -200,6 +200,21 @@ def test_looks():
     nc["look"]["circle"] = False
     assert {L.choose("x", True, nc, {}, random.Random(i), mood=(0.5, 0.5)).circle for i in range(10)} == {"circle_none"}
 
+    # [look] rings (the app's Ring row): a world's chosen ring, whatever the song's mood; one the world does not list
+    # is not used, and rings off still means none
+    assert c["look"]["rings"] == {}, "config.toml [look] rings must be empty: every look picks its ring by the song"
+    world = next(k for k in L.visuals(man) if len(L.ring_ids(k, c)) > 1)
+    style = L.ring_ids(world, c)[-1].removeprefix("circle_")
+    cr = cfg()
+    cr["look"]["rings"] = {world: style}
+    for mood in (None, (0.05, 0.3), (0.95, 0.9)):
+        assert all(L.choose("x", True, cr, {}, random.Random(i), mood=mood, want=world).circle == "circle_" + style
+                   for i in range(5)), (world, style, mood)
+    cr["look"]["rings"] = {world: "gone"}
+    assert L.choose("x", True, cr, {}, random.Random(0), want=world).circle in L.ring_ids(world, cr), "a ring it does not list"
+    cr["look"]["circle"], cr["look"]["rings"] = False, {world: style}
+    assert L.choose("x", True, cr, {}, random.Random(0), want=world).circle == "circle_none", "rings off: none"
+
     # keep-look: scene and seed stay; a retired scene or a ring the world no longer lists is picked again
     old = L.Look("nebula", None, "cover", 0.1234, "circle_bars", [0.4, 0.4])
     k = L.keep(old, "x", True, c, {}, random.Random(0), old.mood)

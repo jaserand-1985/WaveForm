@@ -53,6 +53,21 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   zoom on kicks; Cubes has 0. The drop's zoom (`punch_impact`) is unchanged. Its speed on a kick was up to 2.7x its
   median, now 1.3x (the flow's own). `qa` on Break The Sky passes (flash 2, jump 11.9, drop/x 1.49).
 
+- 0.1.0.56: a ring choice per look (the owner: "an option for different circles for ones that use them, like to be able
+  to choose circle_spikes for clouds"). The Look column's pictures drew a world's first ring (`preview._ring`, auto)
+  while a render picked one by the song's energy (`looks.pick_circle`): Unstoppable showed clouds with spikes and was
+  made with bars. `look.rings` ({visual id: style}; user.json, `config.toml` `rings = {}`) is that look's ring when its
+  scene lists it, in renders (`pick_circle`, Pick and Fits each song) and pictures (`api._still_item`); a look not in
+  it is Auto, as before. The app's Ring row (`views/looks.rs ring_row`: Pick, a look with more than one ring); the
+  picture key carries that look's ring. A render takes its job's `look.rings` whole (`config.merge` is deep, so a
+  queued song's snapshot would not clear a ring chosen since). Each world's own list is still enforced (ocean: spikes).
+- 0.1.0.56, Aurora (cbc839c): a curtain place lit only the two pillars from floor(c), leaving out the left one while its
+  light there was up to about half its brightest: a hard vertical edge on the right of every pillar's glow. Now the three
+  nearest. Stills before/after, qa on The Infinite Inside and Gold to Silver (flash 1.0, over/dark/fog 0, luma +1), about
+  5 % more time a frame.
+- 0.1.0.56, Nebula (3065fff): its drop shockwave ran on u_impact, which soft drops have too (their flash); now on
+  u_hits[0], the hit a main drop starts on, same timing: a main drop's frames are unchanged to the byte (Skyward 41.4 s),
+  the soft drop (82.33 s) has no ring. qa Skyward: flash 1.0, over/dark 0.
 - 0.1.0.55: lyrics while a render runs (the owner: "when a render is running I can't work on other videos like checking
   lyric timings", and a warning mark that stayed on a song whose timing they had checked). Time them now/again and Forget
   my timing are no longer off during a render: both writers keep a timing that changed while they listened

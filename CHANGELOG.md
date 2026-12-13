@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0.56
+
+- Look: a Ring choice for the looks that can have more than one ring round the cover (Clouds: spikes, bars or wave; Skyline: dots or spikes; Gridrun: none, dots or bars; and the legacy Ridgeline). It is under the large picture when one of them is picked. Auto is as before: the ring that suits each song's energy, picked when its video is made. A ring chosen there is that look's in every video made with it, Fits each song too, and in its pictures. Before, a look's pictures always showed its first ring while its video could get another one. A song in the queue keeps the ring chosen when it was added.
+- Aurora: the glow of each light pillar no longer ends in a hard vertical edge on its right side. It showed most on the bright pillars in the middle.
+- Nebula: a soft drop no longer throws a ring out through the clouds; it keeps its flash. Only a main drop has its ring, as in every other look.
+
 ## 0.1.0.55
 
 - Lyrics: other songs can be timed by listening (Time them now, Time them again) while a render runs, and a timing by hand forgotten, so the songs after it can be got ready meanwhile. Both waited for the render to end. A song timed this way before the render reaches it keeps that timing: the render does not time it again.

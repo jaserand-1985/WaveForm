@@ -65,6 +65,8 @@ SETTINGS = {
     ("look", "emblem_colors"): (str, ("cover", "emblem")),
     ("look", "badge"): (str, None),                          # a picture of one's own in the Default looks' disc; "": WaveForm's
     ("look", "circle"): (bool, None),
+    ("look", "rings"): (dict, None),                         # {visual id: ring style}: the ring that look is made with;
+                                                             # a look not in it gets the one that suits each song
     ("look", "lyrics"): (bool, None),                        # lyrics in the video, when a song has them
     ("look", "lyrics_style"): (str, ("karaoke", "highlight", "rise", "cinema")),
     ("look", "lyrics_room"): (bool, None),                   # the figure moves up a little in a song with lyrics
@@ -106,6 +108,8 @@ def clean(given: dict) -> dict:
                     v = float(v)
                 if typ is list and not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
                     raise ValueError(f'"{".".join(p)}" must be a list of file paths')
+                if typ is dict and not (isinstance(v, dict) and all(isinstance(x, str) for x in v.values())):
+                    raise ValueError(f'"{".".join(p)}" must be a table of look: ring style')
                 if not isinstance(v, typ) or (typ is not bool and isinstance(v, bool)):
                     raise ValueError(f'"{".".join(p)}" must be {"a number" if typ is float else "true or false" if typ is bool else "text"}')
                 if isinstance(check, tuple) and typ is float and not check[0] <= v <= check[1]:
@@ -299,6 +303,8 @@ def render(job: dict) -> int:
     from . import looks
     over = clean(job.get("settings") or {})
     cfg = config.load(over)
+    if "rings" in over.get("look", {}):       # the job's own rings, whole: a ring chosen in user.json since is not its
+        cfg["look"]["rings"] = over["look"]["rings"]
     songs_dir, out_dir, songs, done = _world(cfg)
     quality = job.get("quality") or cfg["video"]["quality"]
     with quiet():
@@ -465,6 +471,7 @@ def _still_batch(req: dict, state: dict) -> None:
     man, colors = gl.manifest(), cfg["look"].get("emblem_colors", "cover")
     if "ring" not in req and not cfg["look"].get("circle", True):
         a.ring = "none"
+    a.asked_ring = a.ring                                            # "auto": each look's own ring ([look] rings), else its first
     saved = (cfg.get("colors") or {}).get(song.name)
     lrc = lyr.path_for(gl.ROOT, song.name)
     lines = lyr.parse_lrc(lyr.read_text_any(lrc), song.f.duration) if timing.wanted(cfg, song.name) and lrc.is_file() else []
@@ -499,6 +506,8 @@ def _still_item(it, req, cfg, man, colors, saved, a, eng, song, lines, ahead) ->
         a.tuning = cover.tuning(it["colors"] if "colors" in it else saved)
         with quiet():
             world = preview._load(eng, scene)
+            own = (cfg["look"].get("rings") or {}).get(scene)          # the ring chosen for this look, as a render uses it
+            a.ring = own if a.asked_ring == "auto" and own in world.rings else a.asked_ring
             if eng.lyrics is not None:
                 eng.lyrics.release()                                    # the engine may stay for the next request
             eng.lyrics, eng.layout = None, (0.0, 1.0)

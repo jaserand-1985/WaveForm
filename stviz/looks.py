@@ -16,6 +16,7 @@ config.toml [look]:
 - title_pairing (default false, or --pair-titles): a song whose title has a scene's affinity word
   at a word start gets that scene, if the scene was not used for one of the last 3 songs.
 - circle = false: every song gets the ring style "none" (disc, rim and shared effects only).
+- rings: {world: style}: that world's ring, when its "rings" list has it (the app's Ring row, user.json).
 
 Without a mood, shuffle bags give variety: no scene or ring style repeats until every one has
 been used. Palettes come from the album cover, or from their own bag.
@@ -87,14 +88,17 @@ def ring_ids(main: str, cfg: dict, man: dict | None = None) -> list[str]:
 
 
 def pick_circle(cfg: dict, state: dict, rng, mood=None, main: str | None = None) -> str:
-    """A ring style from the world's "rings" list (every style when main is None). With a mood: the
-    style whose energy (meta 1..3) is nearest the song's, the last two used stepping aside.
-    Without: a shuffle bag."""
+    """A ring style from the world's "rings" list (every style when main is None). The one chosen for the world
+    ([look] rings, the app's Ring row) when it lists it. Else, with a mood: the style whose energy (meta 1..3) is
+    nearest the song's, the last two used stepping aside. Without: a shuffle bag."""
     man = gl.manifest()
     ids = ring_ids(main, cfg, man) if main else (
         [k for k, m in man.items() if "circle" in m["roles"]] if cfg["look"].get("circle", True) else ["circle_none"])
+    own = f"circle_{(cfg['look'].get('rings') or {}).get(main)}"
     if len(ids) == 1:
         pick = ids[0]
+    elif own in ids:
+        pick = own
     elif mood is None:
         pick = _draw("circles", ids, state, rng)
     else:
