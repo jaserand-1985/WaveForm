@@ -31,6 +31,7 @@ and helper (`pal`, `palc`, `spec`, `specAt`, `wave`, `fbm`, `fbm3`, `tnoise`, `c
 | `affinity` | Lower-case words, the obvious ones only. With `title_pairing` on (off by default), a song whose title has one at a word start gets this scene. |
 | `mood` | `[energy, brightness]`, 0..1: where the picker places the scene (`docs/ART_DIRECTION.md` section 6). |
 | `disc`, `rings`, `ring_fx` | The album cover's disc and the ring around it: section 1b. |
+| `soft_rise` | Seconds over which a soft drop (a drop with no ring) comes in: the world's drop light (`u_drop`, `u_impact`, `u_big`) and the engine's flash, bloom, colour fringe and drop zoom swell in over that long, and a build-up lets go over it, where a drop lands in one frame (`gl.Engine.frame`). Main drops are untouched. Only `nebula` (0.175): the owner, of its soft drop's flash, "should be more soft/gradual", "only for nebula"; from drafts, 0.35 "too soft" (no flash left at all) "and a tiny bit more brightness", 0.1 "too quick". The fade is a main drop's, timed from the drop's start, so a longer rise also means a lower, shorter peak. |
 | `post` | Overrides for `gl.POST`: `bloom`, `threshold`, `exposure`, `vignette`, `ca`, `grain`, `sat`, `contrast`, `punch` (the house zoom-in on each kick, times this; `0` in a world whose camera flies, such as `cubes`, where it reads as the camera jolting forward on the beat; a drop's zoom stays). |
 
 What a scene does **not** do: tone mapping, gamma, bloom, vignette, grain, chromatic aberration,

@@ -504,7 +504,7 @@ def main(argv=None) -> int:
         for b in bad:
             print(f" - {b}")
         return 1
-    done = {s for s in songs if (out_dir / (s.stem + ".mp4")).exists()}
+    done = config.made(out_dir, songs)                    # its own video, or another one of it ("Song (Opal).mp4")
 
     simple = not (a.all or a.new or a.songs)              # no songs named on the command line: ask for everything
     if simple:

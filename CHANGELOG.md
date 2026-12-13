@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0.58
+
+- Nebula: a soft drop comes in gradually. Its light and a smaller flash come up over about a sixth of a second, where it all landed in one frame (on Skyward's soft drop the picture went three times as bright from one frame to the next). Main drops land as before, with their ring and full flash. Only Nebula.
+- Songs: a song whose only video is another one of it ("Song (Nebula).mp4", as when its first video was moved or deleted) counts as made: Not made no longer picks it, and the queue does not make it again. "Unseen (Halloween Edition)" is still a song of its own, not Unseen made again.
+
 ## 0.1.0.57
 
 - Timing: a line's end can be set now, not only its start. While the song plays, Ends now (or E) marks the moment the selected line has been sung: the video keeps it on screen until then, and a second and a half more before a long instrumental stretch. A line whose end WaveForm heard too early disappeared before it had been sung (on Unseen, "Not while I'm breathing, not tonight" went 3 seconds before the next line came). It's right moved up beside Next, with the count of lines to check.

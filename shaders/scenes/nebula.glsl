@@ -2,7 +2,7 @@
 {"title": "Nebula", "family": "space", "roles": ["main"], "energy": 1, "mood": [0.36, 0.25], "demo_palette": "nebula",
  "affinity": ["nebula", "cosmic", "nova"],
  "cover": "world", "disc": [0.0, 0.0, 0.36], "rings": ["none"],
- "ring_fx": {"shade": 0.0, "rays": 0.0, "dust": 0.0, "shock": 0.0, "rim": 0.0},
+ "ring_fx": {"shade": 0.0, "rays": 0.0, "dust": 0.0, "shock": 0.0, "rim": 0.0}, "soft_rise": 0.175,
  "post": {"bloom": 0.8, "threshold": 0.8, "vignette": 0.65}}
 */
 // nebula -- slow flight through glowing gas with dark dust lanes, toward the album cover: it

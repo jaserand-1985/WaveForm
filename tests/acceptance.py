@@ -8,6 +8,7 @@ be written (PLAN.md section 6); a module that does not exist yet is reported as 
 """
 import importlib
 import json
+import os
 import random
 import subprocess
 import sys
@@ -320,6 +321,21 @@ def test_selection():
         except ValueError:
             continue
         raise AssertionError(f"parse_selection({bad!r}) should raise ValueError")
+
+    # A song is made when it has a video: its own, or only another one of it (the owner: "Not made" wanted to make
+    # again a song whose only video was "Unseen (Halloween Edition) (Nebula).mp4"). Only a look's name in the brackets.
+    C = importlib.import_module("stviz.config")
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        for name in ("Own.mp4", "Again (Opal).mp4", "Again (Opal 2).mp4", "Unseen (Halloween Edition) (Nebula).mp4",
+                     "Broken (Opal).part.mp4", "Other (Not A Look).mp4", "case only.mp4"):
+            (d / name).write_bytes(b"")
+        os.utime(d / "Again (Opal).mp4", (1e9, 1e9))
+        songs = [Path(f"{t}.flac") for t in ("Own", "Again", "Unseen", "Unseen (Halloween Edition)", "Broken", "Other",
+                                             "Case Only", "Never")]
+        m = {s.stem: p.name for s, p in C.made(d, songs).items()}
+        assert m == {"Own": "Own.mp4", "Again": "Again (Opal 2).mp4", "Unseen (Halloween Edition)": "Unseen (Halloween Edition) (Nebula).mp4",
+                     "Case Only": "case only.mp4"}, m
 
 
 # ------------------------------------------------------------------ 5b. the channel's own look

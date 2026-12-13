@@ -16,6 +16,49 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 EXTS = (".flac", ".m4a", ".mp3", ".mp4", ".wav")                 # the song files read (a songs folder, songs added)
 
+
+def _look_names() -> set[str]:
+    """Every look's name as a video of it is named ("Song (Opal).mp4": __main__._video_name), lower case: each scene's
+    title, its id when it has none. Read from the scenes' meta without the renderer: the quick commands list songs too."""
+    import re
+    names = set()
+    for p in (ROOT / "shaders" / "scenes").glob("*.glsl"):
+        try:
+            m = re.search(r'"title"\s*:\s*"([^"]*)"', p.read_text(encoding="utf-8")[:800])
+        except OSError:
+            continue
+        title = m.group(1) if m and m.group(1) else p.stem
+        names.update({("".join(c for c in title if c not in '<>:"/\\|?*').strip() or "again").lower(), p.stem.lower()})
+    return names
+
+
+def made(out_dir: Path, songs: list) -> dict:
+    """{song: its video} for the songs that have one in out_dir: under the song's own name, else another video of it
+    ("Song (Opal).mp4", "Song (Opal 2).mp4"), the newest, as when the first was moved or deleted (the owner: "Not made"
+    wanted to make again a song that had only "Unseen (Halloween Edition) (Nebula).mp4"). Only a look's name counts in
+    the brackets: "Unseen (Halloween Edition)" is a song of its own, not Unseen made again."""
+    import re
+    try:
+        files = {p.name.lower(): p for p in Path(out_dir).iterdir() if p.suffix.lower() == ".mp4"}
+    except OSError:
+        return {}
+    names, out = None, {}
+    for s in songs:
+        own = files.get(f"{s.stem}.mp4".lower())
+        if own is not None:
+            out[s] = own
+            continue
+        pre, others = f"{s.stem} (".lower(), []
+        for low, p in files.items():
+            if low.startswith(pre) and low.endswith(").mp4") and not low.endswith(".part.mp4"):
+                names = _look_names() if names is None else names
+                inner = low[len(pre):-len(").mp4")]
+                if inner in names or re.sub(r" \d+$", "", inner) in names:
+                    others.append(p)
+        if others:
+            out[s] = max(others, key=lambda p: p.stat().st_mtime)
+    return out
+
 # Keys added after config.toml was first written, with the value that changes nothing.
 DEFAULTS = {
     "timing": {"drops": True},                                   # false: no drop finding at all (no rings, flashes, builds)

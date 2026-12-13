@@ -159,7 +159,7 @@ def _world(cfg: dict):
             songs.append(p)
             have.add(p.stem.lower())
     songs.sort(key=lambda p: p.name.lower())
-    done = {s for s in songs if (out_dir / (s.stem + ".mp4")).exists()}
+    done = config.made(out_dir, songs)                               # {song: its video}: the song's own, or another of it
     return songs_dir, out_dir, songs, done
 
 
@@ -258,7 +258,7 @@ def info() -> int:
     visuals.sort(key=lambda v: (order[v["kind"]], v["id"]))
     rows = []
     for s in songs:
-        out = out_dir / (s.stem + ".mp4")
+        out = done.get(s) or out_dir / (s.stem + ".mp4")             # its video: its own, else another of it
         lk = saved_look(out)
         lrc = lyr.path_for(gl.ROOT, s.stem)
         stamp = lrc.stat().st_mtime_ns if lrc.is_file() else 0             # a still with lyrics follows their timing

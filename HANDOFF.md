@@ -53,6 +53,22 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   zoom on kicks; Cubes has 0. The drop's zoom (`punch_impact`) is unchanged. Its speed on a kick was up to 2.7x its
   median, now 1.3x (the flow's own). `qa` on Break The Sky passes (flash 2, jump 11.9, drop/x 1.49).
 
+- 0.1.0.58: Nebula's soft drops come in gradually (the owner: its soft drop's flash "should be more soft/gradual"; on my
+  offer of every look's soft drops, "only for nebula"). Measured on Skyward's soft drop (82.33 s): luma 19 to 64 in one
+  frame, the engine's flash (`u_flash`, impact^6: exposure x2.5) about 25 of it, the drop light (`u_drop` in 0.06 s,
+  Nebula's `u_impact` terms) the rest. Meta `soft_rise` (seconds; `gl.soft_drop_start`, `Engine.frame`): on a soft drop,
+  impact and drop ease from their values on the frame before it to their own over that long (big follows), and the
+  build lets go over it, so the world's light, the flash, bloom, fringe and drop zoom all swell in. Eased from 0 first:
+  a soft drop 1 s after a drop section dipped 10 % (its light still fading) before the swell. Nebula 0.35 first (luma
+  rose 19 to 40 over 20 frames, no white peak): the owner, after a draft, "too soft", "and a tiny bit more brightness".
+  Then 0.1 (31 to a peak of 52 over 8 frames on Unseen (Halloween Edition) 69.43; it was 63 in one frame): "too
+  quick". Released at 0.175, the owner's pick after the draft: 30 to a peak of 47 over 13 frames, then a main drop's
+  fade (timed from the drop's start, so a longer rise gives a lower, shorter peak). Main drops untouched. Also: a song whose only video is another one of it ("Unseen (Halloween Edition)
+  (Nebula).mp4") counts as made (`config.made`, used by `api._world` and the runner); only a look's name counts in the
+  brackets, so a song like "Unseen (Halloween Edition)" is not Unseen made again (acceptance `test_selection`). Drafts
+  for the owner before release, whole songs in `D:\Shared`: Unseen (Halloween Edition) in Nebula, standard, rendered in
+  a scratch engine folder with the app's user.json (their drops: main 48.02 and 108.0, soft 61.73, 69.43, 121.73,
+  130.30; the song moved to `D:\Music\Music\Sky Unfurled`).
 - 0.1.0.57: Ends now in the timing editor (the owner, on Unseen: "i have no option to make some lyric sections longer,
   so they still disappear too fast"). The video clears a line 1.5 s after its end when the next is over 4 s away
   (`lyrics.parse_lrc`), and the end came only from the listening (Unseen's "not tonight": end 28.5, gone at 30.04, next

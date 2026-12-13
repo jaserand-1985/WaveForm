@@ -194,6 +194,16 @@ DIP = 0.15                                                # the badge's wind-up 
 DIP_LEAD = 0.07                                           # ... eased in over this long before the kick (dip_at)
 
 
+def soft_drop_start(f: Features, t: float) -> float | None:
+    """The start (seconds) of the drop that began last at or before t when it is a soft one (no ring: not one of
+    Features.rings); None when it is a main drop, or before the first drop."""
+    starts = [a for a, _ in getattr(f, "drops", []) if a <= t + 1e-6]
+    if not starts:
+        return None
+    a = max(starts)
+    return None if any(abs(a - r) < 1e-3 for r in getattr(f, "rings", [])) else a
+
+
 def ring_drops(f: Features) -> list:
     """The starts (seconds) of the drops that get a ring: the song's main drops (Features.rings). Which
     drops are main is decided where the drops are found (analyze._drops_from: a drop after at least
@@ -574,6 +584,19 @@ class Engine:
         u = self.scalars(f, i)
         u.update(time=i / f.fps, dt=1.0 / f.fps, dur=f.duration, seed=seed,
                  dflow=float(f.s["flow"][min(i + 1, f.n - 1)] - f.s["flow"][i]))
+        # A world may bring a soft drop in gradually (meta "soft_rise", seconds): the drop's light in the world and the
+        # engine's flash, bloom, colour fringe and drop zoom swell in over that long, and a build-up lets go over it,
+        # where a drop lands in one frame. Nebula (the owner: its soft drop's flash "should be more soft/gradual", "only
+        # for nebula"). A main drop lands as it always did.
+        rise = float(a.meta.get("soft_rise", 0.0))
+        start = soft_drop_start(f, i / f.fps) if rise > 0.0 else None
+        if start is not None and i / f.fps - start < rise:
+            g = float(_smooth((i / f.fps - start) / rise))
+            pre = lambda k: float(f.s[k][max(int(round(start * f.fps)) - 1, 0)])   # the frame before the drop: from
+            for k in ("impact", "drop"):                                         # there, not from 0 (a drop just ended
+                u[k] = pre(k) + g * (u[k] - pre(k))                              # still glows: no dip before the swell)
+            u["build"] = max(u["build"], (1.0 - g) * pre("build"))
+            u["big"] = self.song * hit_gain(u["energy"], u["drop"])
         mix = float(mix) if b is not None else 0.0
         self._kl = ((1.0 - mix) * a.kick_light + mix * (b or a).kick_light) * float(self.react.get("kick_light", 1.0))
         self._disc = self._disc_uniforms(a, b or a, mix, u)
