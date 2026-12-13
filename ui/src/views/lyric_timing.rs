@@ -36,6 +36,8 @@ const ROW_H: f32 = 34.0;
 /// In the name of the file a whole song is cut to.
 const WHOLE: &str = "-whole-";
 const MUSIC_ROW_H: f32 = 22.0;
+/// The width of They're right, at the right end of the row over the lines.
+const KEEP_W: f32 = 104.0;
 
 /// Why a line's time is doubted.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -601,6 +603,15 @@ impl Editor {
             return Some(Save::Forget);
         }
         Some(Save::Lines(Value::Array(self.lines.iter().map(Line::json).collect())))
+    }
+
+    /// They're right: the lines as they are become the song's timing by hand, sent though nothing changed. A timing by
+    /// listening from before doubtful lines were marked has none to set right, so checking it by ear saved nothing: the
+    /// Look column kept its mark, and a render timed the song again.
+    fn keep_as_checked(&mut self) {
+        self.taken_hand = true;
+        self.sent.clear();
+        self.changed();
     }
 
     fn to_check(&self) -> usize {
@@ -1320,7 +1331,7 @@ impl App {
         } else if let Some(note) = e.stop_words() {
             painter.text(pos2(rect.left(), y), Align2::LEFT_CENTER, note, theme::small(), CAUTION);
         } else {
-            let edited = e.edited();
+            let edited = e.edited() || e.taken_hand; // They're right makes it yours before the answer says so
             let kind = if edited || state.timed.as_deref() == Some("hand") {
                 "Your timing"
             } else if timed == 0 {
@@ -1351,6 +1362,7 @@ impl App {
             }
         }
         let count = e.to_check();
+        let unmarked = state.timed.as_deref() == Some("auto") && !state.marked && !e.edited() && !e.taken_hand;
         if count > 0 {
             let next = Rect::from_min_size(pos2(rect.right() - 74.0, rect.top()), vec2(74.0, 26.0));
             let response = key_button(ui, next, "Next", Some(("N", false)), Icon::None, Style::Plain, true, "timing-next").on_hover_text("The next line to check");
@@ -1360,6 +1372,14 @@ impl App {
             }
             let words = painter.text(pos2(next.left() - 12.0, y), Align2::RIGHT_CENTER, format!("{count} to check"), theme::semibold(12.0), CAUTION);
             painter.circle_filled(pos2(words.left() - 10.0, y), 4.0, CAUTION);
+        } else if unmarked {
+            let keep = Rect::from_min_size(pos2(rect.right() - KEEP_W, rect.top()), vec2(KEEP_W, 26.0));
+            let response = key_button(ui, keep, "They're right", None, Icon::None, Style::Plain, true, "timing-keep")
+                .on_hover_text("Keep this timing as it is, as checked by ear: it becomes your timing, and making the video does not time them again");
+            if response.clicked() {
+                self.lyrics.editor.keep_as_checked();
+                self.save_lyric_timing_now();
+            }
         }
     }
 
@@ -2354,6 +2374,32 @@ mod tests {
         assert!(matches!(d.e().take_save(), Some(Save::Lines(_))));
         d.key_with(Key::Z, Modifiers::COMMAND);
         assert!(matches!(d.e().take_save(), Some(Save::Lines(_))), "it was by hand: it stays by hand, as it was");
+    }
+
+    /// The owner: the Look column kept marking a song whose timing they had checked, the editor showed nothing to check,
+    /// and closing it saved nothing. A timing by listening from before doubtful lines were marked has no line to set
+    /// right: They're right keeps it, as the song's timing by hand.
+    #[test]
+    fn theyre_right_keeps_a_timing_by_listening_that_marks_no_doubts() {
+        let keep = pos2(drive::W - KEEP_W / 2.0, 38.0 + 13.0);
+        let mut marked = Drive::new(&six(), Some("auto"));
+        marked.click(keep);
+        assert!(!marked.e().taken_hand, "its doubts are marked: they are set right line by line, no They're right");
+
+        let mut d = Drive::new(&six(), Some("auto"));
+        if let Some(state) = d.app.lyrics.state.as_mut() {
+            state.marked = false;
+        }
+        d.frame(vec![]);
+        assert!(d.e().take_save().is_none(), "listened through, nothing changed: nothing to save");
+        d.click(keep);
+        assert!(d.e().taken_hand, "They're right was pressed");
+        assert!(matches!(d.e().take_save(), Some(Save::Lines(_))), "saved as the song's timing by hand, though nothing changed");
+        assert!(d.e().take_save().is_none(), "sent once");
+        d.key(Key::ArrowLeft);
+        assert!(matches!(d.e().take_save(), Some(Save::Lines(_))));
+        d.key(Key::ArrowRight);
+        assert!(matches!(d.e().take_save(), Some(Save::Lines(_))), "back to the lines it took: still yours, not the listening's");
     }
 
     fn with(key: Key, pressed: bool, repeat: bool, modifiers: Modifiers) -> egui::Event {

@@ -274,7 +274,7 @@ impl App {
             }
             let tip = match song.lyrics_checks {
                 _ if !doubted => "This song's lyrics: from its file, pasted, or an LRC file".to_string(),
-                0 => "Timed by listening before doubtful lines were marked: Time them again to see which lines need a look (making the video does it too)".to_string(),
+                0 => "Timed by listening before doubtful lines were marked: Time them again to see which lines need a look (making the video does it too), or listen through them in Check the timing… and press They're right".to_string(),
                 1 => "1 line's timing is doubtful: Check the timing… marks it".to_string(),
                 n => format!("{n} lines' timing is doubtful: Check the timing… marks them"),
             };

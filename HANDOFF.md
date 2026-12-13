@@ -53,6 +53,14 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   zoom on kicks; Cubes has 0. The drop's zoom (`punch_impact`) is unchanged. Its speed on a kick was up to 2.7x its
   median, now 1.3x (the flow's own). `qa` on Break The Sky passes (flash 2, jump 11.9, drop/x 1.49).
 
+- 0.1.0.55: lyrics while a render runs (the owner: "when a render is running I can't work on other videos like checking
+  lyric timings", and a warning mark that stayed on a song whose timing they had checked). Time them now/again and Forget
+  my timing are no longer off during a render: both writers keep a timing that changed while they listened
+  (`timing.write_if_unchanged`, the render's `prepare` too). The mark with no line to check was `lyrics_unmarked`, a
+  timing by listening from before rules 3 (11 songs of the installed copy): checking it changed nothing, so nothing was
+  saved, and a render timed it again (`timing.stale`). The editor's They're right (`Editor::keep_as_checked`) saves the
+  lines as they are as a timing by hand. Checked in a scratch engine folder: saved as hand, `info` unmarks it, `stale`
+  false; a screenshot of the editor; cargo test (`theyre_right_keeps_a_timing_by_listening_that_marks_no_doubts`).
 - 0.1.0.54: responsiveness, second round (same request). Same bytes again, checked against 0.1.0.53 side by side
   (every engine command, 26 stills, the analysis on 7 songs x 4-5 drop lists, `enlarge` at 4 sizes x 3 covers). The
   picture lane's `stills` process now stays from song to song (the engine and its compiled scenes kept; another song

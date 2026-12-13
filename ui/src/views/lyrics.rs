@@ -443,14 +443,15 @@ impl App {
             }
         });
         ui.add_space(8.0);
-        let rendering = self.rendering();
+        // Also during a render, so the songs after it can be got ready: the engine never writes a timing over one that
+        // changed while it listened (timing.write_if_unchanged, the render's own timing too).
         ui.horizontal_wrapped(|ui| {
             let hand = state.timed.as_deref() == Some("hand");
             let can_time = state.written.is_some() && !matches!(state.timed.as_deref(), Some("own" | "hand"));
             if hand {
                 // Two steps: the timing set by hand goes, and the one before it comes back.
                 let label = if self.lyrics.forget_asked { "Forget it?" } else { "Forget my timing…" };
-                let free = timing_here.is_none() && !rendering;
+                let free = timing_here.is_none();
                 let response = ui
                     .add_enabled_ui(free, |ui| views::button(ui, label))
                     .inner
@@ -478,17 +479,13 @@ impl App {
                     }
                 } else {
                     let label = if state.timed.is_some() { "Time them again" } else { "Time them now" };
-                    let free = timing_here.is_none() && !timing_other && !rendering;
+                    let free = timing_here.is_none() && !timing_other;
                     let response = if state.timed.is_some() {
                         ui.add_enabled_ui(free, |ui| views::button(ui, label)).inner
                     } else {
                         views::accent_button(ui, label, free)
                     };
-                    let response = response.on_hover_text("Listens to the song, a minute or two").on_disabled_hover_text(if rendering {
-                        "After the render"
-                    } else {
-                        "One song at a time"
-                    });
+                    let response = response.on_hover_text("Listens to the song, a minute or two").on_disabled_hover_text("One song at a time");
                     if response.clicked() {
                         self.change_lyrics(json!({"time": true}));
                     }

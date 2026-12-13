@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0.55
+
+- Lyrics: other songs can be timed by listening (Time them now, Time them again) while a render runs, and a timing by hand forgotten, so the songs after it can be got ready meanwhile. Both waited for the render to end. A song timed this way before the render reaches it keeps that timing: the render does not time it again.
+- Timing: a song timed by listening before WaveForm marked doubtful lines kept its warning mark by Edit… in the Look column however often it was checked. The timing editor showed no line to check, so listening through it changed nothing and saved nothing, and making its video timed it again. The editor now has They're right for such a song: the timing stays as it is, as yours, the mark goes, and its video is made with it.
+
 ## 0.1.0.54
 
 - Choosing another song in the Look column brings its pictures sooner. The engine that makes them now stays from song to song with every look already prepared, and a second one waits ready for when you switch while the first is still busy. The first one starts with WaveForm, so the first pictures after opening it come sooner too (the Default looks' first in about two and a half seconds instead of three and a half).
