@@ -74,10 +74,13 @@ vec3 curtains(vec3 rd, float dither, int steps){
             float sheet = exp(-dz * dz / (w * w)) * dzs / (1.7725 * w);   // normalised: one pierce counts once however it is sampled
             sheet += 0.16 * exp(-dz * dz / (12.0 * w * w)) * dzs / (1.7725 * w);                 // and the air round it glows, wide and faint
 
-            // the two pillars this place lies between
+            // the pillars round this place: the one it lies in and one either side. Two were not enough: the one to
+            // the left was left out over the first half of each pillar's width, while its light there was still up to
+            // half its brightest, so every pillar's glow ended in a hard vertical edge on its right (the owner: "hard
+            // edges in the glow on the middle pillars", where the bass pillars are brightest)
             float c = xa / PW + 0.37 * fk, id = floor(c);
             float pil = 0.0, hot = 0.0, level = 0.0;
-            for (int j = 0; j < 2; j++){
+            for (int j = -1; j < 2; j++){
                 float pid = id + float(j);
                 vec3 hh = hash23(vec2(pid + 300.0, 31.0 + 7.0 * fk));
                 float dx = (c - pid - 0.5 - 0.30 * (hh.x - 0.5)) / (0.26 + 0.22 * hh.z);      // soft, and no two the same width
