@@ -24,8 +24,8 @@
 // So that the picture does not repeat itself for three minutes, the song moves it: the whole
 // nebula turns slowly; shafts of the cover's light fan out through the gas and turn with it;
 // young stars in the clouds flare, each on its own band; star dust streams out past the camera,
-// faster when the song is loud; a build draws the opening in and dims the gas; and the drop
-// throws a shockwave out through the clouds. The bass and the highs change places round the
+// faster when the song is loud; a build draws the opening in and dims the gas; and a main drop
+// throws a shockwave out through the clouds (a soft drop: its flash only). The bass and the highs change places round the
 // cover as the echo pattern turns.
 //
 // Composition is guaranteed, not left to the noise: the camera flies down a corridor that is
@@ -121,8 +121,11 @@ vec4 scene(vec2 p, vec2 uv){
     vec2 edir = ev / max(er, 1e-3), eq = rot(0.045 * t) * ev;            // the pattern turns: bass and highs change places round the cover
     float ef = 0.04 + 0.72 * abs(atan(eq.y, abs(eq.x) + 1e-5)) / (0.5 * PI);
     float now = pow(spec(ef), 1.3);
-    // the drop throws a shockwave out through the clouds
-    float sw = (er - 0.60 - 2.8 * (1.0 - u_impact)) / 0.22, shock = exp(-sw * sw) * u_impact;
+    // a main drop throws a shockwave out through the clouds, from the kick it starts on (u_hits holds that hit and no
+    // other); a soft drop has its flash and no ring (the owner: soft drops have no kick ring). It ran on u_impact,
+    // which every drop has.
+    float si = u_hits[0].y > 0.0 ? exp(-u_hits[0].x / 0.5) : 0.0;      // as u_impact, for a main drop only
+    float sw = (er - 0.60 - 2.8 * (1.0 - si)) / 0.22, shock = exp(-sw * sw) * si;
     // a kick is the cover's light flaring: the gas nearest the opening lights most
     float klit = 1.0 + 0.15 * kl * exp(-0.45 * max(er - 0.70, 0.0));
 
