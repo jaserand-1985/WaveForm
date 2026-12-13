@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0.57
+
+- Timing: a line's end can be set now, not only its start. While the song plays, Ends now (or E) marks the moment the selected line has been sung: the video keeps it on screen until then, and a second and a half more before a long instrumental stretch. A line whose end WaveForm heard too early disappeared before it had been sung (on Unseen, "Not while I'm breathing, not tonight" went 3 seconds before the next line came). It's right moved up beside Next, with the count of lines to check.
+
 ## 0.1.0.56
 
 - Look: a Ring choice for the looks that can have more than one ring round the cover (Clouds: spikes, bars or wave; Skyline: dots or spikes; Gridrun: none, dots or bars; and the legacy Ridgeline). It is under the large picture when one of them is picked. Auto is as before: the ring that suits each song's energy, picked when its video is made. A ring chosen there is that look's in every video made with it, Fits each song too, and in its pictures. Before, a look's pictures always showed its first ring while its video could get another one. A song in the queue keeps the ring chosen when it was added.

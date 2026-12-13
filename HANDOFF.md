@@ -53,6 +53,15 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   zoom on kicks; Cubes has 0. The drop's zoom (`punch_impact`) is unchanged. Its speed on a kick was up to 2.7x its
   median, now 1.3x (the flow's own). `qa` on Break The Sky passes (flash 2, jump 11.9, drop/x 1.49).
 
+- 0.1.0.57: Ends now in the timing editor (the owner, on Unseen: "i have no option to make some lyric sections longer,
+  so they still disappear too fast"). The video clears a line 1.5 s after its end when the next is over 4 s away
+  (`lyrics.parse_lrc`), and the end came only from the listening (Unseen's "not tonight": end 28.5, gone at 30.04, next
+  line 33.07) or from a guess of 0.42 s a word. `E` / Ends now sets the selected line's end at the playhead - 0.06 s
+  (`set_end`: at least 0.3 s after its start, not past the next line shown; its mark goes). `hand_lrc` keeps an end
+  only with a time for every word, so a line without them gets them spread over it by length (`spread_words`, as
+  `lyrics._estimate`). It's right moved to the row over the lines, beside Next, to make room (the bottom row fits at
+  the window's minimum, 796 px of editor). Checks: cargo test (`ends_now_keeps_a_line_until_it_has_been_sung`),
+  hand_lrc -> parse_lrc on that line (on screen to 33.07, end read back), a screenshot of the editor.
 - 0.1.0.56: a ring choice per look (the owner: "an option for different circles for ones that use them, like to be able
   to choose circle_spikes for clouds"). The Look column's pictures drew a world's first ring (`preview._ring`, auto)
   while a render picked one by the song's energy (`looks.pick_circle`): Unstoppable showed clouds with spikes and was

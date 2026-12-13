@@ -27,6 +27,8 @@ const NUDGE_BIG_S: f64 = 0.5;
 const SAVE_AFTER_S: f64 = 1.0;
 /// A line starts at least this long after the line above.
 const AFTER_S: f64 = 0.05;
+/// A line's end (Ends now) is at least this long after its start.
+const MIN_SUNG_S: f64 = 0.3;
 /// Earlier and Later play the line again this long after the last press.
 const REPLAY_AFTER_S: f64 = 0.35;
 /// A stretch with no singing this long gets its own row in the list.
@@ -36,8 +38,9 @@ const ROW_H: f32 = 34.0;
 /// In the name of the file a whole song is cut to.
 const WHOLE: &str = "-whole-";
 const MUSIC_ROW_H: f32 = 22.0;
-/// The width of They're right, at the right end of the row over the lines.
+/// The width of They're right, at the right end of the row over the lines; and of It's right, left of the marks' count.
 const KEEP_W: f32 = 104.0;
+const RIGHT_W: f32 = 100.0;
 
 /// Why a line's time is doubted.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -210,6 +213,46 @@ fn set_start(lines: &mut [Line], i: usize, t: f64, all_after: bool, song_end: f6
         prev = j;
     }
     Set { changed: true, stop }
+}
+
+/// Word starts spread over `t0..t1` by length, as the video spreads a line's words when they have no times of their
+/// own (lyrics._estimate): a long word takes longer to sing.
+fn spread_words(text: &str, t0: f64, t1: f64) -> Vec<f64> {
+    let weights: Vec<f64> = text.split_whitespace().map(|w| w.chars().filter(|c| c.is_alphanumeric() || *c == '_').count() as f64 + 1.5).collect();
+    let total = weights.iter().sum::<f64>().max(1e-9);
+    let mut t = t0;
+    weights
+        .iter()
+        .map(|w| {
+            let start = t;
+            t += (t1 - t0) * w / total;
+            start
+        })
+        .collect()
+}
+
+/// Ends now: line `i` has been sung at `t`, so the video keeps it on screen until then (and 1.5 s more when the next
+/// line is more than 4 s away). Kept at least MIN_SUNG_S after its start and not past the next line the video shows.
+/// The end is only kept with a time for every word (timing.hand_lrc, lyrics.parse_lrc): a line without them, or with
+/// words that would start after the end, gets them spread over it. Its mark goes, as when its start is set by hand.
+/// Returns whether it changed.
+fn set_end(lines: &mut [Line], i: usize, t: f64) -> bool {
+    let Some(t0) = lines.get(i).and_then(|l| l.t0) else { return false };
+    let next = lines[i + 1..].iter().filter(|l| !l.out).find_map(|l| l.t0);
+    let lo = t0 + MIN_SUNG_S;
+    let t = next.map_or(t, |n| t.min(n)).max(lo);
+    if next.is_some_and(|n| n < lo) {
+        return false; // the next line starts on top of it: no room for an end
+    }
+    let line = &mut lines[i];
+    let n = line.text.split_whitespace().count();
+    if line.words.len() != n || line.words.last().is_some_and(|w| *w >= t) {
+        line.words = spread_words(&line.text, t0, t);
+    }
+    let changed = line.end.is_none_or(|e| (e - t).abs() > 1e-9) || line.check.is_some();
+    line.end = Some(t);
+    line.check = None;
+    changed
 }
 
 /// The line being sung at `now`: the last one started, until the next starts, or until 1.5 s after it has been sung
@@ -937,6 +980,22 @@ impl App {
         }
     }
 
+    /// E, or Ends now: the selected line has been sung at this moment (only while the song plays). The owner: lines
+    /// "still disappear too fast", and the editor could only set where a line starts.
+    fn lyric_ends_now(&mut self) {
+        let e = &mut self.lyrics.editor;
+        let Some(now) = e.now().filter(|_| e.playing()) else { return };
+        if e.selected >= e.lines.len() {
+            return;
+        }
+        e.remember();
+        if set_end(&mut e.lines, e.selected, now - TAP_LEAD_S) {
+            e.changed();
+        } else {
+            e.history.pop(); // nothing changed: nothing to undo
+        }
+    }
+
     /// Earlier or Later. `held`: the key's repeat while it is held, one undo step with its first press.
     fn lyric_nudge(&mut self, dt: f64, all_after: bool, seconds: f64, held: bool) {
         let e = &mut self.lyrics.editor;
@@ -1084,6 +1143,7 @@ impl App {
                 down: presses(i, Key::ArrowDown).0,
                 right_key: pressed_once(i, Key::R),
                 next: pressed_once(i, Key::N),
+                ends: pressed_once(i, Key::E),
                 undo: z == Some(false),
                 redo: z == Some(true) || y,
                 back: pressed_once(i, Key::Backspace),
@@ -1109,6 +1169,9 @@ impl App {
         }
         if k.enter {
             self.lyric_starts_now(seconds);
+        }
+        if k.ends {
+            self.lyric_ends_now();
         }
         let step = if k.shift { NUDGE_BIG_S } else { NUDGE_S };
         // Held, an arrow goes on moving the line (Windows repeats it); taking that back is one Ctrl+Z.
@@ -1363,6 +1426,8 @@ impl App {
         }
         let count = e.to_check();
         let unmarked = state.timed.as_deref() == Some("auto") && !state.marked && !e.edited() && !e.taken_hand;
+        let doubted = e.lines.get(e.selected).is_some_and(|l| l.check.is_some());
+        let mut right = rect.right();
         if count > 0 {
             let next = Rect::from_min_size(pos2(rect.right() - 74.0, rect.top()), vec2(74.0, 26.0));
             let response = key_button(ui, next, "Next", Some(("N", false)), Icon::None, Style::Plain, true, "timing-next").on_hover_text("The next line to check");
@@ -1372,7 +1437,14 @@ impl App {
             }
             let words = painter.text(pos2(next.left() - 12.0, y), Align2::RIGHT_CENTER, format!("{count} to check"), theme::semibold(12.0), CAUTION);
             painter.circle_filled(pos2(words.left() - 10.0, y), 4.0, CAUTION);
-        } else if unmarked {
+            right = words.left() - 22.0;
+        }
+        if doubted {
+            let at = Rect::from_min_size(pos2(right - RIGHT_W, rect.top()), vec2(RIGHT_W, 26.0));
+            if key_button(ui, at, "It's right", Some(("R", false)), Icon::None, Style::Plain, true, "timing-right").on_hover_text("Its time is right: the mark goes").clicked() {
+                self.lyric_its_right();
+            }
+        } else if count == 0 && unmarked {
             let keep = Rect::from_min_size(pos2(rect.right() - KEEP_W, rect.top()), vec2(KEEP_W, 26.0));
             let response = key_button(ui, keep, "They're right", None, Icon::None, Style::Plain, true, "timing-keep")
                 .on_hover_text("Keep this timing as it is, as checked by ear: it becomes your timing, and making the video does not time them again");
@@ -1670,7 +1742,6 @@ impl App {
         }
         let none_timed = e.timed() == 0;
         let has_time = e.lines.get(e.selected).is_some_and(|l| l.t0.is_some());
-        let doubted = e.lines.get(e.selected).is_some_and(|l| l.check.is_some());
         let can_undo = !e.history.is_empty();
         let play_style = if none_timed { Style::Plain } else { Style::Accent };
         let failed = matches!(e.audio, Audio::Failed(_));
@@ -1713,12 +1784,12 @@ impl App {
         if r.clicked() {
             self.lyric_starts_now(seconds);
         }
-        if doubted
-            && key_button(ui, slot(498.0, 104.0), "It's right", Some(("R", false)), Icon::None, Style::Plain, true, "timing-right")
-                .on_hover_text("Its time is right: the mark goes")
-                .clicked()
-        {
-            self.lyric_its_right();
+        // Beside Starts now, its other end (It's right went up beside Next, with the marks it answers).
+        let r = key_button(ui, slot(498.0, 104.0), "Ends now", Some(("E", false)), Icon::None, Style::Plain, playing && has_time && any, "timing-ends")
+            .on_hover_text("The selected line has been sung by this moment: it stays on screen until then")
+            .on_disabled_hover_text("While the song plays");
+        if r.clicked() {
+            self.lyric_ends_now();
         }
         let (tap_w, tap_gap, tap_style) = if none_timed { (116.0, 10.0, Style::Accent) } else { (100.0, 6.0, Style::Plain) };
         if key_button(ui, from_right(0.0, tap_w), "Tap through", None, Icon::None, tap_style, ready, "timing-tap")
@@ -1805,6 +1876,7 @@ struct Keys {
     down: bool,
     right_key: bool,
     next: bool,
+    ends: bool,
     undo: bool,
     redo: bool,
     back: bool,
@@ -2374,6 +2446,35 @@ mod tests {
         assert!(matches!(d.e().take_save(), Some(Save::Lines(_))));
         d.key_with(Key::Z, Modifiers::COMMAND);
         assert!(matches!(d.e().take_save(), Some(Save::Lines(_))), "it was by hand: it stays by hand, as it was");
+    }
+
+    /// The owner, on Unseen: "i have no option to make some lyric sections longer, so they still disappear too fast".
+    /// Ends now (E) sets when the selected line has been sung; the video keeps it until then, and 1.5 s more before a
+    /// long gap, as `lit` does here.
+    #[test]
+    fn ends_now_keeps_a_line_until_it_has_been_sung() {
+        let near = |a: Option<f64>, b: f64| a.is_some_and(|a| (a - b).abs() < 1e-6);
+        let mut d = Drive::new(&[(Some(10.0), "not while I'm breathing", Some("odd")), (Some(20.0), "you say", None)], Some("auto"));
+        d.e().selected = 0;
+        d.key(Key::E);
+        assert_eq!(d.e().lines[0].end, None, "only while the song plays");
+        d.e().fake_at = Some(14.06);
+        d.key(Key::E);
+        let l = d.e().lines[0].clone();
+        assert!(near(l.end, 14.0), "the playhead, less the key's lateness: {:?}", l.end);
+        assert_eq!(l.words.len(), 4, "a time for every word, or the end is not kept (timing.hand_lrc)");
+        assert!(l.words[0] == 10.0 && l.words.windows(2).all(|w| w[0] < w[1]) && l.words[3] < 14.0, "{:?}", l.words);
+        assert_eq!(l.check, None, "set by hand: its mark goes");
+        let lines = d.e().lines.clone();
+        assert_eq!((lit(&lines, 15.4), lit(&lines, 15.6)), (Some(0), None), "on screen until 1.5 s after it has been sung");
+        d.e().fake_at = Some(25.0);
+        d.click(pos2(498.0 + 52.0, drive::H - 18.0)); // the button does what E does
+        assert_eq!(d.e().lines[0].end, Some(20.0), "not past the next line's start");
+        d.key_with(Key::Z, Modifiers::COMMAND);
+        assert!(near(d.e().lines[0].end, 14.0), "one undo step each");
+        assert!(matches!(d.e().take_save(), Some(Save::Lines(_))));
+        let mut tight = vec![line(Some(1.0), "a b"), line(Some(1.2), "c")];
+        assert!(!set_end(&mut tight, 0, 5.0) && tight[0].end.is_none(), "the next line starts on top of it: no room for an end");
     }
 
     /// The owner: the Look column kept marking a song whose timing they had checked, the editor showed nothing to check,

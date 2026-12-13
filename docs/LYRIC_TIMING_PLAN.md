@@ -117,7 +117,7 @@ least), 8 pt from the label; on a plain button fill `BG`, 1 pt `HAIRLINE`, `QUIE
 | `←` **Earlier** | 90 | 6 |
 | **Later** `→` | 90 | 12 |
 | **Starts now** `Enter` | 140 | 12 |
-| **It's right** `R` (only when the selected line is to check) | 104 | |
+| **Ends now** `E` (0.1.0.57; It's right moved up beside **Next**, 100 wide, left of the count of lines to check) | 104 | |
 | From the right: **Tap through** | 100 | 6 |
 | **Undo** | 64 | |
 
@@ -149,7 +149,8 @@ Keys work while the editor shows, no text box has the focus and no list is open.
 | Select | | ↑ ↓ | The line above, below. Playing: plays it. Paused: stays silent |
 | Earlier, Later | the buttons | ← → | The selected line 0.1 s earlier or later. Shift (key or click): 0.5 s. Alt: the line and every line after it, by the same amount. Then, 0.35 s after the last press, it plays from 2 s before the line; if the song was paused before, it pauses again 2 s after the line's start |
 | Starts now | the button | Enter | Only while playing. The selected line starts at the playhead − 0.06 s. The selection stays, the song plays on |
-| It's right | the button | R | Takes the mark off the selected line; selects the next line to check and plays it, if there is one |
+| Ends now | the button | E | Only while playing. The selected line has been sung at the playhead − 0.06 s, at least 0.3 s after its start and not past the next line in the video: the video keeps it on screen until then (1.5 s more when the next line is over 4 s later). Its words get times spread over it by length when they have none (the end is only kept with a time for every word). Its mark goes |
+| It's right | the button (over the lines, beside Next) | R | Takes the mark off the selected line; selects the next line to check and plays it, if there is one |
 | Next to check | Next | N | Selects the next line to check after the selected one (round to the top) and plays it |
 | Undo | Undo | Ctrl+Z | Takes back the last change: times, word times and marks (a whole tap-through pass counts as one). 100 steps |
 | Tap through | the button | | Section 7 |
@@ -283,7 +284,7 @@ gone at the next load; nor did `flush_saves` send a change made just before the 
 
 ## 12. Not in this build
 
-Changing a line's words in the editor; setting word times or a line's end by hand; removing a line's time; a tick
+Changing a line's words in the editor; setting word times by hand (a line's end came in 0.1.0.57: Ends now); removing a line's time; a tick
 sound on each line; zoom. Each can come later without changing what is here.
 
 ## 13. Checks before it is called done
