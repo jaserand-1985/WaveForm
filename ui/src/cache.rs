@@ -62,7 +62,9 @@ pub fn fnv(text: &str) -> u64 {
 pub fn still_path(engine_root: &Path, song_title: &str, song_file: &str, visual: &str, moment: &str, look: &str) -> PathBuf {
     let shader = engine_root.join("shaders").join("scenes").join(format!("{visual}.glsl"));
     let (age, size) = stamp(Path::new(song_file));
-    let key = format!("{song_title}|{age}:{size}|{visual}|{}|{moment}|{look}", modified(&shader));
+    // The badge is drawn by the engine in every look, including in cached gallery stills.
+    let badge = modified(&engine_root.join("stviz").join("badge.py"));
+    let key = format!("{song_title}|{age}:{size}|{visual}|{}|{badge}|{moment}|{look}", modified(&shader));
     stills_dir().join(format!("{:016x}.jpg", fnv(&key)))
 }
 

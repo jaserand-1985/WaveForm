@@ -110,7 +110,9 @@ impl App {
         let ring_h = if rings.is_empty() { 0.0 } else { RING_ROW_H };
         let gallery_h = (ui.available_height() - large_h - 52.0 - ring_h).max(110.0);
         let dim = if self.mode == LookMode::Fits || no_selection { 0.55 } else { 0.0 };
-        let columns = ((width + 8.0) / 128.0).floor().max(2.0) as usize;
+        // Keep all four Default versions in one row even in the smallest window.
+        let cell_width = if self.mode == LookMode::Default { 118.0 } else { 128.0 };
+        let columns = ((width + 8.0) / cell_width).floor().max(2.0) as usize;
         let tile_w = ((width - 8.0 * (columns as f32 - 1.0) - 14.0) / columns as f32).floor();
         let mut picked_now: Option<String> = None;
         egui::ScrollArea::vertical().id_salt("gallery").max_height(gallery_h).auto_shrink([false, true]).show(ui, |ui| {

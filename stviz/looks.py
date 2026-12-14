@@ -7,8 +7,8 @@ follows the song's energy the same way.
 
 A look can also be asked for (python -m stviz --look, the menu): "random" is the above, "default" is
 the channel's own look (config.toml [look] default: the emblem with the bars round it and the cover
-as a faint backdrop), or one visual by name. The channel looks (the default, default_v2 with the
-spikes ring, default_v3) have the role "optin": they are never picked by the program. Nor is a
+as a faint backdrop), or one visual by name. The channel looks (emblem and the numbered versions
+of Default) have the role "optin": they are never picked by the program. Nor is a
 "legacy" visual (ridgeline): retired, kept, there when asked for by name.
 
 config.toml [look]:
@@ -126,7 +126,8 @@ def legacy(man: dict | None = None) -> list[str]:
 
 # Short names the menu and --look take besides a scene's own.
 ALIAS = {"d2": "default_v2", "v2": "default_v2", "default2": "default_v2",
-         "d3": "default_v3", "v3": "default_v3", "default3": "default_v3"}
+         "d3": "default_v3", "v3": "default_v3", "default3": "default_v3",
+         "d4": "default_v4", "v4": "default_v4", "default4": "default_v4", "default v4": "default_v4"}
 
 
 def resolve(name: str | None, cfg: dict) -> str | None:

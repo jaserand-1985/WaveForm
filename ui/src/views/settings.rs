@@ -170,11 +170,12 @@ impl App {
             let current = self.get_str(&["look", "default"], "emblem");
             let channel: Vec<(String, String)> =
                 self.info.as_ref().map_or(Vec::new(), |i| super::looks::channel_looks(i).into_iter().map(|v| (v.id.clone(), v.title.clone())).collect());
-            // Three tiles: each version on the song the Look column shows (the same pictures as its gallery).
+            // Fit the available versions in the left column, using the Look gallery's pictures.
             let song = self.picture_song().cloned();
-            let width = ((ui.available_width() - 2.0 * theme::GRID) / 3.0).floor().clamp(60.0, 160.0);
+            let count = channel.len().max(1) as f32;
+            let width = ((ui.available_width() + theme::GRID) / count - theme::GRID).floor().clamp(60.0, 160.0);
             let mut picked = None;
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for (id, title) in &channel {
                     let path = song.as_ref().map(|s| self.still(s, id, crate::Moment::Drop));
                     let waiting = path.as_ref().is_some_and(|p| !self.failed.contains(p));

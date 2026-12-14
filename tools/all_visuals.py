@@ -22,7 +22,7 @@ from stviz.pipeline import prepare, render_song                   # noqa: E402
 
 # The numbers the first sets were made with (2026-12-08). Never reorder: append.
 ORDER = ["emblem", "aurora", "blob", "bokeh", "clouds", "cubes", "eclipse", "gridrun", "mandala", "nebula", "ocean",
-         "orbit", "ridgeline", "saturn", "skyline", "default_v2", "default_v3"]
+         "orbit", "ridgeline", "saturn", "skyline", "default_v2", "default_v3", "default_v4"]
 
 cfg = config.load()
 song = next(p for p in Path(cfg["songs_dir"]).iterdir() if p.stem.lower() == sys.argv[1].lower())

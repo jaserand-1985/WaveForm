@@ -1340,7 +1340,13 @@ mod screen {
         let visual = |id: &str, title: &str, kind: &str| model::Visual { id: id.into(), title: title.into(), kind: kind.into(), emblem: id == "emblem", ..Default::default() };
         app.info = Some(Info {
             songs: vec![model::Song { title: "A Song".into(), file: "C:\\music\\A Song.flac".into(), seconds: 180.0, lyrics: Some("timed".into()), lyrics_on: true, ..Default::default() }],
-            visuals: vec![visual("emblem", "Emblem", "default"), visual("default_v2", "Default v2", "channel"), visual("ocean", "Ocean", "world")],
+            visuals: vec![
+                visual("emblem", "Emblem", "default"),
+                visual("default_v2", "Default v2", "channel"),
+                visual("default_v3", "Default v3", "channel"),
+                visual("default_v4", "Default v4", "channel"),
+                visual("ocean", "Ocean", "world"),
+            ],
             default: "emblem".into(),
             quality: "high".into(),
             qualities: [("draft", q(1280, 720, 30, 1)), ("standard", q(2560, 1440, 60, 2)), ("high", q(2560, 1440, 60, 4)), ("4k", q(3840, 2160, 60, 2))]
@@ -1412,6 +1418,25 @@ mod screen {
             assert_eq!(s.app.mode, m, "clicking {name}");
             assert_eq!(s.app.get_str(&["video", "quality"], ""), "draft", "clicking the look mode {name} changed the quality");
         }
+    }
+
+    #[test]
+    fn default_v4_fits_the_gallery_and_settings() {
+        let mut s = Screen::sized(app(), Vec2::new(1180.0, 760.0));
+        s.click("Default");
+        s.settle();
+        assert_eq!(s.rect("Emblem (default)").top(), s.rect("Default v4").top());
+        s.click("Default v4");
+        assert_eq!(s.app.get_str(&["look", "default"], ""), "default_v4");
+
+        s.app.settings_open = true;
+        s.settle();
+        // Settings is drawn last, above the gallery, which also has a tile named Emblem.
+        let tile = |name: &str| s.named.iter().rev().find(|(n, role, _)| n == name && *role == Role::RadioButton).expect("settings tile").2;
+        let first = tile("Emblem");
+        let last = tile("Default v4");
+        assert_eq!(first.top(), last.top());
+        assert!(last.right() < (first.left() + s.rect("Close").right()) / 2.0, "Default v4 overlaps the other settings column");
     }
 
     /// The song's own reactions in its Colors sheet: a slider takes a click where it is drawn and the song has its own

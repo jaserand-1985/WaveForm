@@ -243,8 +243,12 @@ float disc_sd(vec2 p);   // signed distance to the disc edge, negative inside
 vec3  disc_art(vec2 p);  // the cover as it sits in the disc, linear rgb, for reflections. The caller masks to the disc.
 ```
 
-- Radius this frame = `r * (1 + pulse * (0.045 * bass + 0.035 * kick))`. Python and GLSL must
-  agree; there is one formula, in Python, passed down as `u_disc.z`.
+- `gl.disc_radius` sets `u_disc.z` for both the shader and the cover. In calm passages the
+  bass and camera kick contribute up to 4.5% and 3.5% of the resting radius. In loud passages
+  `stviz/badge.py` gives the smoothed bass up to 2.5% and each kick up to 5.5%, before the
+  scene's pulse and the song's gain. The pulse settles before the next kick, even in a roll.
+  A short attack under held bass can move the badge if its 90–250 Hz waveform matches two
+  known kicks in this song. These matches have no effect on drops, camera motion or lighting.
 - `u_art` holds the cover's centre square again (`Engine.set_art`), so a world can reflect it.
 - All ring styles draw around `u_disc`, and every radial size is proportional to the radius:
   what was `0.24` long at radius `0.36` is `0.24 * R / 0.36 * reach` long now.

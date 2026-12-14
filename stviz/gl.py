@@ -14,13 +14,16 @@ import moderngl
 import numpy as np
 
 from .analyze import HIST, N_BANDS, SCALARS, WAVE_N, Features, _beat_grid
+from .badge import motion as badge_motion
 
 ROOT = Path(__file__).resolve().parent.parent
 SH = ROOT / "shaders"
 
 # Per-scene post settings (a scene's meta "post" overrides any of these). punch: the house zoom-in on each kick, times
-# this (0: none, for a world whose camera flies: there it reads as the camera jolting forward). A drop's zoom stays.
-POST = dict(bloom=0.9, threshold=0.7, exposure=1.0, vignette=0.35, ca=1.0, grain=1.0, sat=1.0, contrast=1.0, punch=1.0)
+# this (0: none, for a world whose camera flies: there it reads as the camera jolting forward). punch_impact: the same
+# for a drop's zoom (1 unless a world asks for none, e.g. singularity: whole-scene zoom reads as camera shake there
+# and the kick/drop LIGHT does the work).
+POST = dict(bloom=0.9, threshold=0.7, exposure=1.0, vignette=0.35, ca=1.0, grain=1.0, sat=1.0, contrast=1.0, punch=1.0, punch_impact=1.0)
 
 # House style: reactions every scene gets for free, so even a quiet scene lands the big moments.
 # Everything a kick does is scaled by how big the moment is (hit_gain: "big"): the owner found the
@@ -373,7 +376,7 @@ def hits_at(tab: np.ndarray, i: int, fps: int) -> tuple[float, np.ndarray, float
     return kick, rows, zoom
 
 
-def dip_at(tab: np.ndarray, i: int, fps: int) -> float:
+def dip_at(tab: np.ndarray, i: int, fps: int, weights: np.ndarray | None = None) -> float:
     """How far the badge winds up before the next kick at frame i, 0..1 (times that kick's camera weight): over the
     DIP_LEAD before a kick it may wind up before (hit_table's wind) it eases in, and on the kick's frame the swell starts
     from there. The contraction before the hit makes the hit read stronger without making it bigger (the owner: "have it
@@ -387,7 +390,14 @@ def dip_at(tab: np.ndarray, i: int, fps: int) -> float:
         if lead > DIP_LEAD:
             return 0.0
         if zw > 0:
-            return float(zw * _smooth(1.0 - lead / DIP_LEAD)) if wind > 0.5 else 0.0
+            if wind <= 0.5:
+                return 0.0
+            if weights is not None:
+                j = int(fr)
+                if weights[max(0, j - int(RUN_GAP * fps) + 1):j].any():
+                    return 0.0                       # a recovered kick needs room to settle
+                zw = weights[j]                      # a held note gets no wind-up
+            return float(zw * _smooth(1.0 - lead / DIP_LEAD))
     return 0.0
 
 
@@ -395,8 +405,11 @@ def disc_radius(r0: float, pulse: float, u: dict) -> float:
     """The disc's radius this frame: it swells with the bass and the kick, as much as the moment
     is big (u["big"], hit_gain; 1 when absent). The only copy of this formula; the shaders get its
     result as u_disc.z."""
-    swell = u.get("zoom", u["kick"]) - DIP * u.get("dip", 0.0)          # a beat kick's swell, and the wind-up before it
-    return r0 * (1.0 + pulse * (0.045 * u["bass"] + 0.035 * swell) * (0.25 + 0.75 * u.get("big", 1.0)))
+    swell = 0.045 * u["bass"] + 0.035 * u.get("zoom", u["kick"])
+    if "badge" in u:
+        swell += u["loud_part"] * (u["badge"] - swell)
+    swell -= 0.035 * DIP * u.get("dip", 0.0)
+    return r0 * (1.0 + pulse * swell * (0.25 + 0.75 * u.get("big", 1.0)))
 
 
 def cover_px(h: int, *scenes) -> int:
@@ -506,7 +519,7 @@ class Engine:
         self.react = {}                                   # config.toml [react]: camera, kick_light, flash multipliers (1 when absent)
         self._kl = KICK_LIGHT                             # this frame's kick light: the world's, times [react] kick_light
         self._hitc = None                                 # (features, song, soft, hit_table) of the song being rendered
-        self._push = None                                 # (hit table entry, kick_push) of the song being rendered
+        self._push = self._badge = None                   # motion curves computed with the hit table
         self._disc = dict(u_disc=(*DISC[:2], DISC[2]), u_disc0=DISC[2], u_fx=(0.6, 1.0, 1.0, 1.0), u_fx2=(1.0, 1.0, 0.0))
 
     def _target(self, w, h):
@@ -617,14 +630,18 @@ class Engine:
 
     def scalars(self, f: Features, i: int) -> dict:
         """Frame i's values as the engine hands them to the shaders: the analysis' scalars, with the
-        kick impulse rebuilt from the drum hits (hits_at: kicks only, each as heavy as it is, soft in a
-        calm song; the light's and the camera's ("zoom") are the same now), how big the moment
-        is ("big") and the hits themselves ("hits", "soft")."""
+        kick impulse rebuilt from the drum hits, the camera zoom, the badge's own movement
+        in loud passages, how big the moment is ("big") and the hits themselves ("hits", "soft")."""
         u = f.scalars(i)
         c = self._hitc
         hs = max(self.soft, self.hit_soft)                  # a world may draw every hit softer than the song asks (its rings slower, broader)
         if c is None or c[0] is not f or c[1:3] != (self.song, (hs, self.ring_soft)):
-            c = self._hitc = (f, self.song, (hs, self.ring_soft), hit_table(f, self.song, hs, self.ring_soft))
+            table = hit_table(f, self.song, hs, self.ring_soft)
+            self._push = kick_push(table, f, self.song)
+            # Changing a look's softness changes camera easing, not which notes the badge follows.
+            if c is None or c[0] is not f:
+                self._badge = badge_motion(f, table) if getattr(f, "hits", None) is not None else None
+            c = self._hitc = (f, self.song, (hs, self.ring_soft), table)
         if getattr(f, "hits", None) is not None:
             u["kick"], u["hits"], u["zoom"] = hits_at(c[3], i, f.fps)
         else:                                               # an analysis from before the hits existed
@@ -632,11 +649,12 @@ class Engine:
         u["big"] = self.song * hit_gain(u["energy"], u["drop"])
         # the wind-up before a beat kick: in grooves and drops (energy 0.45 .. 0.65, or a drop), none in a calm part
         loud = max(float(_smooth((u["energy"] - 0.45) / 0.2)), float(_smooth((u["drop"] - 0.6) / 0.35)))
-        u["dip"] = dip_at(c[3], i, f.fps) * loud if loud > 0 else 0.0
-        if self._push is None or self._push[0] is not c:
-            self._push = (c, kick_push(c[3], f, self.song))
-        b = self._push[1]
-        u["kick_push"] = float(b[min(i, len(b) - 1)]) if len(b) else 0.0
+        weights = None
+        if self._badge is not None:
+            motion, weights = self._badge
+            u["loud_part"], u["badge"] = loud, float(motion[i])
+        u["dip"] = dip_at(c[3], i, f.fps, weights) * loud if loud > 0 else 0.0
+        u["kick_push"] = float(self._push[min(i, len(self._push) - 1)]) if len(self._push) else 0.0
         u["soft"] = self.soft
         return u
 
@@ -719,7 +737,7 @@ class Engine:
              u_sat=P["sat"] * (1 - H["build_desat"] * build),
              u_contrast=P["contrast"],
              u_flash=H["flash"] * fl * imp ** 6,     # ~5 frames: a flash, not a fog
-             u_punch=cam * (P["punch"] * H["punch"] * u.get("zoom", kick) * big + H["punch_impact"] * imp * self.song))
+             u_punch=cam * (P["punch"] * H["punch"] * u.get("zoom", kick) * big + P["punch_impact"] * H["punch_impact"] * imp * self.song))
         if self.lyrics is not None:
             self.lyrics.bind(self.p_comp, u["time"], u, self._disc["u_disc"])
         else:

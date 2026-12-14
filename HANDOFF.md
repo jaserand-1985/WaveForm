@@ -21,6 +21,28 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
+## Fountain, Opus 5.5's signature look (2026-12-12, not committed)
+
+The owner asked Opus 5.5 (Max) for "a music visualizer style option ... that shows off all your visual 2d/3d/audio
+capabilities", "something we could have never imagined", and "good enough to be the default"; a standard-quality
+draft of Deep Territory to look at. (Other models' answers to the same brief: `emberorrery`, `singularity`.)
+
+- `shaders/scenes/fountain.glsl`, role `pick`, `"cover": "world"`: a fountain show on a lake at night, the cover
+  projected onto a fan-shaped water screen in the middle. The main row of jets either side is the equalizer (bass
+  beside the screen); every jet is traced back 3.6 s through the spectrum history as ballistic water (gravity 36 m/s/s),
+  so surges race up it and its top falls no faster than gravity. Calm: only the bass jets play; build: jets sink, the
+  curtain in front of the screen rises; drop: shooters (connected columns with a head that bursts into a plume),
+  searchlights, lamp colours turn. Kicks: lamps and a slight lift of the picture. Clock: a sky lantern. The lake
+  reflection is traced, softened by the ripples (`g_bly`), and the picture's reflection is blurred past reading.
+- Lamp colours: `lampc` turns the cover's one-hue palette into a family (warm covers toward rose only). `u_seed`
+  picks 16, 20 or 24 jets a side and the row's skyline (falling, arch, swell).
+- Checks: `qa` on Break The Sky, Deep Territory and Sea of Glass: flash 1.0, over% 0, dark% 0, fog% <= 0.1, jump
+  <= 12.7, drop/x 1.8-2.2. 22 ms a frame at 1440p with 4 samples. `check_scenes()` [] and `tests\acceptance.py`
+  ALL PASSED. Glows are drawn only from the five nearest jets and never wider than a gap, so no glow has a hard edge.
+- Songs for stills: the songs folder is empty here; pass the file, e.g. `--song "D:\Music\Music\Static Trapeze\Deep
+  Territory.flac"`.
+
+
 ## Eight circle looks from the owner's mockups (2026-12-10, released 2026-12-11)
 
 - `opal, galaxy_bloom, screenprint, ferro, crystal, waveflower, holosphere, neon_vinyl` (`shaders/scenes/`), role

@@ -138,9 +138,51 @@ def test_scenes():
     assert at(0.40, -0.44)[0] > at(0.40, -0.44)[1] + 20, f"disc_art must reflect the cover: {at(0.40, -0.44)}"
     u = eng.scalars(f, i)                              # the analysis' scalars as the engine uses them: its kick is built from the drum hits, "big" is how big the moment is (song size 1)
     R = gl.disc_radius(0.2, 1.0, u)
-    assert R > 0.2 and abs(R - 0.2 * (1 + 0.045 * u["bass"] + 0.035 * u["zoom"])) < 1e-9, "one pulse formula"
+    assert R > 0.2 and abs(R - 0.2 * (1 + u["badge"])) < 1e-9, "the drop uses the badge's own pulse"
     assert abs(eng._disc["u_disc"][2] - R) < 1e-6 and eng._disc["u_disc"][:2] == (0.5, 0.2), eng._disc
     eng.close()
+
+
+def test_badge_motion():
+    """A quieter kick on top of sustained bass gets its own movement, including in a fast run."""
+    from stviz import badge
+    from types import SimpleNamespace
+
+    for fps in (30, 60):
+        # A loud, flat bass envelope and a lighter kick close behind a strong one.
+        f = SimpleNamespace(fps=fps, n=fps, s={"bass": np.ones(fps, np.float32)})
+        hits = np.zeros((2, 8), np.float32)
+        first, second = fps // 3, fps // 3 + round(0.09 * fps)
+        hits[:, 0], hits[:, 5] = [first, second], [1.0, 0.45]
+        motion, _ = badge.motion(f, hits)
+        assert abs(motion[first:second].max() - 0.08) < 1e-6
+        assert abs(motion[second - 1] - 0.025) < 1e-6, "the first pulse must give way to the second"
+        assert 0.024 < motion[second:second + 2].max() - motion[second - 1] < 0.026
+
+        # Two known kicks, a quieter copy between beats, an unrelated transient
+        # and a held note that the original low-end jump counted as a kick.
+        t = np.arange(5 * A.SR) / A.SR
+        x = 0.5 * np.sin(2 * np.pi * 48 * t)
+        s = t[:int(0.18 * A.SR)]
+        kick = np.sin(2 * np.pi * (60 * s + 115 * 0.025 * (1 - np.exp(-s / 0.025)))) * np.exp(-s / 0.049)
+        for stamp, gain in [(1.0, 0.8), (1.5, 0.8), (2.23, 0.5)]:
+            j = round(stamp * A.SR)
+            x[j:j + len(s)] += gain * kick
+        x[3 * A.SR:3 * A.SR + len(s)] += 0.6 * np.sin(2 * np.pi * 208 * s) * np.exp(-s / 0.05)
+        x[4 * A.SR:] = np.sin(2 * np.pi * 62 * t[4 * A.SR:])
+        song = A.analyze_pcm(np.column_stack([x, x]).astype(np.float32), fps, trim=False, find_drops=False)
+        table = np.zeros((3, 8), np.float32)
+        table[:, 0], table[:, 5] = [fps, round(1.5 * fps), 4 * fps], [0.8, 0.8, 0.9]
+        original = table.copy()
+        _, weights = badge.motion(song, table)
+        assert np.array_equal(table, original), "no additional camera, lighting or ring events"
+        found = np.flatnonzero(weights > 0.20) / fps
+        assert len(found) == 3 and np.allclose(found, [1.0, 1.5, 2.23], atol=1 / fps), found
+        assert np.count_nonzero(badge.kick_weights(song, table[:1])) == 1, "one reference alone is insufficient"
+
+    quiet = dict(bass=0.7, kick=0.9, zoom=0.4, loud_part=0.0, big=0.2, badge=0.08)
+    assert np.isclose(gl.disc_radius(1.0, 1.0, quiet), 1 + (0.045 * 0.7 + 0.035 * 0.4) * 0.4)
+    assert gl.disc_radius(1.0, 0.0, quiet) == 1.0
 
 
 # -------------------------------------------------------------------------------- 3. looks
@@ -354,6 +396,11 @@ def test_channel_look():
     from PIL import Image
     c, man = cfg(), gl.manifest()
     assert man["emblem"]["roles"] == ["optin"] and man["emblem"].get("disc_art") == "emblem", man.get("emblem")
+    v4 = man["default_v4"]
+    assert v4["roles"] == ["optin"] and v4["disc_art"] == "emblem" and v4["rings"] == ["none"], v4
+    for name in ("d4", "v4", "default4", "Default v4", "default_v4"):
+        assert L.resolve(name, c) == "default_v4", name
+    assert L.resolve("default", {**c, "look": {**c["look"], "default": "default_v4"}}) == "default_v4"
 
     # asking for a look: random, default, or a visual by name
     assert L.resolve(None, c) is None and L.resolve("random", c) is None and L.resolve("", c) is None
@@ -367,7 +414,7 @@ def test_channel_look():
 
     rng = random.Random(3)
     picks = {L.choose("x", True, c, {}, rng, mood=(rng.random(), rng.random())).main for _ in range(300)}
-    assert "emblem" not in picks and len(picks) >= 8, f"the channel look is never picked by itself: {picks}"
+    assert not {"emblem", "default_v4"} & picks and len(picks) >= 8, f"the channel look is never picked by itself: {picks}"
     pinned = next(iter(c["look"].get("pin", {})), "x")                 # asking beats a pin
     lk = L.choose(pinned, True, c, {}, rng, want="emblem")
     assert (lk.main, lk.circle, lk.palette) == ("emblem", "circle_none", c["look"].get("emblem_colors", "cover")), lk
@@ -530,7 +577,7 @@ def test_sync():
 
 
 def main():
-    tests = [("1 analysis", A.selftest), ("2 scenes", test_scenes), ("3 looks", test_looks),
+    tests = [("1 analysis", A.selftest), ("2 scenes", test_scenes), ("2b badge motion", test_badge_motion), ("3 looks", test_looks),
              ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection),
              ("5b channel look", test_channel_look), ("6 pipeline", test_pipeline), ("6b GPU encoding", test_gpu_encoding),
              ("7 a/v sync", test_sync)]
