@@ -441,6 +441,36 @@ def test_beats():
     assert len(gl.hit_table(A.with_drops(h, [], fps=60))) == len(f60.hits), "the beat adds no hit"
 
 
+def test_returns():
+    """A break of a second or more inside a drop, the music back after it, is a soft drop (analyze.returns_inside): the
+    owner's returns on Unseen (Halloween Edition) follow breaks of 1.1 and 2.6 s; the dips other songs come back from
+    unmarked last 0.9 s at most. A half-second dip is none."""
+    t = np.arange(int(58.0 * A.SR)) / A.SR
+
+    def song(gap):
+        x = np.zeros_like(t)
+        for k in np.arange(1.0, 52.0, 0.5):
+            m = (t >= k) & (t < k + 0.30)
+            x[m] += np.sin(2 * np.pi * 60 * (t[m] - k)) * np.exp(-(t[m] - k) / 0.04)
+        x = (x + 0.3 * np.sin(2 * np.pi * 440 * t) + 0.25 * np.sin(2 * np.pi * 45 * t)) * np.where((t >= 20) & (t < 44), 1.0, 0.12)
+        x[(t >= gap[0]) & (t < gap[1])] *= 0.001
+        x[t >= 52] = 0.0
+        return np.stack([x, x], 1).astype(np.float32)
+
+    was = A.RETURNS_INSIDE
+    try:
+        long_break, dip = A.listen(song((30.75, 32.0))), A.listen(song((31.5, 32.0)))
+        A.RETURNS_INSIDE = True
+        ev = A.drop_part(long_break)["events"]
+        assert [m for _, _, m in ev] == [True, False] and abs(ev[1][0] - 32.0) < 0.02 and ev[0][1] < ev[1][0], ev
+        assert A.drop_part(long_break)["found"][1]["reason"] == "A return inside a drop: soft or none"
+        assert [m for _, _, m in A.drop_part(dip)["events"]] == [True], "a half-second dip is no drop"
+        A.RETURNS_INSIDE = False
+        assert [m for _, _, m in A.drop_part(long_break)["events"]] == [True], "the rule is what finds it"
+    finally:
+        A.RETURNS_INSIDE = was
+
+
 def _rings(f):
     """{frame a ring is born on: rows}, from the engine's own table, and each main drop's impact frame."""
     tab = gl.hit_table(f)
@@ -706,7 +736,7 @@ def test_sync():
 
 def main():
     tests = [("1 analysis", A.selftest), ("2 scenes", test_scenes), ("2b badge motion", test_badge_motion), ("3 looks", test_looks),
-             ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection), ("5c timing", test_timing), ("5d beat", test_beats),
+             ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection), ("5c timing", test_timing), ("5d beat", test_beats), ("5e returns", test_returns),
              ("5b channel look", test_channel_look), ("6 pipeline", test_pipeline), ("6b GPU encoding", test_gpu_encoding),
              ("7 a/v sync", test_sync)]
     bad = 0

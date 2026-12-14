@@ -580,6 +580,10 @@ class Beats:
 ARRIVAL_ONSET = True             # _drops_from: a drop moved to a bigger arrival starts where that arrival begins
 NEW_GAP = 5.0                    # _drops_from: seconds of other music before a later bright drop that make it main
 SOFT_RETURNS = True              # _drops_from: dark returns between the drops are soft drops (soft_returns)
+CHORUS_REPEAT = True             # _drops_from: a bass-light chorus that repeats a drop found is a drop (choruses)
+RETURNS_INSIDE = True            # _drops_from: the music back after a break of BREAK_S inside a drop is soft (returns_inside)
+MID_BANDS = (lambda c: (c >= 250.0) & (c <= 4000.0))(np.geomspace(30.0, 16000.0, N_BANDS + 2)[1:-1])   # spec's melody bands
+BREAK_S = 1.0                    # returns_inside: a break inside a drop at least this long (s) is a return, not a dip
 MAP_WIN, MAP_STEP = 12.0, 4.0    # the local beat is measured over windows this long (s), this far apart
 MAP_HITS = 20                    # ... holding at least this many hits (of strength 0.6 and up)
 _MAPS: dict = {}                 # beat_map's answers by the hits they came from
@@ -721,7 +725,7 @@ def _drop_curves(pw, freqs) -> tuple:
     return pl, band(45, 160), band(30, 70), band(5000, 16000)
 
 
-def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace=None, evidence=None):
+def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace=None, evidence=None, spec=None):
     """_drop_starts on its four curves, dB per frame: pl loudness, bs the bass (45-160 Hz), sub the sub-bass (30-70 Hz),
     air the highs (5-16 kHz).
 
@@ -763,10 +767,15 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace
       - A dark return between the drops, which the sections above have no drop for, is a soft drop (soft_returns,
         SOFT_RETURNS: Skyward 1:22, Feather Light 1:42, Beyond Gravity 1:26). The weakest of these rules: on the
         held-out songs of tools/drop_score.py it found no soft drop and one that is none.
+      - A chorus with little bass that repeats a drop found is a drop of its own (choruses, CHORUS_REPEAT: Weightless
+        0:41, "a drop with no bass at all", whose next 8 s repeat a later drop's), and the bassier section after it is
+        then its return (no ring at 0:54.9).
+      - The music back after a break of a second or more inside a drop is a soft drop (returns_inside,
+        RETURNS_INSIDE: Unseen (Halloween Edition) 1:09.4 and 2:10.3).
     Every drop found comes with how sure the finder is (doubt; evidence): a review flag, not a probability.
     2026-12-14, on the 37 songs found of the owner's 38 (FLAC files; tools/drop_score.py, the lists of config.toml and
-    the app's own): 72 of 76 main drops found, all 72 with their ring, 6 rings where the list has no main drop, 5 of
-    15 soft drops (13 predicted); the same at every frame rate.
+    the app's own): 73 of 76 main drops found, all 73 with their ring, 5 rings where the list has no main drop, 7 of
+    15 soft drops (16 predicted); the same at every frame rate.
     A drop's gesture is taken from its first onset: a kick a sixteenth before the beat with the bass already coming in
     is where it starts (Above the Clouds: "0:51.1 is perfect", 0.09 s before the beat).
 
@@ -840,7 +849,8 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace
         bass = FB >= MB - 8.0 and MB >= -8.0
         arrives = SUBa - SUBb >= 5.0 or FB - BFb >= 8.0 or (max(A05, A1) - B1 >= 3.0 and A1 >= F4 - 3.0)
         ok = (br <= -12.0 or SUBa - SUBb >= 10.0) and F4 >= -5.0 and sub_in and bass and arrives
-        cache[j] = f = dict(ok=ok, F4=F4, B1=B1, SUBa=SUBa, SUBb=SUBb, br=br, A05=A05, A1=A1)
+        cache[j] = f = dict(ok=ok, F4=F4, B1=B1, SUBa=SUBa, SUBb=SUBb, br=br, A05=A05, A1=A1,
+                            bass_light=not (sub_in and bass) and (br <= -12.0 or SUBa - SUBb >= 10.0) and F4 >= -5.0 and arrives)
         if trace is not None:
             why = [r for r, bad in (("no breath before", not (br <= -12.0 or SUBa - SUBb >= 10.0)), ("not loud after", F4 < -5.0),
                                     ("no sub-bass", not sub_in), ("no bass", not bass), ("nothing arrives", not arrives)) if bad]
@@ -1026,6 +1036,8 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace
         1.5 s of break, 0.7 dB of level)."""
         if kind == "soft":
             return "check", "Soft drop or none"
+        if kind == "chorus":
+            return "check", "A chorus with little bass"
         f = F(a)
         here = f["SUBa"] - f["SUBb"]
         if any(abs(jj - a) > fps // 6 and F(jj)["SUBa"] - F(jj)["SUBb"] >= here - 6.0 for jj in openings(a - 3 * fps, a + fps + 1)):
@@ -1042,8 +1054,88 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace
             return "check", "No clear beat"
         return None, None
 
+    def pattern(j):                                              # the mid bands' movement over the 8 s from frame j
+        x = spec[max(int(j), 0):int(j) + 8 * fps:4][:, MID_BANDS]
+        if len(x) < 8 * fps // 4:
+            return None
+        x = x - x.mean(0)
+        return x / (np.linalg.norm(x) + 1e-9)
+
+    def repeats(j, ref):                                         # how well the 8 s from j repeat the 8 s from any of ref, 0..1
+        best = 0.0
+        for r in ref:
+            p = pattern(r) if abs(r - j) >= 4 * fps else None
+            for lag in range(-(fps // 2), fps // 2 + 1, 4) if p is not None else ():
+                q = pattern(j + lag)
+                best = max(best, float((p * q).sum())) if q is not None else best
+        return best
+
+    def choruses(found):
+        """Bass-light choruses ("let repeated melodic sections support a bass-light chorus"): a hit on the beat that the
+        sections above have no drop for, after a break (the 3 s before it reach -20 dB), loud after it (within 3 dB of the
+        plateau), whose only fault as an opening is the bass, and whose next 8 s repeat a drop found (the mid bands'
+        movement, 0.6 or more) is a drop: the same chorus as that drop, with little or no bass. Of the hits of the second
+        that follows, the one with the biggest step up (Weightless 0:41.15, not the 0:40.72 before it)."""
+        ref = [a for a, _, k in found if k not in ("pre", "up")]
+        out = []
+        for j, s, lo in strong:
+            if not 20 * fps <= j <= n - 12 * fps or not onbeat(j) or any(a - 3 * fps <= j <= b for a, b, _ in found + out):
+                continue
+            f = F(j)
+            if f["ok"] or not f["bass_light"] or f["br"] > -20.0 or f["F4"] < -3.0 or repeats(j, ref) < 0.6:
+                continue
+            run = [jj for jj, _, _ in strong if j <= jj <= j + fps and onbeat(jj)]
+            jj = max(run, key=lambda x: max(F(x)["A05"], F(x)["A1"]) - F(x)["B1"])
+            lim = min(min([a for a, _, _ in found if a > jj], default=n) - fps, n)
+            e = breakdown(jj, lim) or lim
+            if e - jj >= 6 * fps:
+                out.append((jj, e, "chorus"))
+                if trace is not None:
+                    _note(jj, "section", kind="chorus", why="a chorus with little bass that repeats a drop", repeat=repeats(jj, ref))
+        return out
+
+    def returns_inside(out):
+        """Returns after a short break inside a drop (the plan's second search, "inside a loud section"): an opening 8 s or
+        more into a drop and 4 s or more before its end, after a break that reaches -30 dB in the 1.5 s before it and lasts
+        BREAK_S (1 s) or more (the breath under -12 dB), loud after it (within 3 dB of the plateau): from there the drop
+        goes on as a soft drop (its flash, no ring). The first of each drop. The owner's returns on Unseen (Halloween
+        Edition) follow breaks of 1.1 and 2.6 s; the dips the music comes back from unmarked in other songs last 0.9 s
+        at most (Fragments of Forever, The Infinite Inside, Subharmonic Horizon, Unspoken)."""
+        def the_break(j):                                        # (its length, the level before it against after j), around
+            w0 = max(j - 3 * fps // 2, 1)                        # the deepest breath of the 1.5 s before j
+            low = w0 + int(np.argmin(breath[w0:j - 1]))
+            s, e = low, low
+            while s > j - 6 * fps and breath[s - 1] <= -12.0:
+                s -= 1
+            while e < j - 1 and breath[e + 1] <= -12.0:
+                e += 1
+            return (e - s + 1) / fps, m(j, j + 4 * fps) - m(s - 4 * fps, s)
+
+        def cut_at(j):
+            if float(breath[max(j - 3 * fps // 2, 0):j - 1].min()) > -30.0 or F(j)["F4"] < -3.0:
+                return False
+            length, louder = the_break(j)
+            if trace is not None:
+                _note(j, "candidate", why="a break inside a drop", brk=length, louder=louder, rise4=m(j, j + 4 * fps) - m(j - 4 * fps, j - fps // 4))
+            return length >= BREAK_S
+
+        res = []
+        for a, b, main in out:
+            cut = next((j for j in openings(a + 8 * fps, b - 4 * fps) if cut_at(j)), None)
+            if cut is None:
+                res.append((a, b, main))
+                continue
+            res += [(a, cut - fps // 4, main), (cut, b, False)]
+            if evidence is not None:
+                evidence[cut] = ("check", "A return inside a drop: soft or none")
+            if trace is not None:
+                _note(cut, "drop", kind="return", main=False, seconds=(b - cut) / fps, why="back after a short break inside a drop")
+        return res
+
     if SOFT_RETURNS:
         found += soft_returns(found)
+    if CHORUS_REPEAT and spec is not None:
+        found += choruses(found)
     found.sort()
     out, end, prev, plv, first = [], None, None, None, True
     for i, (a, b, kind) in enumerate(found):
@@ -1056,7 +1148,8 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace
             out.append((a, b, False))
             continue
         nx = next((x for x in found[i + 1:] if x[2] != "soft"), None)
-        if kind not in ("pre", "up", "UP") and nx is not None and nx[2] not in ("pre", "up", "UP") and nx[0] - b < 6 * fps:
+        # (a chorus that repeats a drop is no build-up of the bassier section after it: it is the song's chorus)
+        if kind not in ("pre", "up", "UP", "chorus") and nx is not None and nx[2] not in ("pre", "up", "UP") and nx[0] - b < 6 * fps:
             dl, dsb = lvl(nx[0], nx[1]) - lvl(a, b), ms(nx[0], nx[1]) - ms(a, b)
             if (b - a < 30 * fps and dl >= 1.5) or (b - a < 20 * fps and dsb >= 1.0 and dl + dsb >= 2.0):
                 if not (kind == "open" and real(a, b)):
@@ -1086,7 +1179,7 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace
             evidence[a] = doubt(a, kind, main, flip, None if end is None else (a - end) / fps)
         out.append((a, b, main))
         end, prev, plv, first = b, kind, lv, first and not main
-    return out
+    return returns_inside(out) if RETURNS_INSIDE else out
 
 
 def _impulse(n, peaks, amp, fps, tau):
@@ -1260,7 +1353,7 @@ def drop_part(h: Heard, drops_at=None, find_drops: bool = True, trace=None) -> d
     video's frames. drops_at and find_drops as analyze_pcm takes them; trace as _drops_from takes it."""
     n_out = h.n_out
     evidence = {} if drops_at is None else None                  # how sure the finder is: of its own drops only
-    found = _drops_from(h.secs, h.drums, *h.curves, RATE, pins=drops_at, trace=trace, evidence=evidence) if find_drops else []
+    found = _drops_from(h.secs, h.drums, *h.curves, RATE, pins=drops_at, trace=trace, evidence=evidence, spec=h.spec) if find_drops else []
     events, sure = [], []
     for d in found:
         a, b, main = d[:3]

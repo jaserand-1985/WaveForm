@@ -29,7 +29,7 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   history in seconds; mood measured on 60 fps, `Features.at`). `preview.heard` caches one listening per file and trim,
   `preview.analysis` the drops per list (renders too: `pipeline.prepare` passes the job's own settings; a cache that
   cannot be written only costs the analysis again). Cold 3.8 s, a warm change of quality or list 0.15 s (Deep Territory).
-  `_CACHE_V` 15, `ui/src/cache.rs` `ANALYSIS_V` follows it (a test checks).
+  `_CACHE_V` 16, `ui/src/cache.rs` `ANALYSIS_V` follows it (a test checks).
 - Exact placements: the 70 ms hit search in the pinned path is gone; the editor keeps its 120 ms snap (Alt, typing and
   nudges do not snap), saves to the millisecond (`64.05`, `"61.735 soft"`; old lists read and write back unchanged),
   and refuses a drop after `timeline` `last` (the last 2 s, where none is drawn; `api drops` refuses it too).
@@ -38,27 +38,27 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Beat: `analyze.beat_map` (`Beats.on/offset`) is the one beat query of `_drops_from` and `hit_table`, each on its own
   drums. Steady songs keep their grid; Beyond Gravity and Skyward have sections whose hits sit 30-45 ms off the grid
   and get local beats there (their strong hits on the beat: 0.90 -> 0.95 and 0.41 -> 0.59). No drop moved.
-- Finder (`ARRIVAL_ONSET`, `NEW_GAP`, `SOFT_RETURNS` in analyze.py): a moved drop starts where its arrival begins (Nova
-  Horizon 2:20.08), a bright return after 5 s is main (Velvet Eclipse 1:19.7), dark returns between drops are soft
-  (Skyward 1:22, Feather Light 1:42, Beyond Gravity 1:26; one false: The Infinite Inside 0:49.3). `SOFT_RETURNS` is the
-  weak one, in its own commit: on the held-out songs it found nothing right. Every automatic drop has a confidence
+- Finder (switches in analyze.py): a moved drop starts where its arrival begins (`ARRIVAL_ONSET`; Nova Horizon
+  2:20.08), a bright return after 5 s is main (`NEW_GAP`; Velvet Eclipse 1:19.7), dark returns between drops are soft
+  (`SOFT_RETURNS`; Skyward 1:22, Feather Light 1:42, Beyond Gravity 1:26; one false: The Infinite Inside 0:49.3), a
+  bass-light chorus that repeats a drop is a drop (`CHORUS_REPEAT`, the mid bands' movement over 8 s; Weightless 0:41.2),
+  the music back after a break of 1 s or more inside a drop is soft (`RETURNS_INSIDE`; Unseen (Halloween Edition) 1:09.4,
+  2:10.3). The last three rest on few songs and have their own commits. Every automatic drop has a confidence
   (`doubt`: strong, or check with a reason); `api timeline` `found` carries it, the editor shows an amber mark and the
-  reason on the finder's own marks only. Check drops are wrong 9 of 22 times, strong ones 4 of 52 (tuning songs).
+  reason on the finder's own marks only. Check drops are wrong 10 of 26 times, strong ones 3 of 51 (tuning songs).
 - Score (`tools\drop_score.py --songs <Static Trapeze> --songs <Sky Unfurled> --settings <installed user.json>
-  --labels <frozen.json>`; 37 of 38 songs, A World Awakening missing): 60 and 30 fps alike, 72 of 76 main drops with
-  the ring (was 70 at 60 fps, 45 at 30), 6 false rings (7; 31 at 30), soft 5 of 15 of 13 predicted (2 of 15 of 10);
-  pinned: 0 drops off their frame (2 at 60, 22 at 30), 0 rings off their impact (14). The held-out quarter was looked
-  at while the rules were made, so it is not a clean test.
+  --labels <frozen.json>`; 37 of 38 songs, A World Awakening missing): 60 and 30 fps alike, 73 of 76 main drops with
+  the ring (was 70 at 60 fps, 45 at 30), 5 false rings (7; 31 at 30), soft 7 of 15 of 16 predicted (2 of 15 of 10);
+  pinned: 0 drops off their frame (2 at 60, 22 at 30), 0 rings off their impact (14). No correct detection lost at
+  either rate; every new ring is on a main mark. The held-out quarter was looked at while the rules were made, so it
+  is not a clean test.
 - Still wrong: main drops missed at Aetheric Horizon 0:26.9 and Before We Fall 1:06.5 (dark starts out of near
-  silence: as often nothing), Beyond Gravity 1:53.0 (the finder takes the restart at 1:54.2), Weightless 0:41.2 (no
-  bass at all); false rings at Feather Light 2:09.0, Skyward 1:36.1, Weightless 0:54.9 and 1:24.0 (soft), Before We
-  Fall 1:32.4 (soft); soft drops missed at Unseen (Halloween Edition) (all five), Unstoppable 1:23.3, Unanswered
-  1:53.0, Where the Sky Breaks 2:13.8; false soft drops at Aetheric Horizon, Before We Fall, Break The Sky, Cosmic,
-  Gold to Silver, Shadow & Light, The Infinite Inside, Weightless. Lost against the old Draft only: Unseen (Halloween
-  Edition)'s soft 2:10.3, which its 30 fps sectioning found by chance (the 60 fps analysis never did; the owner's list
-  has it). Every new ring was reviewed (all on a main mark), and the plan's regression rows were checked one by one:
-  `docs/AUDIO_TIMING_PLAN.md`, "Results".
-- Checks: selftest, acceptance (new: 5c timing, 5d beat), api_test, cargo test (94), `qa` of every look the app offers
+  silence: as often nothing), Beyond Gravity 1:53.0 (the finder takes the restart at 1:54.2); false rings at Feather
+  Light 2:09.0, Skyward 1:36.1, Weightless 1:24.0 (soft), Before We Fall 1:32.4 (soft); soft drops missed at Unseen
+  (Halloween Edition) 1:01.7, 2:01.7, 2:24.9 (no break before them), Unstoppable 1:23.3, Unanswered 1:53.0, Where the
+  Sky Breaks 2:13.8; false soft drops at Aetheric Horizon, Before We Fall, Break The Sky, Cosmic, Gold to Silver,
+  Shadow & Light, The Infinite Inside, Weightless (0:54.9 and 1:08.6). The plan's regression rows, checked one by one
+  (21 pass, 6 are these finder misses): `docs/AUDIO_TIMING_PLAN.md`, "Results".- Checks: selftest, acceptance (new: 5c timing, 5d beat, 5e returns), api_test, cargo test (94), `qa` of every look the app offers
   (17) on Break The Sky, Sea of Glass, Unseen (Halloween Edition) with the owner's list (all inside the limits: worst
   2.0 flashes a second, Cubes; Default v4 and Nebula at most 1.0); the 64.050 s test on Deep Territory in a
   scratch profile (saved, reopened, frame 3843, ring on it); the badge's kicks at 56.80 and 72.65 s on Unseen (Halloween

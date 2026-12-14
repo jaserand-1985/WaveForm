@@ -118,20 +118,21 @@ Same 37 tracks and frozen marks (`config.toml [drops]` overlaid with the install
 
 | | Before, 60 fps | Before, 30 fps | After, 60 and 30 fps |
 |---|---:|---:|---:|
-| Main marks found as either type | 71/76 | 47/76 | 72/76 |
-| Main marks correctly given a ring | 70/76 | 45/76 | 72/76 |
-| Main predictions without a matching main mark | 7 | 31 | 6 |
-| Soft marks correctly classified | 2/15 (of 10 predicted) | 2/15 (of 16) | 5/15 (of 13) |
+| Main marks found as either type | 71/76 | 47/76 | 73/76 |
+| Main marks correctly given a ring | 70/76 | 45/76 | 73/76 |
+| Main predictions without a matching main mark | 7 | 31 | 5 |
+| Soft marks correctly classified | 2/15 (of 10 predicted) | 2/15 (of 16) | 7/15 (of 16) |
 | Pinned drops off their own frame | 2 | 22 | 0 |
 | Main rings off their impact's frame | 14 | 9 | 0 |
 
+Each rate is scored on its own frames (the tool projects the one analysis to 30 and to 60 fps and matches each).
 Config-only labels: the same main numbers, soft 5/10. Invocation (paths are this machine's):
 `tools\drop_score.py --songs "<Static Trapeze>" --songs "<Sky Unfurled>" --settings "<installed app>\user.json" --labels labels.json`.
 
 ### Pass criteria
 
 - 1: automatic event counts, kinds and times identical at 24, 25, 30, 50 and 60 fps for all 74 lists (the finder's and
-  the owner's on 37 songs); 1820 starts and ends, none more than half a frame from its source. Draft stays 720p30, the
+  the owner's on 37 songs); 1850 starts and ends, none more than half a frame from its source. Draft stays 720p30, the
   other presets unchanged (acceptance 5c). A warm change of quality or list does not listen again (acceptance 5c):
   cold 3.8 s, warm 0.15-0.17 s on Deep Territory.
 - 2: an Alt mark at 64.050 s on Deep Territory, saved through the API in a temporary profile and reopened, stays 64.05
@@ -142,13 +143,12 @@ Config-only labels: the same main numbers, soft 5/10. Invocation (paths are this
 - 4: fixed tempos, a 120 to 150 BPM jump, two ramps, syncopation, an 8 s silence and no stable beat: acceptance 5d.
   35 of the 37 songs keep their one grid; Beyond Gravity and Skyward get local beats where their hits drift 30-45 ms
   (strong hits on the beat 0.90 -> 0.95 and 0.41 -> 0.59). No drop moved.
-- 5: both rates meet the 60 fps main scores (72 >= 71 found, 72 >= 70 rings), 6 false main predictions (<= 7); soft
-  recall 5/15 (> 2/15) and precision 5/13 (> 2/10). Every new ring reviewed: 2 at 60 fps (Nova Horizon 2:20.08, Velvet
-  Eclipse 1:19.73) and 26 at 30, all on a main mark. Lost correct detections: none at 60 fps; one at 30 against the old
-  Draft, Unseen (Halloween Edition)'s soft 2:10.30, which the old 30 fps analysis found by its own sectioning (its
-  frame-count windows were twice as long) and the 60 fps analysis never did. A rule for returns after a near-silent
-  break inside a drop would find it and 1:09.4 but adds about nine false drops elsewhere: not made.
-- 6: flagged drops are wrong more often: tuning 9 of 22 against 4 of 52; held-out 1 of 1 against 0 of 16 (one flagged
+- 5: both rates beat the 60 fps main scores (73 > 71 found, 73 > 70 rings), 5 false main predictions (< 7); soft
+  recall 7/15 (> 2/15) and precision 7/16 (> 2/10). Every new ring reviewed: 3 at 60 fps (Nova Horizon 2:20.08, Velvet
+  Eclipse 1:19.73, Weightless 0:41.15) and 27 at 30, all on a main mark. Correct detections lost: none, at either rate
+  (Unseen (Halloween Edition)'s 2:10.30, which the old Draft found and the first version of this work did not, is found
+  again by the returns rule).
+- 6: flagged drops are wrong more often: tuning 10 of 26 against 3 of 51; held-out 1 of 1 against 0 of 16 (one flagged
   drop: weak evidence). Old payloads, zoom, nearby labels, editing, restoring the finder's marks, the smallest window
   and keyboard selection: Rust tests; the finder and the editor show the same times: api_test.
 
@@ -156,15 +156,24 @@ Config-only labels: the same main numbers, soft 5/10. Invocation (paths are this
 
 Held out: Aurora Pulse, Deep Territory, Horizon Bloom, Nova Horizon, Subharmonic Horizon, The Infinite Inside,
 Unanswered, Unbroken. The traces of every song, these too, were read while the rules were made, so the held-out
-numbers are not a clean test. Per rule:
+numbers are not a clean test. Per rule (each has its own switch in `stviz/analyze.py`):
 - The arrival's onset (`ARRIVAL_ONSET`): the plan's own "a later hit is louder" case, found on Nova Horizon (held out).
   No effect on any tuning song; +1 main and -1 false ring held out.
 - The 5 s break (`NEW_GAP`): Velvet Eclipse (tuning); +1 ring, no other change anywhere.
 - Dark returns (`SOFT_RETURNS`): made on tuning songs (Beyond Gravity, Feather Light, Skyward, Unstoppable; the
   near-silence limit removes Unspoken 0:31.3 and Before We Fall 1:06.5, both tuning). Tuning +3 soft, 0 false;
-  held-out 0 found, 1 false (The Infinite Inside 0:49.3). The weak one: its own commit and switch. The onset and
-  break rules have one song each but changed nothing else, so they stay with the rest.
+  held-out 0 found, 1 false (The Infinite Inside 0:49.3). Its own commit.
+- Bass-light choruses (`CHORUS_REPEAT`, the plan's "let repeated melodic sections support a bass-light chorus"): the
+  mid bands' movement over 8 s, correlated with each drop found. Weightless (tuning) 0:41.15 repeats a drop at 0.62;
+  outside the drops only one other section starts after a break, loud, at 0.58 or more (Skyward 2:03.5, 0.58).
+  +1 main and -1 false ring, no other change. Long-term spectral shape was tried first and separates nothing.
+- Returns inside a drop (`RETURNS_INSIDE`, the plan's "returns after short breaks ... inside a loud section"): break
+  length. The owner's returns on Unseen (Halloween Edition) (tuning) follow breaks of 1.1 and 2.6 s; every unmarked
+  dip the music comes back from lasts 0.9 s at most (Fragments of Forever, tuning; The Infinite Inside and Subharmonic
+  Horizon, held out; Unspoken). +2 soft, no false one. A first version compared the level before and after and fired
+  on a same-level return after a 0.9 s synthetic gap: acceptance 5e now checks a 1.25 s break and a 0.5 s dip.
 - The review reasons: the tuning songs' mistakes (pre-drops, sections within 4 s of the drop before).
+The chorus and returns rules rest on one song each, so they have their own commit, after the rest.
 
 ### Headless QA
 
@@ -172,14 +181,24 @@ numbers are not a clean test. Per rule:
 Sea of Glass and Unseen (Halloween Edition) (with the owner's list: its two mains and five soft drops): all 51 runs
 inside the limits. Worst flash rate 2.0 a second (Cubes, Break The Sky; 1.5 Aurora, Sea of Glass; 1.0 on Unseen),
 no time over 3, no dark frames, fog 0.5 % at most. Default v4: 0.5, 0.5 and 1.0 flashes a second, biggest jumps 5.2,
-5.6 and 4.0; Nebula: 1.0 on all three, jumps 10.6, 13.5 and 3.7 (Unseen's soft drops come in gradually).
+5.6 and 4.0; Nebula: 1.0 on all three, jumps 10.6, 13.5 and 3.7 (Unseen's soft drops come in gradually). These runs
+use the songs' lists (pinned), which the finder's later rules do not change.
 
 ### Regression cases
 
-Row by row at 60 and 30 fps: 17 checks pass, none fail. Deep Territory (64.00, 128.00; the 64.050 test), First Light
-(51.20, 115.20 at both rates), Above the Clouds (first pinned section ends at 101.633 s at both), Unwavering (50.53
-ring on its impact, 39.37 soft, pinned and as found), Velvet Eclipse (79.73 main) and, with the owner's lists, Before
-We Fall, Weightless and Unseen (Halloween Edition) (rings only on mains, on their impacts; the five soft returns on
-their own frames, 2:24.87 on 8692 and 4346; the badge's kicks at 56.80 and 72.65 s at both rates). What the finder
-still gets wrong on its own: Before We Fall (misses 1:06.5, rings 1:32.4), Weightless (misses 0:41.2, rings 0:54.9 and
-1:24.0) and Unseen (Halloween Edition)'s five soft returns. Other remaining mistakes: HANDOFF.md, "Audio timing".
+Row by row at 60 and 30 fps, the finder's own output and the owner's lists: 21 checks pass, none fail. Deep Territory
+(64.00, 128.00; the 64.050 test), First Light (51.20, 115.20 at both rates), Above the Clouds (first pinned section
+ends at 101.633 s at both), Unwavering (50.53 ring on its impact, 39.37 soft, pinned and as found), Velvet Eclipse
+(79.73 main), Weightless (as found: main at 0:41.15, no ring at 0:54.87), Unseen (Halloween Edition) (as found: mains
+48.02 and 108.00, soft returns 1:09.43 and 2:10.30; pinned: the five soft returns on their own frames, 2:24.87 on 8692
+and 4346; the badge's kicks at 56.80 and 72.65 s at both rates), and with the owner's lists Before We Fall and
+Weightless (rings only on mains, on their impacts). Six rows the finder still gets wrong on its own:
+- Before We Fall: misses the main at 1:06.48 and rings 1:32.43. 1:06.48 is a dark start out of near silence: of the
+  eight such starts in these songs the owner's list has two as main drops and six as nothing, so no rule tells them
+  apart from what the finder measures; finding it would add about six false rings. 1:32.43 is then its first drop.
+- Weightless: rings 1:24.0, which follows its own pre-drop (1:08.6). The same order is right on Cosmic (2:00.08 after
+  1:33.4) and on Unwavering, so the pre-drop rule stays.
+- Unseen (Halloween Edition): 1:01.73, 2:01.73 and 2:24.87 have no break before them (their dips reach -6 dB), and the
+  first two are not even openings (nothing arrives). Changes like them inside other songs' drops are not in the
+  owner's lists, which mark these five on this one song only.
+Other remaining mistakes: HANDOFF.md, "Audio timing".

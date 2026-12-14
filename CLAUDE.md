@@ -51,8 +51,8 @@ delete.
 - While a render runs, edit no existing shader and add no scene whose file name does not start with `_`.
 - After changing `stviz/analyze.py`: bump `_CACHE_V` in `stviz/preview.py` and `ANALYSIS_V` in `ui/src/cache.rs`, run
   `python -m stviz.analyze --selftest` and `tools\drop_score.py` with the song folders (`--songs` twice; the songs folder
-  is empty here) and frozen marks (`--labels`): it must still say 72 of 76 main drops with the ring, 6 false rings or
-  fewer, 5 of 15 soft drops, 0 pinned drops off their frame (2026-12-14, `docs/AUDIO_TIMING_PLAN.md`), or better.
+  is empty here) and frozen marks (`--labels`): it must still say 73 of 76 main drops with the ring, 5 false rings or
+  fewer, 7 of 15 soft drops, 0 pinned drops off their frame (2026-12-14, `docs/AUDIO_TIMING_PLAN.md`), or better.
 - After changing the engine or the runner: `tests\acceptance.py` and `tests\api_test.py`.
 - The desktop app is `ui\` (Rust, eframe/egui; docs/UI_PLAN.md). `.\build.ps1 -ExeOnly` builds `WaveForm.exe` into this
   folder; `.\build.ps1` also builds the installer. `cd ui; cargo test` for its tests; `cargo test -- --ignored`
