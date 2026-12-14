@@ -579,7 +579,7 @@ class Beats:
 
 ARRIVAL_ONSET = True             # _drops_from: a drop moved to a bigger arrival starts where that arrival begins
 NEW_GAP = 5.0                    # _drops_from: seconds of other music before a later bright drop that make it main
-SOFT_RETURNS = False             # _drops_from: dark returns between the drops are soft drops (soft_returns)
+SOFT_RETURNS = True              # _drops_from: dark returns between the drops are soft drops (soft_returns)
 MAP_WIN, MAP_STEP = 12.0, 4.0    # the local beat is measured over windows this long (s), this far apart
 MAP_HITS = 20                    # ... holding at least this many hits (of strength 0.6 and up)
 _MAPS: dict = {}                 # beat_map's answers by the hits they came from
