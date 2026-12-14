@@ -59,7 +59,7 @@ pub fn fnv(text: &str) -> u64 {
 
 /// The engine's analysis version (`stviz/preview.py` `_CACHE_V`): a still made from an older analysis (another drop
 /// moment, a ring on another frame) is not shown as today's. Bumped with it; a test checks the two agree.
-const ANALYSIS_V: u32 = 16;
+const ANALYSIS_V: u32 = 17;
 
 /// The file a still of `visual` on `song` at `moment` is (or will be) kept in. `look` is what else
 /// changes the picture: the colours and ring settings, and the song's drop list (the "drop" moment).

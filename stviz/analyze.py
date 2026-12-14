@@ -584,6 +584,11 @@ CHORUS_REPEAT = True             # _drops_from: a bass-light chorus that repeats
 RETURNS_INSIDE = True            # _drops_from: the music back after a break of BREAK_S inside a drop is soft (returns_inside)
 MID_BANDS = (lambda c: (c >= 250.0) & (c <= 4000.0))(np.geomspace(30.0, 16000.0, N_BANDS + 2)[1:-1])   # spec's melody bands
 BREAK_S = 1.0                    # returns_inside: a break inside a drop at least this long (s) is a return, not a dip
+PRE_DARK = -3.0                  # _drops_from: a pre-drop makes the drop after it main only when darker than this (dB)
+PLATEAU_ARRIVAL = True           # _drops_from: out of near silence straight to the plateau is an arrival (the scan)
+LIFTS = True                     # _drops_from: a sustained lift inside a drop is a soft drop (lifts)
+LIFT_BASS = -0.7                 # lifts: how far the bass steps back (dB)
+LIFT_GAP = 7                     # lifts: at least this far (s) from any other drop's start
 MAP_WIN, MAP_STEP = 12.0, 4.0    # the local beat is measured over windows this long (s), this far apart
 MAP_HITS = 20                    # ... holding at least this many hits (of strength 0.6 and up)
 _MAPS: dict = {}                 # beat_map's answers by the hits they came from
@@ -772,10 +777,18 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace
         then its return (no ring at 0:54.9).
       - The music back after a break of a second or more inside a drop is a soft drop (returns_inside,
         RETURNS_INSIDE: Unseen (Halloween Edition) 1:09.4 and 2:10.3).
+      - A pre-drop makes the drop after it main only when it is darker than PRE_DARK (-3 dB, the soft-drop line above):
+        one as bright as a drop is that drop, and what follows is it back (Weightless 1:24.0 after 1:08.6 at -2.7;
+        Unwavering's, Cosmic's and Before We Fall's are -3.3 to -4.7).
+      - Out of near silence (the 1.5 s before it reach -30 dB) straight to the song's plateau (within 1.5 dB) is an
+        arrival even with no 3 dB rise over the 9 s before (PLATEAU_ARRIVAL: Before We Fall 1:06.5).
+      - A sustained lift inside a drop is a soft drop (lifts, LIFTS: louder, brighter, the bass stepping back, another
+        spectrum: Unseen (Halloween Edition) 1:01.7, 2:01.7, 2:24.9; it also fires on four lifts the owner's lists leave
+        out, no ring on any).
     Every drop found comes with how sure the finder is (doubt; evidence): a review flag, not a probability.
     2026-12-14, on the 37 songs found of the owner's 38 (FLAC files; tools/drop_score.py, the lists of config.toml and
-    the app's own): 73 of 76 main drops found, all 73 with their ring, 5 rings where the list has no main drop, 7 of
-    15 soft drops (16 predicted); the same at every frame rate.
+    the app's own): 74 of 76 main drops found, all 74 with their ring, 3 rings where the list has no main drop, 12 of
+    15 soft drops (24 predicted); the same at every frame rate.
     A drop's gesture is taken from its first onset: a kick a sixteenth before the beat with the bass already coming in
     is where it starts (Above the Clouds: "0:51.1 is perfect", 0.09 s before the beat).
 
@@ -820,6 +833,7 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace
     s3 = np.convolve(sub, np.ones(18) / 18, mode="same")         # sub-bass over 0.3 s,
     s60 = 10 * np.log10(np.convolve(10 ** (sub / 10), one, mode="same") + 1e-12)   # and over a second
     ca = np.concatenate([[0.0], np.cumsum(10 ** (air / 10))])
+    cb = np.concatenate([[0.0], np.cumsum(10 ** (bs / 10))])
     Ab = np.percentile(np.convolve(air, one, mode="same"), 95)   # the song's bright level
     G = beat_map(hits, fps) if isinstance(grid, str) else grid
     beats = G if isinstance(G, Beats) else Beats(G or None)
@@ -986,7 +1000,9 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace
         if any(a - 3 * fps <= x <= b + 2 * fps for a, b in spans for x in (j0, j)):
             continue
         y1 = j + 8 * fps
-        if m(j, y1) - T >= -2.5 and (m(j, y1) - m(j - 9 * fps, j - fps) >= 3.0 or ms(j, y1) - ms(j - 9 * fps, j - fps) >= 5.0):
+        plateau = (PLATEAU_ARRIVAL and float(breath[max(j - 3 * fps // 2, 0):max(j - 1, 1)].min()) <= -30.0
+                   and F(j)["F4"] >= -1.5)                       # out of near silence (in the 1.5 s before), straight to the top
+        if m(j, y1) - T >= -2.5 and (m(j, y1) - m(j - 9 * fps, j - fps) >= 3.0 or ms(j, y1) - ms(j - 9 * fps, j - fps) >= 5.0 or plateau):
             after = sorted(x for x in found if x[0] > j)
             lim = (after[0][0] if after else n) - fps
             e = breakdown(j, lim)
@@ -1132,12 +1148,48 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace
                 _note(cut, "drop", kind="return", main=False, seconds=(b - cut) / fps, why="back after a short break inside a drop")
         return res
 
+    def mbass(a, b):                                             # bass of frames [a, b), dB
+        a, b = max(int(a), 0), min(int(b), n)
+        return 10 * np.log10((cb[b] - cb[a]) / max(b - a, 1) + 1e-12)
+
+    def lifted(j):
+        """The 4 s after j against the 4 s before it, as a lift inside a drop: louder (1.3 dB), brighter (its highs
+        0.9 dB up), the bass stepping back (0.7 dB down) and the spectrum clearly another (its shape, 0.008 off)."""
+        w = 4 * fps
+        if j - w < 0 or j + w > n or spec is None:
+            return False
+        sb, sa = spec[j - w:j].mean(0), spec[j:j + w].mean(0)
+        shape = 1.0 - float(sb @ sa / (np.linalg.norm(sb) * np.linalg.norm(sa) + 1e-9))
+        return (m(j, j + w) - m(j - w, j) >= 1.3 and bright(j, j + w) - bright(j - w, j) >= 0.9
+                and mbass(j, j + w) - mbass(j - w, j) <= LIFT_BASS and shape >= 0.008)
+
+    def lifts(out):
+        """Sustained changes inside a drop (the plan: "sustained changes inside a loud section"): a hard hit on the beat 6 s
+        or more into a drop or its return and 4 s or more before its end, 8 s or more from any other start, after which the
+        music is lifted (lifted: the second half of a drop, a lead coming in) is a soft drop from there (no ring, its
+        flash). The first of a run. Unseen (Halloween Edition) 1:01.7, 2:01.7 and 2:24.9."""
+        starts = [a for a, _, _ in out]
+        res = []
+        for a, b, main in out:
+            cut = next((j for j, s, lo in strong if a + 6 * fps <= j <= b - 4 * fps and onbeat(j)
+                        and all(abs(j - x) >= LIFT_GAP * fps for x in starts) and lifted(j)), None)
+            if cut is None:
+                res.append((a, b, main))
+                continue
+            res += [(a, cut - fps // 4, main), (cut, b, False)]
+            starts.append(cut)
+            if evidence is not None:
+                evidence[cut] = ("check", "A lift inside a drop: soft or none")
+            if trace is not None:
+                _note(cut, "drop", kind="lift", main=False, seconds=(b - cut) / fps, why="the music lifted inside a drop")
+        return res
+
     if SOFT_RETURNS:
         found += soft_returns(found)
     if CHORUS_REPEAT and spec is not None:
         found += choruses(found)
     found.sort()
-    out, end, prev, plv, first = [], None, None, None, True
+    out, end, prev, plv, pbr, first = [], None, None, None, 0.0, True
     for i, (a, b, kind) in enumerate(found):
         if kind == "soft":                                       # a dark return between the drops: no ring, and it changes
             if trace is not None:                                # nothing of how the others are told apart
@@ -1163,8 +1215,9 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace
             continue
         lv = lvl(a, b)
         br8 = bright(a, min(a + 8 * fps, b))
+        led = prev == "pre" and pbr < PRE_DARK                   # after its own pre-drop (a dark one: a bright one is the drop)
         main = kind not in ("pre", "up") and (first or (br8 >= -2.7 and (
-            a - end >= NEW_GAP * fps or prev == "pre" or kind == "UP" or lv >= plv + 2.5)))
+            a - end >= NEW_GAP * fps or led or kind == "UP" or lv >= plv + 2.5)))
         if trace is not None:
             why = ("a pre-drop" if kind == "pre" else "a step up" if kind == "up" else "the first drop" if first else
                    "too dark" if br8 < -2.7 else "a new arrival" if main else "back after a short break, no louder")
@@ -1174,12 +1227,13 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace
             flip = None
             if kind not in ("pre", "up") and not first:          # main/soft by brightness AND a new arrival: how near a flip
                 mb = (br8 + 2.7) / 0.7
-                ma = max(((a - end) / fps - NEW_GAP) / 1.5, (lv - plv - 2.5) / 0.7, 9.0 if prev == "pre" or kind == "UP" else -9.0)
+                ma = max(((a - end) / fps - NEW_GAP) / 1.5, (lv - plv - 2.5) / 0.7, 9.0 if led or kind == "UP" else -9.0)
                 flip = min(mb, ma) if main else max(0.0, -mb) + max(0.0, -ma)
             evidence[a] = doubt(a, kind, main, flip, None if end is None else (a - end) / fps)
         out.append((a, b, main))
-        end, prev, plv, first = b, kind, lv, first and not main
-    return returns_inside(out) if RETURNS_INSIDE else out
+        end, prev, plv, pbr, first = b, kind, lv, br8, first and not main
+    out = returns_inside(out) if RETURNS_INSIDE else out
+    return lifts(out) if LIFTS else out
 
 
 def _impulse(n, peaks, amp, fps, tau):

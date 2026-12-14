@@ -471,6 +471,37 @@ def test_returns():
         A.RETURNS_INSIDE = was
 
 
+def test_lifts():
+    """A sustained lift inside a drop (analyze.lifts: louder, brighter, the bass stepping back, another spectrum) is a soft
+    drop: Unseen (Halloween Edition)'s returns at 1:01.7, 2:01.7 and 2:24.9. Only louder is none."""
+    t = np.arange(int(58.0 * A.SR)) / A.SR
+
+    def song(hiss, bass):
+        x = np.zeros_like(t)
+        for k in np.arange(1.0, 52.0, 0.5):
+            m = (t >= k) & (t < k + 0.30)
+            x[m] += np.sin(2 * np.pi * 60 * (t[m] - k)) * np.exp(-(t[m] - k) / 0.04)
+        up = t >= 32.0
+        hi = np.convolve(hiss * np.random.default_rng(0).standard_normal(len(t)) * up, [1, -1], "same")
+        x = (x + 0.3 * np.sin(2 * np.pi * 440 * t) + 0.35 * np.sin(2 * np.pi * 70 * t) * np.where(up, bass, 1.0) + hi) \
+            * np.where((t >= 20) & (t < 44), 1.0, 0.12) * np.where(up, 1.18, 1.0)
+        x[t >= 52] = 0.0
+        return np.stack([x, x], 1).astype(np.float32)
+
+    was = A.LIFTS
+    try:
+        lift, louder = A.listen(song(0.05, 0.7)), A.listen(song(0.0, 1.0))
+        A.LIFTS = True
+        ev = A.drop_part(lift)["events"]
+        assert [m for _, _, m in ev] == [True, False] and abs(ev[1][0] - 32.0) < 0.02, ev
+        assert A.drop_part(lift)["found"][1]["reason"] == "A lift inside a drop: soft or none"
+        assert [m for _, _, m in A.drop_part(louder)["events"]] == [True], "only louder is no drop"
+        A.LIFTS = False
+        assert [m for _, _, m in A.drop_part(lift)["events"]] == [True], "the rule is what finds it"
+    finally:
+        A.LIFTS = was
+
+
 def _rings(f):
     """{frame a ring is born on: rows}, from the engine's own table, and each main drop's impact frame."""
     tab = gl.hit_table(f)
@@ -736,7 +767,7 @@ def test_sync():
 
 def main():
     tests = [("1 analysis", A.selftest), ("2 scenes", test_scenes), ("2b badge motion", test_badge_motion), ("3 looks", test_looks),
-             ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection), ("5c timing", test_timing), ("5d beat", test_beats), ("5e returns", test_returns),
+             ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection), ("5c timing", test_timing), ("5d beat", test_beats), ("5e returns", test_returns), ("5f lifts", test_lifts),
              ("5b channel look", test_channel_look), ("6 pipeline", test_pipeline), ("6b GPU encoding", test_gpu_encoding),
              ("7 a/v sync", test_sync)]
     bad = 0

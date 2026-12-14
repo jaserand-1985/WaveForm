@@ -29,7 +29,7 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   history in seconds; mood measured on 60 fps, `Features.at`). `preview.heard` caches one listening per file and trim,
   `preview.analysis` the drops per list (renders too: `pipeline.prepare` passes the job's own settings; a cache that
   cannot be written only costs the analysis again). Cold 3.8 s, a warm change of quality or list 0.15 s (Deep Territory).
-  `_CACHE_V` 16, `ui/src/cache.rs` `ANALYSIS_V` follows it (a test checks).
+  `_CACHE_V` 17, `ui/src/cache.rs` `ANALYSIS_V` follows it (a test checks).
 - Exact placements: the 70 ms hit search in the pinned path is gone; the editor keeps its 120 ms snap (Alt, typing and
   nudges do not snap), saves to the millisecond (`64.05`, `"61.735 soft"`; old lists read and write back unchanged),
   and refuses a drop after `timeline` `last` (the last 2 s, where none is drawn; `api drops` refuses it too).
@@ -41,24 +41,26 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Finder (switches in analyze.py): a moved drop starts where its arrival begins (`ARRIVAL_ONSET`; Nova Horizon
   2:20.08), a bright return after 5 s is main (`NEW_GAP`; Velvet Eclipse 1:19.7), dark returns between drops are soft
   (`SOFT_RETURNS`; Skyward 1:22, Feather Light 1:42, Beyond Gravity 1:26; one false: The Infinite Inside 0:49.3), a
-  bass-light chorus that repeats a drop is a drop (`CHORUS_REPEAT`, the mid bands' movement over 8 s; Weightless 0:41.2),
-  the music back after a break of 1 s or more inside a drop is soft (`RETURNS_INSIDE`; Unseen (Halloween Edition) 1:09.4,
-  2:10.3). The last three rest on few songs and have their own commits. Every automatic drop has a confidence
-  (`doubt`: strong, or check with a reason); `api timeline` `found` carries it, the editor shows an amber mark and the
-  reason on the finder's own marks only. Check drops are wrong 10 of 26 times, strong ones 3 of 51 (tuning songs).
+  bass-light chorus that repeats a drop is a drop (`CHORUS_REPEAT`; Weightless 0:41.2), the music back after a break of
+  1 s or more inside a drop is soft (`RETURNS_INSIDE`; Unseen (Halloween Edition) 1:09.4, 2:10.3), a pre-drop as bright
+  as a drop does not make the next one main (`PRE_DARK`; Weightless 1:24.0 soft), out of near silence straight to the
+  plateau is an arrival (`PLATEAU_ARRIVAL`; Before We Fall 1:06.5), a sustained lift inside a drop is soft (`LIFTS`;
+  Unseen (Halloween Edition) 1:01.7, 2:01.7, 2:24.9; also four lifts not in the lists, no rings). All but the first
+  three rest on one song each and have their own commits. Every automatic drop has a confidence (`doubt`: strong, or
+  check with a reason); `api timeline` `found` carries it, the editor shows an amber mark and the reason on the
+  finder's own marks only. Check drops are wrong 11 of 32 times, strong ones 3 of 52 (tuning songs).
 - Score (`tools\drop_score.py --songs <Static Trapeze> --songs <Sky Unfurled> --settings <installed user.json>
-  --labels <frozen.json>`; 37 of 38 songs, A World Awakening missing): 60 and 30 fps alike, 73 of 76 main drops with
-  the ring (was 70 at 60 fps, 45 at 30), 5 false rings (7; 31 at 30), soft 7 of 15 of 16 predicted (2 of 15 of 10);
+  --labels <frozen.json>`; 37 of 38 songs, A World Awakening missing): 60 and 30 fps alike, 74 of 76 main drops with
+  the ring (was 70 at 60 fps, 45 at 30), 3 false rings (7; 31 at 30), soft 12 of 15 of 24 predicted (2 of 15 of 10);
   pinned: 0 drops off their frame (2 at 60, 22 at 30), 0 rings off their impact (14). No correct detection lost at
-  either rate; every new ring is on a main mark. The held-out quarter was looked at while the rules were made, so it
-  is not a clean test.
-- Still wrong: main drops missed at Aetheric Horizon 0:26.9 and Before We Fall 1:06.5 (dark starts out of near
-  silence: as often nothing), Beyond Gravity 1:53.0 (the finder takes the restart at 1:54.2); false rings at Feather
-  Light 2:09.0, Skyward 1:36.1, Weightless 1:24.0 (soft), Before We Fall 1:32.4 (soft); soft drops missed at Unseen
-  (Halloween Edition) 1:01.7, 2:01.7, 2:24.9 (no break before them), Unstoppable 1:23.3, Unanswered 1:53.0, Where the
-  Sky Breaks 2:13.8; false soft drops at Aetheric Horizon, Before We Fall, Break The Sky, Cosmic, Gold to Silver,
-  Shadow & Light, The Infinite Inside, Weightless (0:54.9 and 1:08.6). The plan's regression rows, checked one by one
-  (21 pass, 6 are these finder misses): `docs/AUDIO_TIMING_PLAN.md`, "Results".- Checks: selftest, acceptance (new: 5c timing, 5d beat, 5e returns), api_test, cargo test (94), `qa` of every look the app offers
+  either rate; every new ring is on a main mark; the plan's 27 regression checks all pass. The held-out quarter was
+  looked at while the rules were made, so it is not a clean test.
+- Still wrong: main drops missed at Aetheric Horizon 0:26.9 (a dark start out of near silence) and Beyond Gravity
+  1:53.0 (the finder takes the restart at 1:54.2); false rings at Beyond Gravity 1:54.2, Feather Light 2:09.0 and
+  Skyward 1:36.1; soft drops missed at Unanswered 1:53.0, Unstoppable 1:23.3 and Where the Sky Breaks 2:13.8; soft
+  drops not in the lists at Aetheric Horizon 1:49.7, Break The Sky 1:46.2, Cosmic 1:33.4, Gold to Silver 1:04.8 and
+  2:18.4, High Altitude 1:19.7 and 2:24.7, Shadow & Light 2:22.8, Skyward 0:54.5, The Infinite Inside 0:49.3 and
+  Weightless 0:54.9 and 1:08.6. Details: `docs/AUDIO_TIMING_PLAN.md`, "Results".- Checks: selftest, acceptance (new: 5c timing, 5d beat, 5e returns, 5f lifts), api_test, cargo test (94), `qa` of every look the app offers
   (17) on Break The Sky, Sea of Glass, Unseen (Halloween Edition) with the owner's list (all inside the limits: worst
   2.0 flashes a second, Cubes; Default v4 and Nebula at most 1.0); the 64.050 s test on Deep Territory in a
   scratch profile (saved, reopened, frame 3843, ring on it); the badge's kicks at 56.80 and 72.65 s on Unseen (Halloween

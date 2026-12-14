@@ -56,7 +56,7 @@ PREROLL = 150          # frames simulated before a still of a feedback scene
 REVIEW_OTHERS = "Before We Fall,Fragments of Forever,Unstoppable"
 COVER_SONGS = ("Aurora Pulse", "Aetheric Horizon", "Before We Fall", "Feather Light", "Fragments of Forever",
                "Gold to Silver", "Unstoppable", "Above the Clouds")
-_CACHE_V = 16           # bump when analyze.py changes what it computes (ui/src/cache.rs ANALYSIS_V follows it)
+_CACHE_V = 17           # bump when analyze.py changes what it computes (ui/src/cache.rs ANALYSIS_V follows it)
 
 
 def _cfg() -> dict:
