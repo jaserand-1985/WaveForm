@@ -387,6 +387,134 @@ def test_selection():
     assert [G.soft_drop_start(f, i) for i in (7817, 7818, 8691, 8692, 9599, 9600)] == [None, 7818, 7818, 8692, 8692, None]
 
 
+# ------------------------------------------------------------------ 5c. one timeline for every output
+
+def test_beats():
+    """docs/AUDIO_TIMING_PLAN.md 4: the beat (analyze.beat_map) the drop finder and the picture both ask. A steady song
+    keeps its one grid; a song whose tempo moves is followed through it, without taking a half or double tempo or the
+    off-beat for the beat; where no beat is clear nothing is said, and nothing is ever added on an empty beat."""
+    def hits(rows):
+        rows = sorted(rows)
+        H = np.zeros((len(rows), 6), np.float32)
+        for k, (t, s) in enumerate(rows):
+            H[k] = (round(t * 60), s, 1.0, s, 0.0, 0.0)
+        return H
+
+    def beats(bpm, dur=120.0):
+        out, t = [], 1.0
+        while t < dur:
+            out.append(t)
+            t += 60.0 / bpm(t)
+        return np.array(out)
+
+    def song(kicks, extra=()):
+        """Kicks on the beats (1.0), a hi-hat on each off-beat (0.65), and any extra hits; its map, kicks and hats."""
+        hats = (kicks[1:] + kicks[:-1]) / 2
+        H = hits([(t, 1.0) for t in kicks] + [(t, 0.65) for t in hats] + list(extra))
+        return A.beat_map(H, 60), H[H[:, 1] == 1.0, 0] / 60, H[H[:, 1] == 0.65, 0] / 60
+
+    for bpm in (100, 128, 150):
+        B, k, h = song(beats(lambda t: bpm))
+        assert B.pieces is None and B.grid is not None and abs(60 / B.grid[0] - bpm) < 0.05, (bpm, B.grid)
+        assert B.on(k, 0.045).all() and not B.on(h, 0.045).any(), bpm
+    for name, bpm, dur in (("a jump", lambda t: 120 if t < 60 else 150, 120), ("a ramp", lambda t: 120 + 20 * t / 120, 120),
+                           ("a long ramp", lambda t: 100 + 60 * t / 150, 150)):
+        B, k, h = song(beats(bpm, dur))
+        assert B.pieces is not None, name
+        assert B.on(k, 0.045).mean() >= 0.95 and B.on(h, 0.045).mean() <= 0.05, (name, B.on(k, 0.045).mean(), B.on(h, 0.045).mean())
+    b = beats(lambda t: 125)
+    sync = np.array([t + 1.5 * 60 / 125 for t in b[::4]])        # a kick on the "and" of 2 in every bar
+    B, k, _ = song(b, [(t, 0.8) for t in sync])
+    assert B.pieces is None and B.on(k, 0.045).all() and not B.on(sync, 0.045).any(), "syncopation is not the beat"
+    b = beats(lambda t: 140)
+    B, k, _ = song(b[(b < 50) | (b > 58)])                       # 8 s of silence: the beat carries on after it
+    assert B.on(k, 0.045).all() and B.pieces is None
+    rng = np.random.default_rng(1)
+    t = np.cumsum(rng.exponential(0.35, 400))
+    H = hits([(x, s) for x, s in zip(t[t < 120], rng.uniform(0.6, 1.2, int((t < 120).sum())))])
+    B = A.beat_map(H, 60)
+    assert B.offset(30.0) is None and B.on(np.array([1.0, 2.0]), 0.045).all(), "no stable beat: nothing is said"
+    # One beat for every look and every frame rate; no row for an empty beat.
+    h = A.listen(A.synth_song())
+    f60, f30 = A.with_drops(h, fps=60), A.with_drops(h, fps=30)
+    assert f60.beats is f30.beats and f60.beats.grid is not None
+    assert len(gl.hit_table(A.with_drops(h, [], fps=60))) == len(f60.hits), "the beat adds no hit"
+
+
+def _rings(f):
+    """{frame a ring is born on: rows}, from the engine's own table, and each main drop's impact frame."""
+    tab = gl.hit_table(f)
+    born = {}
+    for row in tab[tab[:, 2] > 0]:
+        born.setdefault(int(row[0]), []).append(row)
+    return tab, born, [a for a, _, main in A.events_of(f) if main]
+
+
+def test_timing():
+    """The drops of docs/AUDIO_TIMING_PLAN.md stage 1: one analysis for every quality, a saved time used as it is, and
+    every main drop's ring born on its impact's frame (no second kick for it)."""
+    c = cfg()
+    assert (c["quality"]["draft"]["width"], c["quality"]["draft"]["height"], c["quality"]["draft"]["fps"]) == (1280, 720, 30)
+    assert all(c["quality"][q]["fps"] == 60 for q in ("standard", "high", "4k"))
+    h = A.listen(A.synth_song())                                   # kicks every 0.5 s from 1.0 s, loud 20-40 s
+    auto = A.drop_part(h)
+    for fps in (30, 60):
+        f = A.with_drops(h, part=auto, fps=fps)
+        assert f.drops == auto["drops"] and f.rings == auto["rings"], "the same drops at every quality"
+
+    # A saved time is the drop's time: 30.05 s is frame 1803 at 60 fps, not the kick at 30.0 (a hit within 70 ms used to
+    # win), and frame 902 at 30. Each main drop has exactly one ring, born on its impact's frame; a soft drop none.
+    for pins, fps, want in ((["30.05"], 60, [1803]), (["30.05"], 30, [902]), (["30.02"], 60, [1801]), (["29.98"], 60, [1799]),
+                            (["45.25"], 60, [2715]), (["30.0", "30.01"], 60, [1800, 1801]), (["30.0", "30.01"], 30, [900]),
+                            (["30.01 soft", "30.0"], 30, [900]), (["30.0 soft", "35.0"], 60, [2100])):
+        f = A.with_drops(h, pins, fps=fps)
+        tab, born, mains = _rings(f)
+        assert mains == want and sorted(born) == want and all(len(r) == 1 for r in born.values()), (pins, fps, mains, born)
+        for a in mains:
+            assert f.s["impact"][a] == 1.0, (pins, fps, a)
+            _, rows, _ = gl.hits_at(tab, a, fps)
+            assert rows[0, 0] == 0.0 and rows[0, 1] > 0, f"the ring starts on the impact's frame: {rows[0]}"
+        hits = set(f.hits[:, 0].astype(int))
+        for a, rows in born.items():
+            if a not in hits:                                     # a ring of its own: light and ring only
+                assert rows[0][5] == 0 and rows[0][7] == 0, f"no camera kick or wind-up for a ring alone: {rows[0]}"
+        kicks = tab[tab[:, 5] > 0]
+        assert len(kicks) == int((gl.hit_table(A.with_drops(h, [], fps=fps))[:, 5] > 0).sum()), "a ring adds no kick"
+    # a stronger drum just before or after the mark keeps its own time and weight
+    f = A.with_drops(h, ["30.02"], fps=60)
+    plain = gl.hit_table(A.with_drops(h, [], fps=60))
+    tab = gl.hit_table(f)
+    drum = tab[tab[:, 0] == 1800][0]
+    assert np.array_equal(drum, plain[plain[:, 0] == 1800][0]), (drum, plain[plain[:, 0] == 1800][0])
+    assert not (gl.hit_table(A.with_drops(h, None, find_drops=False, fps=60))[:, 2] > 0).any(), "drops off: no ring"
+
+    # A mark after the music (the last 2 s of the video) is no drop; the api refuses it (analyze.last_start).
+    last = A.last_start(h)
+    assert A.frame_of(last, 60) == h.n_out - 2 * 60 - 1
+    assert A.drop_part(h, [str(last)])["events"] and not A.drop_part(h, [str(last + 0.02)])["events"]
+
+    # Renders and pictures read one cached analysis: another quality or another list does not listen again, and a cache
+    # that cannot be written costs only the analysis again.
+    P = importlib.import_module("stviz.preview")
+    calls = []
+    listen, cache = P.listen, P.CACHE
+    P.listen = lambda *x: calls.append(1) or listen(*x)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            song = Path(d) / "Timing Song.wav"
+            _wav(song, A.synth_song()[: A.SR * 30])
+            P.CACHE = Path(d) / "cache"
+            a = P.analysis(str(song), 60, None, True, True)
+            b = P.analysis(str(song), 30, ["21.0", "25.5 soft"], True, True)
+            assert len(calls) == 1 and a.drops != b.drops and b.events[0][0] == 630, (calls, b.events)
+            (Path(d) / "blocked").write_bytes(b"")
+            P.CACHE = Path(d) / "blocked" / "cache"
+            f = P.analysis(str(song), 30, None, True, True)
+            assert len(calls) == 2 and f.n == a.n // 2 + a.n % 2 and f.drops == a.drops
+    finally:
+        P.listen, P.CACHE = listen, cache
+
+
 # ------------------------------------------------------------------ 5b. the channel's own look
 
 def test_channel_look():
@@ -578,7 +706,7 @@ def test_sync():
 
 def main():
     tests = [("1 analysis", A.selftest), ("2 scenes", test_scenes), ("2b badge motion", test_badge_motion), ("3 looks", test_looks),
-             ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection),
+             ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection), ("5c timing", test_timing), ("5d beat", test_beats),
              ("5b channel look", test_channel_look), ("6 pipeline", test_pipeline), ("6b GPU encoding", test_gpu_encoding),
              ("7 a/v sync", test_sync)]
     bad = 0

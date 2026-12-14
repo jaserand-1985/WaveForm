@@ -97,8 +97,11 @@ def kick_weights(f: Features, hits: np.ndarray) -> np.ndarray:
 
     # A sustained note coming out of a gap can score a maximum low-end jump.
     # Look for a short decay in either band before giving it a sharp pulse.
-    # Skip rolls (the next drum is already in the decay window) and main drops.
-    spaced = (np.diff(frames, append=f.n) >= 0.18 * f.fps) & (kicks[:, 2] == 0)
+    # Skip rolls (the next drum is already in the decay window) and main drops
+    # (a kick within 50 ms of a drop's ring, which is born on the impact's frame).
+    ring = hits[hits[:, 2] > 0, 0]
+    at_drop = np.zeros(len(frames), bool) if not len(ring) else np.abs(kicks[:, :1] - ring[None, :]).min(1) <= 0.05 * f.fps
+    spaced = (np.diff(frames, append=f.n) >= 0.18 * f.fps) & ~at_drop
     at = np.rint(frames[spaced, None] * FINE / f.fps).astype(int)
     if len(at):
         early = (at + np.arange(-2, 14)).clip(0, len(db) - 1)

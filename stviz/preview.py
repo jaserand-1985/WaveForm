@@ -21,9 +21,10 @@ Options every command takes:
     --res WxH  --samples N  --seed S  --fps N
     --out <path>               .jpg writes JPEG (quality 90), anything else PNG
 
-Song analysis is cached in .cache/ (keyed by file, size, mtime, fps and trim), so a second still
-of the same song starts at once. It is also the reference render loop: clip() is the pipeline in
-30 lines; the pipeline borrows thumb(), luminance_cells() and flash_rate() to check every video.
+Song analysis is cached in .cache/ (keyed by file, size, mtime and trim; one for every frame rate), so a second
+still of the same song starts at once, and a render, a still and the Drops timeline read the same one. It is also
+the reference render loop: clip() is the pipeline in 30 lines; the pipeline borrows thumb(), luminance_cells() and
+flash_rate() to check every video, and analysis() to analyse its song.
 """
 from __future__ import annotations
 
@@ -44,7 +45,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from . import config, cover
-from .analyze import Features, decode, drop_mix, drop_part, listen, with_drops
+from .analyze import Features, Heard, decode, drop_mix, drop_part, listen, with_drops
 from .cover import _art  # noqa: F401  (kept importable from here)
 from .encode import open_encoder
 from .gl import ROOT, Engine, cover_px, hex_to_linear, manifest, palettes, song_gain, song_soft
@@ -55,7 +56,7 @@ PREROLL = 150          # frames simulated before a still of a feedback scene
 REVIEW_OTHERS = "Before We Fall,Fragments of Forever,Unstoppable"
 COVER_SONGS = ("Aurora Pulse", "Aetheric Horizon", "Before We Fall", "Feather Light", "Fragments of Forever",
                "Gold to Silver", "Unstoppable", "Above the Clouds")
-_CACHE_V = 13           # bump when analyze.py changes what it computes
+_CACHE_V = 15           # bump when analyze.py changes what it computes (ui/src/cache.rs ANALYSIS_V follows it)
 
 
 def _cfg() -> dict:
@@ -100,49 +101,71 @@ def _atomic_write(path: Path, data: bytes) -> None:
             os.unlink(tmp)
 
 
+def _keep(path: Path, data) -> None:
+    """data pickled to path, if the cache can take it: a full disk or a folder that cannot be written only costs the
+    next run the analysis again, it never stops a picture or a render."""
+    try:
+        _atomic_write(path, pickle.dumps(data, protocol=pickle.HIGHEST_PROTOCOL))
+    except (OSError, pickle.PicklingError):
+        pass
+
+
+def heard(song: str, trim: bool) -> Heard:
+    """analyze.listen() of the song, kept on disk: one per song file (its path, size and age), analysis version and trim,
+    for every frame rate and every drop list. Its PCM is kept for the waveform as float16, and it is handed out as kept,
+    also the first time: a song's pictures are the same whether its analysis was just made or read."""
+    path = CACHE / "analysis" / f"heard-{_key(song, 'heard', bool(trim))}.pkl"
+    _prune(path.parent)
+    h = _cached(path)
+    if not isinstance(h, Heard):                        # missing, or written by an older version: listen again
+        fresh = listen(decode(song), bool(trim))
+        h = dataclasses.replace(fresh, _pcm=fresh._pcm.astype(np.float16), _lp=fresh._lp.astype(np.float16))
+        _keep(path, h)
+    return dataclasses.replace(h, _pcm=h._pcm.astype(np.float32), _lp=h._lp.astype(np.float32))
+
+
+def analysis(song: str, fps: int, drops_at, find: bool, trim: bool) -> Features:
+    """The song's analysis on a video's frames at fps, with the settings given (a render passes its job's own): heard()
+    (nearly all the work, once a song) and its drops on that (analyze.drop_part: a small file per drop list and drop
+    finding on or off). So another drop list (the app's Drops sheet, the finder's own for its timeline) or another
+    quality costs a fraction of a second, not a whole analysis.
+    drops_at: the song's drops by ear (None: the finder's own); find: drop finding on or off."""
+    h = heard(song, trim)
+    path = CACHE / "analysis" / f"drops-{_drops_key(song, drops_at, find, trim)}.pkl"
+    part = _cached(path)
+    if not (isinstance(part, dict) and "events" in part):
+        part = drop_part(h, drops_at, find)
+        _keep(path, part)
+    return with_drops(h, part=part, fps=fps)
+
+
+def _drops_key(song: str, drops_at, find: bool, trim: bool) -> str:
+    pins_key = None if drops_at is None else tuple(str(x) for x in drops_at)   # [] (no drops) is not None (the finder's)
+    return _key(song, bool(trim), bool(find), pins_key)
+
+
 def features(song: str, fps: int = 60, pins="config", find: bool | None = None) -> Features:
-    """analyze() with a disk cache, in two parts: what the song sounds like (analyze.listen: nearly all the work, one file
-    per song, the PCM kept for the waveform as float16) and its drops on that (analyze.drop_part: a small file per drop
-    list). So another drop list (the app's Drops sheet, the finder's own for its timeline) costs a fraction of a second,
-    not a whole analysis, and the folder no longer gains the whole song again for each list.
+    """analysis() with the settings in force (config.toml, then user.json).
     pins: the song's drops by ear; "config" = its list in the settings, None = none (what the finder finds alone).
     find: drop finding on or off; None = as the settings say."""
-    at, find, trim, key = _analysis(song, fps, pins, find)
-    folder = CACHE / "analysis"
-    _prune(folder)
-    f = _cached(folder / f"{key}.pkl")                  # a whole analysis in one file, as WaveForm 0.1.0.52 and before kept them
-    if f is not None:
-        return dataclasses.replace(f, _pcm=f._pcm.astype(np.float32), _lp=f._lp.astype(np.float32))
-    heard = folder / f"heard-{_key(song, fps, trim)}.pkl"
-    h = _cached(heard)
-    if h is None:                                       # missing, or written by an older version: listen again
-        fresh = listen(decode(song), fps, trim)
-        h = dataclasses.replace(fresh, _pcm=fresh._pcm.astype(np.float16), _lp=fresh._lp.astype(np.float16))
-        _atomic_write(heard, pickle.dumps(h, protocol=pickle.HIGHEST_PROTOCOL))
-    # As kept on disk, also the first time: a song's pictures are the same whether its analysis was just made or read.
-    h = dataclasses.replace(h, _pcm=h._pcm.astype(np.float32), _lp=h._lp.astype(np.float32))
-    drops = folder / f"drops-{key}.pkl"
-    part = _cached(drops)
-    if part is None:
-        part = drop_part(h, at, find)
-        _atomic_write(drops, pickle.dumps(part, protocol=pickle.HIGHEST_PROTOCOL))
-    return with_drops(h, part=part)
+    at, find, trim, _ = _analysis(song, pins, find)
+    return analysis(song, fps, at, find, trim)
 
 
-def _analysis(song: str, fps: int, pins, find) -> tuple:
+def _analysis(song: str, pins, find) -> tuple:
     """(the drop list, drop finding on or off, trim, the cache key) that features() works with for this song now."""
     cfg = _cfg()
     trim = bool(cfg["timing"]["trim_silence"])
     at = cfg.get("drops", {}).get(Path(song).stem) if pins == "config" else pins
     find = bool(cfg["timing"].get("drops", True)) if find is None else find
-    pins_key = None if at is None else tuple(str(x) for x in at)       # [] (no drops) is not None (the finder's)
-    return at, find, trim, _key(song, fps, trim, find, pins_key)
+    return at, find, trim, _drops_key(song, at, find, trim)
 
 
 def analysis_key(song: str, fps: int = 60, pins="config", find: bool | None = None) -> str:
-    """What features() is keyed by now: the song's file, its drop list and the settings that change the analysis. While
-    it is the same, so is the analysis (stviz.api stills keeps a song's between batches of pictures)."""
-    return _analysis(song, fps, pins, find)[3]
+    """What features() is keyed by now: the song's file, its drop list and the settings that change the analysis (not
+    the frame rate: every rate is projected from one analysis). While it is the same, so is the analysis (stviz.api
+    stills keeps a song's between batches of pictures)."""
+    return _analysis(song, pins, find)[3]
 
 
 def _cached(path: Path):

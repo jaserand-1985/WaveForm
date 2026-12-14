@@ -13,7 +13,7 @@ from pathlib import Path
 import moderngl
 import numpy as np
 
-from .analyze import HIST, N_BANDS, SCALARS, WAVE_N, Features, _beat_grid
+from .analyze import HIST, N_BANDS, SCALARS, WAVE_N, Beats, Features, beat_map, events_of
 from .badge import motion as badge_motion
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -198,24 +198,24 @@ DIP_LEAD = 0.07                                           # ... eased in over th
 
 
 def soft_drop_start(f: Features, i: int) -> int | None:
-    """The first frame of the drop that began last at or before frame i when it is a soft one (no ring: not one of
-    Features.rings); None when it is a main drop, or before the first drop. In frames: a drop's start is kept in seconds
-    to 3 decimals, and one rounded up (2:24.867 is frame 8692, 144.8667 s) came after its own first frame, which then
+    """The first frame of the drop that began last at or before frame i when it is a soft one (no ring); None when it is
+    a main drop, or before the first drop. In frames, the drops' own (analyze.events_of: each on its nearest frame): a
+    start kept in seconds and rounded up (2:24.867 is frame 8692, 144.8667 s) came after its own first frame, which then
     flashed in full (the owner, of a soft drop added to Unseen (Halloween Edition): "extra flashy")."""
-    starts = [a for a, _ in getattr(f, "drops", []) if round(a * f.fps) <= i]
+    starts = [(a, main) for a, _, main in events_of(f) if a <= i]
     if not starts:
         return None
-    a = max(starts)
-    return None if any(abs(a - r) < 1e-3 for r in getattr(f, "rings", [])) else round(a * f.fps)
+    a, main = max(starts)
+    return None if main else a
 
 
 def ring_drops(f: Features) -> list:
-    """The starts (seconds) of the drops that get a ring: the song's main drops (Features.rings). Which
-    drops are main is decided where the drops are found (analyze._drops_from: a drop after at least
-    8 s of other music, or after its own pre-drop), or by the owner's list (config.toml [drops]).
-    A soft drop, the same drop back after a short break, a pre-drop, a step up inside a drop, has
-    its flash and no ring. The 38 songs have 0 to 3 main drops each."""
-    return list(f.rings)
+    """The frames of the drops that get a ring: the song's main drops, each on the very frame its impact is on
+    (analyze.events_of). Which drops are main is decided where the drops are found (analyze._drops_from: a drop after
+    at least 8 s of other music, or after its own pre-drop), or by the owner's list (config.toml [drops]). A soft drop,
+    the same drop back after a short break, a pre-drop, a step up inside a drop, has its flash and no ring. The 38 songs
+    have 0 to 3 main drops each."""
+    return sorted({a for a, _, main in events_of(f) if main})
 
 
 def _smooth(t):
@@ -231,14 +231,17 @@ def hit_table(f: Features, song: float = 1.0, soft: float = 0.0, ring_soft: floa
            a clap or a stab nothing). It used to be every hard hit at full strength; the owner: "the brightness
            hits should follow the same logic as the badge zoom hits", and "less intense normal kick brightness
            changes". It keeps the jump alone: zoom's beat weighting below is the camera's, not the light's.
-    ring : how bright its ring is, and for all hits but one per drop that is 0. A song has one big
-           ring per drop (ring_drops), on the kick the drop starts on (analyze._drop_starts pins the
-           drop to it, to the frame), as bright as the song is big. Every other hit is brightness only: u_kick's
-           work (the glow round the disc, the bloom, each world's own flares). The owner got there
-           in four steps: rings on every kick were "too much" outside drops; faint ones were still
-           "distracting"; bright ones on every hard hit of a drop were too many; "we should only
-           have one big kick ring per drop ... and make sure it plays on an actual kick on the
-           drop, sometimes it plays on a sound before the actual drop".
+    ring : how bright its ring is, and for all rows but one per main drop that is 0. A song has one big
+           ring per main drop (ring_drops), born on the very frame of the drop's impact, as bright as the song
+           is big: on the hit on that frame when there is one (the finder starts a drop on its kick, to the
+           frame), else on a row of its own there (frame, light, ring, softness and size only: no camera kick,
+           no push, no badge pulse; a drum within 0.05 s lends it its softness and keeps its own time and
+           weight). Every other hit is brightness only: u_kick's work (the glow round the disc, the bloom,
+           each world's own flares). The owner got there in four steps: rings on every kick were "too much"
+           outside drops; faint ones were still "distracting"; bright ones on every hard hit of a drop were too
+           many; "we should only have one big kick ring per drop ... and make sure it plays on an actual kick
+           on the drop, sometimes it plays on a sound before the actual drop". It used to go to the strongest
+           hit within 0.05 s, one or two frames off a pinned drop's impact (14 of 76 main drops).
     soft : how smooth the hit is drawn, 0 crisp .. 1 a slow broad swell: a hit without punch is
            soft, and so is every hit of a calm song (song_soft). The hit that carries a drop's ring is
            at least as soft as ring_soft asks (a world's meta "ring_soft": its ring slow and broad, its
@@ -263,28 +266,36 @@ def hit_table(f: Features, song: float = 1.0, soft: float = 0.0, ring_soft: floa
     H = np.zeros((0, 4), np.float32) if H is None else np.asarray(H, np.float32)
     if H.shape[1] < 4:
         H = np.concatenate([H, np.ones((len(H), 4 - H.shape[1]), np.float32)], axis=1)
-    grid = _beat_grid(H, f.fps) if len(H) else None             # the song's beat, from its own hits (None: no steady tempo)
     opens = np.zeros(len(H), bool)
-    for a in ring_drops(f):
-        fa = round(a * f.fps)
-        near = np.flatnonzero(np.abs(H[:, 0] - fa) <= 0.05 * f.fps) if len(H) else []
-        if len(near):
-            opens[near[np.argmax(H[near, 1])]] = True
-        else:                                                # a drop without a hit at its start still gets its ring
-            k = int(np.searchsorted(H[:, 0], fa)) if len(H) else 0
-            H = np.insert(H, k, np.ones(H.shape[1], np.float32) * np.float32(1.0), axis=0)
-            H[k, 0] = fa
-            opens = np.insert(opens, k, True)
+    alone = []                                                  # (frame, punch) of a ring with no hit on its frame
+    for fa in ring_drops(f):
+        exact = np.flatnonzero(H[:, 0] == fa) if len(H) else []
+        if len(exact):
+            opens[exact[np.argmax(H[exact, 1])]] = True
+        else:
+            near = np.flatnonzero(np.abs(H[:, 0] - fa) <= 0.05 * f.fps) if len(H) else []
+            alone.append((fa, float(H[near[np.argmax(H[near, 1])], 2]) if len(near) else 1.0))
+    ring_w = 1.25 * (0.45 + 0.55 * song)
+    rings = np.array([[fa, 1.0, ring_w, 1.0 - p * (1.0 - 0.8 * max(soft, ring_soft)), 1.8, 0.0, 1.0, 0.0] for fa, p in alone],
+                     np.float32).reshape(-1, 8)
     if not len(H):
-        return np.zeros((0, 8), np.float32)
+        return rings
+    tab = _hit_rows(f, H, opens, song, soft, ring_soft, ring_w)
+    if len(rings):                                              # in time order; a ring's row never shares a hit's frame
+        tab = np.concatenate([tab, rings])
+        tab = tab[np.argsort(tab[:, 0], kind="stable")]
+    return tab
+
+
+def _hit_rows(f, H, opens, song, soft, ring_soft, ring_w) -> np.ndarray:
+    """hit_table's rows of the drum hits themselves (H: Features.hits), the hits that carry a drop's ring marked (opens)."""
     fr, punch, kk = H[:, 0], H[:, 2], H[:, 3].copy()
     heavy = max(0.65, float(np.percentile(kk[kk > 0], 90))) if (kk > 0).any() else 0.65   # the song's heavy kicks (at least a 9.5 dB jump)
-    if grid is None:
-        on = np.ones(len(H), bool)                            # no steady tempo: every kick counts as a beat
-    else:
-        _, ph, step = grid
-        tt = fr / f.fps
-        on = np.abs(((tt - ph + step / 2) % step) - step / 2) < 0.05
+    beats = getattr(f, "beats", None)                           # the song's beat (analyze.picture_beats), the same at every fps
+    if not isinstance(beats, Beats):                            # an analysis without one: from its own hits
+        beats = beat_map(H, f.fps)
+    off = beats.offset(fr / f.fps)
+    on = np.ones(len(H), bool) if off is None else np.abs(off) < 0.05   # no steady tempo: every kick counts as a beat
     # A kick under a loud bass: on the beat, its 90-250 Hz punch rising at least 15 dB and dying at least 12 within
     # 0.2 s (analyze._hits attack, decay), though the low band hardly rises. Weighed by its punch on the kick column's
     # scale: 15 dB the least, 30 dB as a 13 dB jump. Off the beat a punch like that is as often a bass stab: not counted.
@@ -318,7 +329,7 @@ def hit_table(f: Features, song: float = 1.0, soft: float = 0.0, ring_soft: floa
     if len(kicks):
         room = np.concatenate([[np.inf], np.diff(fr[kicks]) / f.fps]) >= RUN_GAP
         wind[kicks] = (on[kicks] & room).astype(np.float64)
-    ring = np.where(opens, 1.25 * (0.45 + 0.55 * song), 0.0)
+    ring = np.where(opens, ring_w, 0.0)
     sm = 1.0 - punch * (1.0 - 0.8 * soft)
     sm = np.where(opens, np.maximum(sm, 1.0 - punch * (1.0 - 0.8 * max(soft, ring_soft))), sm)
     return np.stack([fr, amp, ring, sm, np.where(opens, 1.8, 1.0), zoom, snap, wind], axis=1).astype(np.float32)

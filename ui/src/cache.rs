@@ -57,6 +57,10 @@ pub fn fnv(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ byte as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
+/// The engine's analysis version (`stviz/preview.py` `_CACHE_V`): a still made from an older analysis (another drop
+/// moment, a ring on another frame) is not shown as today's. Bumped with it; a test checks the two agree.
+const ANALYSIS_V: u32 = 15;
+
 /// The file a still of `visual` on `song` at `moment` is (or will be) kept in. `look` is what else
 /// changes the picture: the colours and ring settings, and the song's drop list (the "drop" moment).
 pub fn still_path(engine_root: &Path, song_title: &str, song_file: &str, visual: &str, moment: &str, look: &str) -> PathBuf {
@@ -64,7 +68,7 @@ pub fn still_path(engine_root: &Path, song_title: &str, song_file: &str, visual:
     let (age, size) = stamp(Path::new(song_file));
     // The badge is drawn by the engine in every look, including in cached gallery stills.
     let badge = modified(&engine_root.join("stviz").join("badge.py"));
-    let key = format!("{song_title}|{age}:{size}|{visual}|{}|{badge}|{moment}|{look}", modified(&shader));
+    let key = format!("{song_title}|{age}:{size}|{visual}|{}|{badge}|a{ANALYSIS_V}|{moment}|{look}", modified(&shader));
     stills_dir().join(format!("{:016x}.jpg", fnv(&key)))
 }
 
@@ -100,5 +104,13 @@ mod tests {
         assert_ne!(a, still_path(root, "Song", "x.mp4", "ocean", "calm", ""));
         assert_ne!(a, still_path(root, "Song", "x.mp4", "blob", "drop", ""));
         assert_ne!(a, still_path(root, "Song", "x.mp4", "ocean", "drop", "emblem|true|[50.0]"));
+    }
+
+    #[test]
+    fn the_stills_know_the_engines_analysis_version() {
+        let preview = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("stviz").join("preview.py")).unwrap();
+        let line = preview.lines().find(|l| l.starts_with("_CACHE_V")).expect("_CACHE_V in preview.py");
+        let v: u32 = line.split('=').nth(1).and_then(|r| r.split('#').next()).map(str::trim).and_then(|s| s.parse().ok()).unwrap();
+        assert_eq!(v, ANALYSIS_V, "bump ANALYSIS_V with preview._CACHE_V");
     }
 }

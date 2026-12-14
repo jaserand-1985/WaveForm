@@ -136,13 +136,28 @@ if True:
     tl = out[0]
     print("timeline:", code, tl["title"], tl["seconds"], len(tl["level"]), "hits", len(tl["hits"]), "found", tl["found"], "pinned", tl["pinned"], tl["source"])
     assert code == 0 and len(tl["level"]) == 400 and tl["hits"] and max(tl["level"]) == 1.0, err[-800:]
-    code, out, err = call("drops", {"song": title, "drops": [30.5, "45 soft"]})
+    # The finder's drops as the editor shows them, each with how sure it is; the same times the engine draws at every
+    # quality (one analysis, at 60 Hz; docs/AUDIO_TIMING_PLAN.md); and the latest moment a drop can start.
+    assert tl["found"] and all(f["confidence"] in ("strong", "check") and ("reason" in f) == (f["confidence"] == "check") for f in tl["found"]), tl["found"]
+    h = A.listen(A.decode(str(ROOT / "songs" / "Api Song.wav")))     # the song as the engine reads it
+    part = A.drop_part(h)
+    assert [f["t"] for f in tl["found"]] == [round(t, 3) for t, _, _ in part["events"]], (tl["found"], part["events"])
+    for fps in (30, 60):
+        assert [a for a, _, _ in A.with_drops(h, part=part, fps=fps).events] == [A.frame_of(f["t"], fps) for f in tl["found"]]
+    assert abs(tl["last"] - A.last_start(h)) < 1e-9 and tl["last"] < tl["seconds"] - 1.9, (tl["last"], tl["seconds"])
+    code, out, err = call("drops", {"song": title, "drops": [30.5, "45 soft", 31.234]})
     print("drops:", code, out)
-    assert code == 0 and out[0]["pinned"] == [30.5, "45.00 soft"] and out[0]["source"] == "app", err[-800:]
+    assert code == 0 and out[0]["pinned"] == [30.5, 31.234, "45.00 soft"] and out[0]["source"] == "app", err[-800:]
     code, out, _ = call("settings", {"react": {"camera": 0.9}})
-    assert json.loads(USER.read_text(encoding="utf-8"))["drops"][title] == [30.5, "45.00 soft"], "settings dropped the drops"
+    assert json.loads(USER.read_text(encoding="utf-8"))["drops"][title] == [30.5, 31.234, "45.00 soft"], "settings dropped the drops"
     code, out, _ = call("drops", {"song": title, "drops": [99999]})
     assert code == 2 and "outside" in out[0]["message"], out
+    code, out, _ = call("drops", {"song": title, "drops": [round(tl["last"] + 0.5, 3)]})      # after the music: refused
+    assert code == 2 and "after the music ends" in out[0]["message"], out
+    code, out, _ = call("drops", {"song": title, "drops": [tl["last"]]})                      # its very end: kept
+    assert code == 0 and out[0]["pinned"] == [tl["last"]], out
+    code, out, _ = call("timeline", {"song": title, "points": 400})
+    assert out[0]["pinned"] == [tl["last"]] and out[0]["source"] == "app" and all("confidence" in f for f in out[0]["found"]), out
     code, out, _ = call("drops", {"song": title, "drops": None})
     assert code == 0 and out[0]["source"] != "app", out
     # A song's own colours (the app's Colours sheet): what to start from, saved, kept by a settings save, listed, used by

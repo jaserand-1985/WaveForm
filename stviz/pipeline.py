@@ -15,11 +15,11 @@ import numpy as np
 
 from . import cover, encode
 from .config import write_atomic
-from .analyze import Features, analyze, drop_mix
+from .analyze import Features, drop_mix
 from .encode import open_encoder
 from .gl import ROOT, Engine, cover_px, hex_to_linear, song_gain, song_soft
 from .overlay import title_alpha, title_card
-from .preview import flash_rate, luminance_cells, thumb
+from .preview import analysis, flash_rate, luminance_cells, thumb
 
 
 def _ramp(length: float, x: float) -> float:
@@ -31,10 +31,12 @@ def _ramp(length: float, x: float) -> float:
 
 
 def prepare(song: Path, cfg: dict) -> Features:
-    """Analyse first, so the caller can pick the look knowing whether the song has drops."""
+    """Analyse first, so the caller can pick the look knowing whether the song has drops. The job's own settings (its
+    drop list, drops on or off, trim), through the same analysis stills and the Drops timeline read (preview.analysis:
+    once a song, at 60 frames a second, put on this quality's frames)."""
     q = cfg["quality"][cfg["video"]["quality"]]
-    return analyze(str(song), q["fps"], trim=cfg["timing"]["trim_silence"], drops_at=cfg.get("drops", {}).get(song.stem),
-                   find_drops=cfg["timing"].get("drops", True))
+    return analysis(str(song), q["fps"], cfg.get("drops", {}).get(song.stem), bool(cfg["timing"].get("drops", True)),
+                    bool(cfg["timing"]["trim_silence"]))
 
 
 class BrokenVideo(RuntimeError):

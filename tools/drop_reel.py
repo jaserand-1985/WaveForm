@@ -28,7 +28,7 @@ from PIL import Image, ImageDraw, ImageFont                       # noqa: E402
 
 from stviz import preview as P                                    # noqa: E402
 from stviz.encode import open_encoder                             # noqa: E402
-from stviz.gl import ring_drops                                   # noqa: E402
+from stviz.analyze import events_of                               # noqa: E402
 
 from stviz.config import load as _load_cfg  # noqa: E402
 cfg = _load_cfg()                                                # config.toml, then user.json; "~" expanded
@@ -73,17 +73,16 @@ with tempfile.TemporaryDirectory() as tmp:
         world = P._load(eng, scene)
         P.dress(eng, song, a, world)
         circle, pal = P._ring(eng, world, a), P._pal(song, world, a)
-        ringed = ring_drops(f)
-        for k, (t0, _) in enumerate(f.drops):
-            i0, i1 = max(0, int((t0 - BEFORE) * f.fps)), min(f.n, int((t0 + AFTER) * f.fps))
-            main = t0 in ringed
+        for k, (fa, _, main) in enumerate(events_of(f)):              # each drop on its own frame, as the video has it
+            t0 = fa / f.fps
+            i0, i1 = max(0, fa - round(BEFORE * f.fps)), min(f.n, fa + round(AFTER * f.fps))
             kind = "MAIN drop: ring" if main else "soft drop: flash, no ring"
             shown = None
             out = Path(tmp) / f"{len(parts):03d}.mp4"
             enc = open_encoder(str(out), W, H, f.fps, song.path, (i1 - i0) / f.fps, start=i0 / f.fps, crf=27, preset="veryfast")
             for i in range(i0, i1):
                 fade = min(1.0, (i - i0 + 1) / (0.2 * f.fps), (i1 - i) / (0.2 * f.fps))
-                state = (stamp(i / f.fps), i >= round(t0 * f.fps))  # the clock moves on a tenth; yellow from the drop's own frame
+                state = (stamp(i / f.fps), i >= fa)                     # the clock moves on a tenth; yellow from the drop's own frame
                 if state != shown:
                     shown = state
                     eng.set_overlay(card(song.name, t0, kind, i / f.fps, state[1]))

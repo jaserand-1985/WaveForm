@@ -97,10 +97,13 @@ WaveForm finds a song's drops by itself. The Look column has a **Drops** switch 
 effects in it) and **Edit…** to place them by ear: the song on a timeline, its loud parts
 light. Click where you want to listen and press **Space** (or **Listen**). **Double-click** adds a **main drop** (the
 ring and the flash) there, and while the song plays **D** drops one where it is; right-click a drop to make it a
-**soft drop** (the flash only), drag to move it (it settles on the nearest beat), and Space with a drop selected
-listens round it. Ctrl+Z undoes. An amber **!** on **Edit…** means the song's drops are the finder's, not checked by
-ear yet: listen, then move them or press **They're right**. A song that
-should have no drop effects at all: switch **Drops in this song** off. Your list is saved as you go.
+**soft drop** (the flash only), drag to move it (it settles on the nearest beat; hold Alt to place it exactly), and
+Space with a drop selected listens round it; Up and Down select the drop before or after. Ctrl+Z undoes. A time you
+place or type is used exactly as it is, in every quality. An amber **!** on **Edit…** means the song's drops are the
+finder's, not checked by ear yet: listen, then move them or press **They're right**. On the timeline an amber **!**
+beside one of them means the finder is not sure of that drop, and selecting it says why (two possible starts, main
+and soft are close, ...). A song that should have no drop effects at all: switch **Drops in this song** off. Your
+list is saved as you go.
 
 ## Lyrics
 

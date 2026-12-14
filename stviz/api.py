@@ -723,8 +723,10 @@ def _write_user(data: dict) -> None:
     config.write_atomic(config.ROOT / "user.json", json.dumps(data, indent=1, ensure_ascii=False))
 
 
-def _drop_entry(x, seconds: float):
-    """One drop as the settings write it: 73.4 (main) or "113.0 soft". ValueError says what is wrong."""
+def _drop_entry(x, seconds: float, last: float | None = None):
+    """One drop as the settings write it: 73.4 (main) or "113.00 soft", to the millisecond when it was given so (64.05,
+    "61.735 soft"). ValueError says what is wrong: a time outside the song, or after `last`, the latest moment a drop
+    can start (analyze.last_start: none is drawn in the 2 s after the music ends, so none is taken there either)."""
     if isinstance(x, bool) or not isinstance(x, (int, float, str)):
         raise ValueError("a drop is a time in seconds, or \"<seconds> soft\"")
     soft = isinstance(x, str) and x.strip().lower().endswith("soft")
@@ -734,7 +736,16 @@ def _drop_entry(x, seconds: float):
         raise ValueError(f'"{x}" is not a drop: a time in seconds, or "<seconds> soft"') from None
     if not 0 < t < seconds:
         raise ValueError(f"a drop at {t:.2f} s is outside the song (0 to {seconds:.1f} s)")
-    return f"{t:.2f} soft" if soft else round(t, 2)
+    if last is not None and t > last + 5e-4:
+        raise ValueError(f"a drop at {t:.3f} s is after the music ends: the last place a drop can start is {last:.3f} s")
+    t = round(t, 3)
+    return f"{_ms(t)} soft" if soft else t
+
+
+def _ms(t: float) -> str:
+    """Seconds as the settings write a soft drop's: two decimals (113.00), three when the millisecond is not 0."""
+    s = f"{t:.3f}"
+    return s[:-1] if s.endswith("0") else s
 
 
 def _song_path(title: str) -> Path:
@@ -747,11 +758,15 @@ def _song_path(title: str) -> Path:
 
 
 def timeline(req: dict) -> int:
-    """{"song": title, "points": 1200} -> {"title", "seconds", "level": [points x 0..1, the loudness, peak per slot],
-    "hits": [[seconds, strength], ...] the hard hits (a drop is put on one within 0.07 s), "found": [{"t", "main"}]
-    what the drop finder finds on its own, "pinned": the song's list by ear or null, "source": "app" (user.json),
-    "config" (config.toml) or null}. The analyses are cached (.cache), so a second call is quick."""
-    from . import preview
+    """{"song": title, "points": 1200} -> {"title", "seconds", "last": the latest moment a drop can start (none is drawn
+    in the 2 s after the music), "level": [points x 0..1, the loudness, peak per slot], "hits": [[seconds, strength],
+    ...] the hard hits (the editor snaps a drop to one within 0.12 s; a saved time is used as it is), "found": [{"t",
+    "main", "confidence": "strong" | "check", "reason": why it deserves a listen (only with "check": "Two possible
+    starts", "Main and soft are close", ...)}] what the drop finder finds on its own (a list by ear has no confidence:
+    it is the truth), "pinned": the song's list by ear or null, "source": "app"
+    (user.json), "config" (config.toml) or null}. The analysis is the one renders and stills read (cached in .cache, one
+    a song for every quality), so a second call is quick."""
+    from . import analyze, preview
     song = _song_path(req["song"])
     cfg = config.load()
     with quiet():
@@ -763,19 +778,22 @@ def timeline(req: dict) -> int:
     peaks = [float(level[a:max(b, a + 1)].max()) for a, b in zip(edges[:-1], edges[1:])]
     top = max(max(peaks), 1e-6)
     hits = [[round(float(j) / f.fps, 3), round(float(s), 2)] for j, s, *_ in f.hits if s >= 0.6]
-    rings = {round(r, 3) for r in f.rings}
-    found = [{"t": round(a, 3), "main": round(a, 3) in rings} for a, _ in f.drops]
+    found = [{"t": round(x["t"], 3), "main": x["main"], "confidence": x["confidence"], **({"reason": x["reason"]} if x["reason"] else {})}
+             for x in f._part.get("found", [])]
     user = (_user().get("drops") or {}).get(song.stem)
     pinned = cfg.get("drops", {}).get(song.stem)
-    say({"title": song.stem, "seconds": round(f.duration, 3), "level": [round(p / top, 3) for p in peaks], "hits": hits,
-         "found": found, "pinned": pinned, "source": "app" if user is not None else "config" if pinned is not None else None})
+    say({"title": song.stem, "seconds": round(f.duration, 3), "last": analyze.last_start(f._heard),
+         "level": [round(p / top, 3) for p in peaks], "hits": hits, "found": found, "pinned": pinned,
+         "source": "app" if user is not None else "config" if pinned is not None else None})
     return 0
 
 
 def drops(req: dict) -> int:
     """{"song": title, "drops": [73.4, "113.0 soft", ...] | null} -> {"saved", "pinned", "source"}. The list goes to
-    user.json [drops] (config.toml keeps its own list; this one wins for the song). null removes it: the song goes back
-    to its config.toml list, or to the drop finder."""
+    user.json [drops] (config.toml keeps its own list; this one wins for the song), each time as given, to the
+    millisecond. null removes it: the song goes back to its config.toml list, or to the drop finder. A drop after the
+    music has ended (analyze.last_start, on the song's analysis: the timeline made it) is refused, not saved and left
+    out of the video."""
     song = _song_path(req["song"])
     want = req.get("drops")
     user = _user()
@@ -785,9 +803,14 @@ def drops(req: dict) -> int:
     else:
         if not isinstance(want, list):
             raise ValueError('"drops" must be a list of drops ([] for none), or null')
+        from . import analyze, preview
         from .encode import duration
         seconds = duration(song)
-        table[song.stem] = sorted((_drop_entry(x, seconds) for x in want), key=lambda x: float(str(x).split()[0]))
+        last = None
+        if want:
+            with quiet():
+                last = analyze.last_start(preview.heard(str(song), bool(config.load()["timing"]["trim_silence"])))
+        table[song.stem] = sorted((_drop_entry(x, seconds, last) for x in want), key=lambda x: float(str(x).split()[0]))
     if not table:
         user.pop("drops", None)
     _write_user(user)

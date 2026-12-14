@@ -180,6 +180,9 @@ pub struct Estimate {
 pub struct Timeline {
     pub title: String,
     pub seconds: f64,
+    /// The latest moment a drop can start: none is drawn in the 2 s after the music ends, and the engine refuses one
+    /// there. None from an engine before 0.1.0.60: the end of the song.
+    pub last: Option<f64>,
     /// Loudness, 0..1, evenly over the song.
     pub level: Vec<f32>,
     /// [seconds, strength] of the hard hits: a drop is put on one within 0.07 s.
@@ -192,11 +195,22 @@ pub struct Timeline {
     pub source: Option<String>,
 }
 
-#[derive(Deserialize, Default, Clone, Copy)]
+#[derive(Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct Found {
     pub t: f64,
     pub main: bool,
+    /// How sure the finder is of it: "strong", or "check" (worth a listen). None from an engine before 0.1.0.60.
+    pub confidence: Option<String>,
+    /// Why it is worth a listen ("Two possible starts", "Main and soft are close", ...); with "check" only.
+    pub reason: Option<String>,
+}
+
+impl Found {
+    /// Why the finder is not sure of this drop, when it is not.
+    pub fn doubt(&self) -> Option<&str> {
+        (self.confidence.as_deref() == Some("check")).then(|| self.reason.as_deref().unwrap_or("Worth a listen"))
+    }
 }
 
 /// One line of `render`.

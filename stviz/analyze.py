@@ -1,7 +1,10 @@
 """Audio analysis: song file -> per-frame features that drive the shaders.
 
-numpy only; ffmpeg decodes. One analysis frame == one video frame, so there is no resampling
-step and no A/V drift: feature row i describes the audio centred on t = i / fps.
+numpy only; ffmpeg decodes. The song is analysed once, at RATE (60) frames a second, whatever the video's frame
+rate: every quality preset, the editor's timeline and every still read the same events (drops, sections, drum hits).
+A video's frames are projected from it (project): row i describes the audio at t = i / fps, a continuous value read
+at that moment, a discrete event (a drum hit, a drop, the end of a section) put on its nearest frame once (frame_of),
+and the envelopes built on those frames, so a 30 fps draft never loses an impact on an odd frame.
 
 Because rendering is offline the analysis is allowed to look ahead. That is what makes the
 visuals feel "tight": impulses peak on the exact frame of the hit, and `build` ramps up
@@ -13,16 +16,19 @@ visuals feel "tight": impulses peak on the exact frame of the hit, and `build` r
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import subprocess
 import sys
 from array import array
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
 SR = 48000        # analysis sample rate (ffmpeg resamples to this)
+RATE = 60         # the analysis' own frames ("ticks") a second, whatever the video's: one timeline for every output
+HOP = SR // RATE
 N_BANDS = 128     # log-spaced spectrum bands, 30 Hz .. 16 kHz
 HIST = 256        # spectrum history rows handed to shaders, one row per 1/60 s (4.27 s total)
 WAVE_N = 1024     # waveform points per frame (2048 samples decimated x2, ~43 ms)
@@ -31,6 +37,21 @@ FINE_HOP = SR // FINE
 
 SCALARS = ("bass", "mid", "high", "level", "energy", "kick", "hit",
            "kick_acc", "hit_acc", "flow", "drop", "build", "impact", "loud")
+CONTINUOUS = ("bass", "mid", "high", "level", "energy", "flow", "loud")   # read at each frame's moment (project)
+# the rest are envelopes of events, built on each video's own frames: kick, hit, kick_acc, hit_acc and DROP_SCALARS
+
+
+def frame_of(t: float, fps: int) -> int:
+    """The frame a moment t (seconds) is shown on at fps: the nearest one, and a moment halfway between two frames on
+    the later one. The one rule for every event (a drum hit, a drop, its ring, the end of a section) at every rate, and
+    from the moment itself: never through another rate's frames, never cut off (int(t * fps)). The 1e-6 of a frame
+    keeps a halfway moment written in milliseconds (50.025 s at 60 fps) from falling short by a float's last digit."""
+    return int(math.floor(t * fps + 0.5 + 1e-6))
+
+
+def frames_of(t: np.ndarray, fps: int) -> np.ndarray:
+    """frame_of for many moments."""
+    return np.floor(np.asarray(t, np.float64) * fps + 0.5 + 1e-6).astype(np.int64)
 
 
 @dataclass
@@ -38,24 +59,34 @@ class Features:
     fps: int
     n: int                    # frames to render (trailing silence already trimmed)
     duration: float           # n / fps
-    spec: np.ndarray          # [frames, N_BANDS] float32 0..1, smoothed, per-song normalised
+    spec: np.ndarray          # [ticks, N_BANDS] float32 0..1 at RATE, smoothed, per-song normalised (spec_slab reads it)
     s: dict                   # name -> [frames] float32, see SCALARS
-    drops: list               # [(start_s, end_s)] the drops: main ones and soft ones (see _drops_from)
+    drops: list               # [(start_s, end_s)] the drops: main ones and soft ones (see _drops_from), as their source has them
     rings: list               # [start_s] of the main drops: the ones that get the ring
-    hits: np.ndarray          # [m, 4] float32, one row per drum hit: frame, strength, punch, kick (see _hits)
+    hits: np.ndarray          # [m, 6] float32, one row per drum hit: frame, strength, punch, kick, attack, decay (see _hits)
     _pcm: np.ndarray          # padded stereo PCM, for wave()
     _lp: np.ndarray           # padded low-passed mono, oscilloscope trigger
     _peak: float
+    events: list = field(default_factory=list)   # [(start frame, end frame, main)]: the drops on this video's frames
+    beats: object = None      # the picture's beat (Beats, from the drum hits at RATE): the same at every frame rate
+    _heard: object = None     # what it was projected from (Heard, drop part): at() projects it again
+    _part: object = None
 
     def scalars(self, i: int) -> dict:
         return {k: float(v[i]) for k, v in self.s.items()}
 
     def spec_slab(self, i: int) -> np.ndarray:
-        """[HIST, N_BANDS] uint8. Row 0 = now, row k = k/60 s ago (independent of fps)."""
-        idx = i - np.round(np.arange(HIST) * self.fps / 60.0).astype(int)
+        """[HIST, N_BANDS] uint8. Row 0 = now, row k = k/60 s ago, read from the analysis' own rows whatever the fps."""
+        idx = frame_of(i / self.fps, RATE) - np.arange(HIST)
         slab = self.spec[np.clip(idx, 0, len(self.spec) - 1)]
         slab[idx < 0] = 0.0
         return (slab * 255.0 + 0.5).astype(np.uint8)
+
+    def at(self, fps: int) -> "Features":
+        """The same analysis on another frame rate's frames (mood is measured on RATE's, as it was tuned)."""
+        if fps == self.fps or self._heard is None:
+            return self
+        return project(self._heard, self._part, fps)
 
     def wave(self, i: int) -> np.ndarray:
         """[WAVE_N, 2] float32 -1..1 (L, R), aligned on a rising zero crossing so it holds still."""
@@ -71,24 +102,25 @@ class Features:
 
 @dataclass
 class Heard:
-    """Everything analyze_pcm works out of a song that its drops do not change (listen()); with_drops() adds the drops,
-    in a fraction of a second. stviz.preview keeps this on disk, so another drop list for a song (placed in the app's
-    Drops sheet, or the finder's own for its timeline) does not analyse the whole song again."""
-    fps: int
-    n: int                    # frames in the file
-    n_out: int                # frames to render (Features.n)
-    spec: np.ndarray          # Features.spec
-    s: dict                   # Features.s but for "drop", "build" and "impact" (DROP_SCALARS)
-    hits: np.ndarray          # Features.hits
-    secs: list                # the loud sections the energy curve found (_find_drops), frames
-    drums: np.ndarray         # the drum hits as the drop finder reads them (_drums)
-    curves: tuple             # (pl, bs, sub, air): _drops_from's four curves, dB per frame
+    """Everything analyze_pcm works out of a song that its drops do not change (listen()), at RATE, for every frame rate;
+    drop_part() finds the drops on it and project() puts both on a video's frames, each in a fraction of a second.
+    stviz.preview keeps this on disk, one per song file, so another drop list (placed in the app's Drops sheet, or the
+    finder's own for its timeline) or another quality does not analyse the whole song again."""
+    n: int                    # ticks (1 / RATE s) in the file
+    n_out: int                # ticks to render (trailing silence trimmed)
+    spec: np.ndarray          # Features.spec, [n_out, N_BANDS] at RATE
+    s: dict                   # the CONTINUOUS scalars at RATE
+    hits: np.ndarray          # the picture's drum hits (_hits): Features.hits with the time in FINE frames
+    onsets: np.ndarray        # [k, 2] the high band's onsets (tick, strength 0.3..1): u_hit and hit_acc
+    secs: list                # the loud sections the energy curve found (_find_drops), ticks
+    drums: np.ndarray         # the drum hits as the drop finder reads them (_drums), ticks
+    curves: tuple             # (pl, bs, sub, air): _drops_from's four curves, dB per tick
     _pcm: np.ndarray
     _lp: np.ndarray
     _peak: float
 
 
-DROP_SCALARS = ("drop", "build", "impact")      # the scalars the drops make (drop_part)
+DROP_SCALARS = ("drop", "build", "impact")      # the scalars the drops make (project, from drop_part's events)
 
 
 # ------------------------------------------------------------------------------------ helpers
@@ -344,9 +376,9 @@ def _locmax(o, r):
     return np.flatnonzero((o > 0) & (o >= big))
 
 
-def _hits(mono, fps):
-    """The drum hits the picture answers -> [m, 6] float32 rows of (frame, strength, punch, kick, attack, decay), in
-    time order.
+def _hits(mono):
+    """The drum hits the picture answers -> [m, 6] float32 rows of (time in FINE frames, strength, punch, kick, attack,
+    decay), in time order (project puts each on a video's frame).
     One row per hit: the engine builds its kick impulse from these (gl.hit_table), so that every hit is answered
     once, on its frame, and equal hits are answered equally.
 
@@ -411,9 +443,7 @@ def _hits(mono, fps):
         before = float(pdb[max(k - b25, 0):max(k, 1)].min())
         after = pdb[k + d0:k + d1]
         rows.append((k, s, pu, lo, max(top - before, 0.0), max(top - float(np.median(after)), 0.0) if len(after) else 0.0))
-    H = np.array(rows, np.float32).reshape(-1, 6)
-    H[:, 0] = np.round(H[:, 0] * fps / FINE)
-    return H
+    return np.array(rows, np.float32).reshape(-1, 6)
 
 
 def _aweight(f):
@@ -504,6 +534,175 @@ def _beat_grid_of(hits, fps, period=None):
     return P, (ph8 + (0.0 if on[0] >= on[1] else P / 2)) % step, step
 
 
+class Beats:
+    """Where a song's beats are: offset(t) is how far moment t (seconds) is from the nearest beat, on(t, tol) whether it
+    is within tol of one. The one question the drop finder (_drops_from, on its drum hits) and the picture (gl.hit_table,
+    on its own) ask; each asks it of its own drums' beat (beat_map). Where nothing steady says where the beats are, every
+    moment is on one: the beat then decides nothing, and the transients alone do.
+
+    grid  : the song's one steady beat, _beat_grid's (period, phase, step), or None.
+    pieces: None for a steady song (the grid holds everywhere: the answers are the grid's, as they always were). For a
+            song whose tempo moves, each window's own beat, [(centre, period, phase, step) or None], MAP_STEP apart from
+            `start`: a moment takes the window centred nearest it, and a window with no clear beat of its own (None)
+            says nothing."""
+
+    def __init__(self, grid, pieces=None, start: float = 0.0):
+        self.grid, self.pieces, self.start = grid, pieces, start
+
+    def offset(self, t):
+        """Seconds from t to the nearest beat, signed (t later: positive); None where the beat is not known (an array:
+        NaN there)."""
+        if self.pieces is None:
+            if self.grid is None:
+                return None
+            _, ph, step = self.grid
+            return ((np.asarray(t, np.float64) - ph + step / 2) % step) - step / 2
+        tt = np.asarray(t, np.float64)
+        k = np.clip(np.rint((tt - self.start) / MAP_STEP).astype(np.int64), 0, len(self.pieces) - 1)
+        known = np.array([p is not None for p in self.pieces])
+        ph = np.array([p[2] if p else 0.0 for p in self.pieces])[k]
+        step = np.array([p[3] if p else 1.0 for p in self.pieces])[k]
+        d = np.where(known[k], ((tt - ph + step / 2) % step) - step / 2, np.nan)
+        if np.ndim(t):
+            return d
+        return None if np.isnan(d) else float(d)
+
+    def on(self, t, tol: float):
+        """t is within tol of a beat (always, where the beat is not known). t a number or an array."""
+        d = self.offset(t)
+        if d is None:
+            return np.ones(np.shape(t), bool) if np.ndim(t) else True
+        if np.ndim(t):
+            return np.isnan(d) | (np.abs(np.nan_to_num(d)) <= tol)
+        return bool(abs(float(d)) <= tol)
+
+
+ARRIVAL_ONSET = True             # _drops_from: a drop moved to a bigger arrival starts where that arrival begins
+NEW_GAP = 5.0                    # _drops_from: seconds of other music before a later bright drop that make it main
+SOFT_RETURNS = False             # _drops_from: dark returns between the drops are soft drops (soft_returns)
+MAP_WIN, MAP_STEP = 12.0, 4.0    # the local beat is measured over windows this long (s), this far apart
+MAP_HITS = 20                    # ... holding at least this many hits (of strength 0.6 and up)
+_MAPS: dict = {}                 # beat_map's answers by the hits they came from
+
+
+def beat_map(hits, fps) -> Beats:
+    """The beat of these drum hits (rows of frame, strength, ...) at fps, for any moment of the song (Beats), each answer
+    kept (the last 16; the drop finder and every look of a song ask again).
+
+    A steady song (all 38 of December 2026: one fixed tempo each) keeps its one grid (_beat_grid) everywhere, so its
+    answers are the grid's as they always were. The tempo is taken to move when, in windows of MAP_WIN seconds every
+    MAP_STEP, at least two that hold a clear beat do not sit on that grid: their eighth notes drift from it by more than
+    25 ms, or they hold a beat of another period much better than the grid's. Then each window has its own beat
+    (_local_beats): its period from a scan near the window before's (a half or double tempo is not taken for a change),
+    its phase where its hard hits are, kept on the same eighth as the window before unless its own hits say clearly
+    otherwise. A window with too few hits or no clear beat says nothing: there the transients alone decide. Nothing is
+    ever added on a beat where there is no hit: the map only says where the beats are."""
+    hits = np.asarray(hits)
+    key = (hashlib.sha1(np.ascontiguousarray(hits).tobytes()).hexdigest(), hits.shape, hits.dtype.str, fps)
+    if key not in _MAPS:
+        if len(_MAPS) >= 16:
+            _MAPS.pop(next(iter(_MAPS)))
+        _MAPS[key] = _beat_map_of(hits, fps)
+    return _MAPS[key]
+
+
+def _coherence(t, w, ps, origin=0.0):
+    """How well hits at t (weights w) line up on the eighth notes of each period in ps: 0..1, and the eighth's phase."""
+    z = (w[None, :] * np.exp(4j * np.pi * (t[None, :] - origin) / np.asarray(ps, np.float64)[:, None])).sum(1)
+    return np.abs(z) / max(float(w.sum()), 1e-9), z
+
+
+def _beat_map_of(hits, fps) -> Beats:
+    G = _beat_grid(hits, fps) if len(hits) else None
+    h = hits[hits[:, 1] >= 0.6] if len(hits) else hits
+    if len(h) < 40:
+        return Beats(G)
+    t, w = h[:, 0] / fps, np.minimum(h[:, 1], 1.5)
+    start = float(t[0] + MAP_WIN / 2)
+    centres = np.arange(start, max(float(t[-1]) - MAP_WIN / 2, start) + 1e-9, MAP_STEP)
+    if G is not None:                                            # a steady song: every clear window sits on the grid
+        P, ph, _ = G
+        off, full = 0, np.arange(0.30, 0.75, 0.001)
+        for c in centres:
+            sel = np.abs(t - c) < MAP_WIN / 2
+            if sel.sum() < MAP_HITS:
+                continue
+            (sg,), (z,) = _coherence(t[sel], w[sel], [P], ph)
+            if sg >= 0.35:                                       # its eighths drift off the grid's
+                off += abs(np.angle(z) / (2 * np.pi) * P / 2) > 0.025
+                continue
+            coh = _coherence(t[sel], w[sel], full, c)[0]         # or it holds another tempo (not a half or double of it)
+            j = int(np.argmax(coh))
+            other = min(abs(full[j] / P - r) for r in (0.5, 2.0 / 3.0, 1.0, 1.5, 2.0)) > 0.03
+            off += bool(coh[j] >= 0.65 and coh[j] >= sg + 0.25 and other)   # clearly: a dotted pattern measures 0.6
+        if off < 2:
+            return Beats(G)
+    pieces = _local_beats(hits, fps, t, w, centres, G)
+    for i, p in enumerate(pieces):                               # a window's beat counts when a neighbour's agrees
+        near = [q for q in pieces[max(i - 1, 0):i] + pieces[i + 1:i + 2] if q is not None]
+        if p is not None and not any(abs(q[1] / p[1] - 1.0) < 0.04 for q in near):
+            pieces[i] = None
+    if not any(p is not None for p in pieces):
+        return Beats(G)
+    return Beats(G, pieces, start)
+
+
+def _local_beats(hits, fps, t, w, centres, G) -> list:
+    """Each window's own beat for beat_map: (centre, period, phase, step), or None where it has none clear."""
+    k = hits[hits[:, 1] >= 0.7]
+    tk, wk = k[:, 0] / fps, k[:, 1] ** 3
+    pieces, prev = [], None
+    for c in centres:
+        sel = np.abs(t - c) < MAP_WIN / 2
+        if sel.sum() < MAP_HITS:
+            pieces.append(None)
+            continue
+        ref = prev[1] if prev else (G[0] if G else None)
+        ps = np.arange(0.88 * ref, 1.12 * ref, 0.0005) if ref else np.arange(0.30, 0.75, 0.0005)
+        coh = _coherence(t[sel], w[sel], ps, c)[0]
+        if coh.max() < 0.35 and ref:                             # nothing near the last tempo: anywhere, no octave jumps
+            ps = np.arange(0.30, 0.75, 0.0005)
+            coh = _coherence(t[sel], w[sel], ps, c)[0]
+            near = np.array([min(abs(p / ref - r) for r in (0.5, 2.0 / 3.0, 1.0, 1.5, 2.0)) for p in ps]) < 0.03
+            octave = np.where(near, coh, 0.0)
+            if octave.max() >= 0.8 * coh.max():
+                coh = octave
+        if coh.max() < 0.5:                                      # no clear beat of its own: it says nothing
+            pieces.append(None)
+            continue
+        P = float(ps[int(np.argmax(coh))])
+        fine = np.arange(P - 0.0005, P + 0.0005, 0.00002)
+        cf, zf = _coherence(t[sel], w[sel], fine, c)
+        P = float(fine[int(np.argmax(cf))])
+        ph8 = c + (np.angle(zf[int(np.argmax(cf))]) / (2 * np.pi)) % 1.0 * (P / 2)
+        selk = np.abs(tk - c) < MAP_WIN / 2
+        on = [float(np.sum(wk[selk] * (np.abs(((tk[selk] - ph8 - e * P / 2 + P / 2) % P) - P / 2) < 0.05))) for e in (0, 1)]
+        if G is not None:                                        # beat or eighth: the song's choice, not each window's
+            step = P if G[2] > 0.75 * G[0] else P / 2
+        else:
+            step = P if max(on) >= 1.5 * min(on) else P / 2
+        ph = (ph8 + (0.0 if on[0] >= on[1] else P / 2)) % step
+        # Which eighth is the beat: the one it was on so far, at this tempo (the window before's, else the song's grid's);
+        # after a jump in tempo, where the hard hits are.
+        ref = prev if prev and abs(P / prev[1] - 1.0) < 0.06 else \
+            (c, G[0], G[1], G[2]) if G is not None and abs(P / G[0] - 1.0) < 0.03 else None
+        if ref and step == P:
+            was = ref[2] + np.round((c - ref[2]) / ref[3]) * ref[3]          # its beat nearest this window's centre
+            d = ((ph - was + step / 2) % step) - step / 2
+            if abs(d) > step / 4:
+                ph = (ph + P / 2) % step
+        prev = (float(c), P, float(ph), float(step))
+        pieces.append(prev)
+    return pieces
+
+
+def picture_beats(h: Heard) -> Beats:
+    """The beat of the picture's drum hits (gl.hit_table's), worked out on RATE's frames: the same for every video."""
+    hits = h.hits.copy()
+    hits[:, 0] = frames_of(h.hits[:, 0] / FINE, RATE)
+    return beat_map(hits, RATE) if len(hits) else Beats(None)
+
+
 def _drop_starts(secs, hits, pw, freqs, fps, pins=None):
     """The song's drops, [(start, end, main)] in frames: each starts on the very hit the drop begins on. main: it is a
     main drop and gets the ring; the others ("soft drops": a pre-drop, the same drop back after a short break, a step
@@ -522,7 +721,7 @@ def _drop_curves(pw, freqs) -> tuple:
     return pl, band(45, 160), band(30, 70), band(5000, 16000)
 
 
-def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto"):
+def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace=None, evidence=None):
     """_drop_starts on its four curves, dB per frame: pl loudness, bs the bass (45-160 Hz), sub the sub-bass (30-70 Hz),
     air the highs (5-16 kHz).
 
@@ -530,7 +729,8 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto"):
     and 11 soft ones in the 38 songs). With no song pinned the rules below find 75 of the 78 main drops, 74 of them with
     their ring, and put two rings where the list has no main drop (both in Weightless); the detector before them, with
     eight songs pinned, found 37 (tools/drop_score.py):
-      - It is on the beat (_beat_grid), and it is a hard hit: a kick, or a snare or crash the bass comes in under.
+      - It is on the beat (beat_map: the song's grid, or each stretch's own where the tempo moves), and it is a hard
+        hit: a kick, or a snare or crash the bass comes in under.
       - The sub-bass arrives with it: in the third of a second after the hit the sub-bass is at the level it keeps for
         the next seconds, and before the hit it was lower. This is what the ear calls "the drop": of the hits of a
         fill, the kicks before the drop have no sub-bass yet ("it picked the low sound before the big drop"), and a
@@ -544,7 +744,9 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto"):
       - If a later opening within 20 s is a bigger arrival (2 dB more sub-bass than the stretch between, or 2 dB louder
         when that stretch was well under the plateau), it is the drop, and the stretch before it was its build-up
         (Nova Horizon, Sea of Glass) or, when it was a section of its own at drop level, a pre-drop: a soft drop
-        (Unwavering 0:39 before 0:50, "a pre drop (soft drop)").
+        (Unwavering 0:39 before 0:50, "a pre drop (soft drop)"). It starts where that arrival begins: at an opening up
+        to a second before it that brings 6 dB more of the sub-bass (Nova Horizon 2:20.08, not the louder hit after it
+        at 2:20.52; ARRIVAL_ONSET).
       - A breakdown inside the section ends the drop (5 s well under it, or the bass gone 3 s, or the sub-bass gone
         4 s: a build-up); the next opening after it starts a new one. An opening 12 s or more into a drop that is
         2 dB louder than the 9 s before it is a step up: a soft drop ("a soft drop at 2:03").
@@ -553,20 +755,32 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto"):
       - Main or soft. The song's first drop is main. A later one is main when it is bright (its highs within 2.7 dB
         of the song's bright level: of the owner's 40 later main drops the darkest is at -2.2, and a section with
         drums and bass that is darker than -3 is what they call a soft drop: Skyward 1:22, Feather Light 1:42) AND
-        it is a new arrival: at least 8 s of other music came before it, or it follows its own pre-drop, or it is
-        2.5 dB louder than the drop before it (Aetheric Horizon 1:23, back after 4 s and twice as big; a step up
-        that much louder likewise, Unbroken 1:42). The same drop back after a short break is soft. A short section
-        that runs straight into a bigger one is that one's pre-drop (a soft drop, if the sub-bass arrives with it)
-        or its build-up (nothing).
+        it is a new arrival: at least NEW_GAP (5) s of other music came before it (it was 8: Velvet Eclipse 1:19.7,
+        back after 5.6 s, is a main drop), or it follows its own pre-drop, or it is 2.5 dB louder than the drop
+        before it (Aetheric Horizon 1:23, back after 4 s and twice as big; a step up that much louder likewise,
+        Unbroken 1:42). The same drop back after a short break is soft. A short section that runs straight into a
+        bigger one is that one's pre-drop (a soft drop, if the sub-bass arrives with it) or its build-up (nothing).
+      - A dark return between the drops, which the sections above have no drop for, is a soft drop (soft_returns,
+        SOFT_RETURNS: Skyward 1:22, Feather Light 1:42, Beyond Gravity 1:26). The weakest of these rules: on the
+        held-out songs of tools/drop_score.py it found no soft drop and one that is none.
+    Every drop found comes with how sure the finder is (doubt; evidence): a review flag, not a probability.
+    2026-12-14, on the 37 songs found of the owner's 38 (FLAC files; tools/drop_score.py, the lists of config.toml and
+    the app's own): 72 of 76 main drops found, all 72 with their ring, 6 rings where the list has no main drop, 5 of
+    15 soft drops (13 predicted); the same at every frame rate.
     A drop's gesture is taken from its first onset: a kick a sixteenth before the beat with the bass already coming in
     is where it starts (Above the Clouds: "0:51.1 is perfect", 0.09 s before the beat).
 
     Known limits: which of two similar arrivals a listener calls the main drop is a matter of the tune, not of the
     levels (Weightless 0:41, a drop with no bass at all; Nova Horizon's second build-up measures like Gold to Silver's
     drop), so the owner's list, when there is one, is the truth:
-    pins: config.toml [drops], the song's whole list. A number is a main drop, "113.0 soft" a soft one. Each is put on
-    the hit at it (within 0.07 s; the owner reads a clock in tenths) or else on that very time, and runs to the end of
-    the loud section it is in, or to the first breakdown, and always ends before the next one."""
+    pins: config.toml [drops], the song's whole list. A number is a main drop, "113.0 soft" a soft one. Each starts at
+    that very time (placed by ear, snapped in the editor or typed to the millisecond: a saved time is the truth, no hit
+    near it is looked for), and runs to the end of the loud section it is in, or to the first breakdown, and always ends
+    before the next one. A pinned drop comes back as (start, end, main, its time in seconds).
+    trace: a list to append what was weighed to (tools/drop_score.py --trace): each candidate hit with its numbers and
+    why it was or was not an opening, each section's decisions, each drop with why it is main or soft.
+    evidence: a dict to fill with each drop found's (start frame -> (confidence, reason)) (doubt): ("check", "Two
+    possible starts"), or (None, None) when the finder is sure. Never for a list by ear."""
     n = len(pl)
     cs = np.concatenate([[0.0], np.cumsum(10 ** (pl / 10))])
     cu = np.concatenate([[0.0], np.cumsum(10 ** (sub / 10))])
@@ -598,14 +812,15 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto"):
     s60 = 10 * np.log10(np.convolve(10 ** (sub / 10), one, mode="same") + 1e-12)   # and over a second
     ca = np.concatenate([[0.0], np.cumsum(10 ** (air / 10))])
     Ab = np.percentile(np.convolve(air, one, mode="same"), 95)   # the song's bright level
-    G = _beat_grid(hits, fps) if isinstance(grid, str) else grid
+    G = beat_map(hits, fps) if isinstance(grid, str) else grid
+    beats = G if isinstance(G, Beats) else Beats(G or None)
 
     def bright(a, b):                                            # the highs of frames [a, b) against it, dB
         a, b = max(int(a), 0), min(int(b), n)
         return 10 * np.log10((ca[b] - ca[a]) / max(b - a, 1) + 1e-12) - Ab
 
     def onbeat(j):
-        return not G or abs(((j / fps - G[1] + G[2] / 2) % G[2]) - G[2] / 2) <= 0.045
+        return beats.on(j / fps, 0.045)
 
     strong = [(int(j), float(s), float(lo)) for j, s, _, lo in hits if s >= 0.7 and 2 * fps < j < n - 5 * fps]
     cache = {}
@@ -625,11 +840,32 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto"):
         bass = FB >= MB - 8.0 and MB >= -8.0
         arrives = SUBa - SUBb >= 5.0 or FB - BFb >= 8.0 or (max(A05, A1) - B1 >= 3.0 and A1 >= F4 - 3.0)
         ok = (br <= -12.0 or SUBa - SUBb >= 10.0) and F4 >= -5.0 and sub_in and bass and arrives
-        cache[j] = f = dict(ok=ok, F4=F4, B1=B1, SUBa=SUBa, SUBb=SUBb)
+        cache[j] = f = dict(ok=ok, F4=F4, B1=B1, SUBa=SUBa, SUBb=SUBb, br=br, A05=A05, A1=A1)
+        if trace is not None:
+            why = [r for r, bad in (("no breath before", not (br <= -12.0 or SUBa - SUBb >= 10.0)), ("not loud after", F4 < -5.0),
+                                    ("no sub-bass", not sub_in), ("no bass", not bass), ("nothing arrives", not arrives)) if bad]
+            _note(j, "candidate", dip=br, sub_in=SUBa - SUBb, loud=F4, step=max(A05, A1) - B1, bright=bright(j, j + 8 * fps),
+                  rise4=m(j, j + 4 * fps) - m(j - 4 * fps, j - fps // 4), sub4=ms(j, j + 4 * fps) - ms(j - 4 * fps, j - fps // 4),
+                  gap15=float(breath[max(j - 3 * fps // 2, 0):max(j - 1, 1)].min()), why=", ".join(why) or "an opening")
         return f
 
+    def _note(j, what, **kw):
+        """A line of the trace: the moment, what happened there, the numbers it was decided on."""
+        s = next((round(x, 2) for jj, x, _ in strong if jj == j), None)
+        d = beats.offset(j / fps)
+        kw = {k: v.item() if isinstance(v, np.generic) else v for k, v in kw.items()}
+        trace.append({"t": round(j / fps, 3), "what": what, "hit": s, "beat_ms": None if d is None else round(1000 * float(d)),
+                      **{k: (round(v, 1) if isinstance(v, float) else v) for k, v in kw.items()}})
+
     def openings(w0, w1):
+        if trace is not None:
+            for j, s, lo in strong:
+                if w0 <= j < w1 and not onbeat(j) and j not in noted:
+                    noted.add(j)
+                    _note(j, "candidate", why="off the beat")
         return [j for j, s, lo in strong if w0 <= j < w1 and onbeat(j) and F(j)["ok"]]
+
+    noted = set()
 
     def first_onset(j):
         for jj, s, lo in strong:
@@ -642,6 +878,12 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto"):
             if F(jj)["B1"] <= F(jj)["F4"] - 4.5 and F(jj)["SUBb"] <= -15.0:
                 j = jj
         return first_onset(j)
+
+    def arrival(jj):                                             # where the arrival jj is part of begins: an opening up to a
+        if not ARRIVAL_ONSET:                                    # second before it that brings far more of the sub-bass
+            return jj
+        here = F(jj)["SUBa"] - F(jj)["SUBb"]
+        return next((j2 for j2 in openings(jj - fps, jj) if F(j2)["SUBa"] - F(j2)["SUBb"] >= here + 6.0), jj)
 
     def lvl(x, y):
         return float(np.median(Lc[x:y]) - T) if y > x else -99.0
@@ -672,22 +914,17 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto"):
         return b - j >= 6 * fps and m(j, min(j + 8 * fps, b)) - T >= -2.5 and F(j)["SUBa"] - F(j)["SUBb"] >= 5.0
 
     if pins is not None:                                         # [] (placed in the app): this song has no drops
-        want = []
-        for x in pins:
-            t = float(str(x).lower().replace("soft", "").strip())
-            a = int(round(t * fps))
-            near = [(abs(int(j) - a), int(j)) for j, s, _, lo in hits if s >= 0.6 and abs(int(j) - a) <= 0.07 * fps]
-            want.append((min(near)[1] if near else a, "soft" not in str(x).lower()))
-        want.sort()
+        want = sorted((float(str(x).lower().replace("soft", "").strip()), "soft" not in str(x).lower()) for x in pins)
         out = []
-        for k, (a, main) in enumerate(want):
+        for k, (t, main) in enumerate(want):
+            a = frame_of(t, fps)
             if not 0 < a < n - 2 * fps:
                 continue
             inside = next((sb for sa, sb in secs if sa - 4 * fps <= a < sb), None)
-            nxt = want[k + 1][0] if k + 1 < len(want) else n
+            nxt = frame_of(want[k + 1][0], fps) if k + 1 < len(want) else n
             b = min(inside if inside is not None else a + 60 * fps, nxt - fps, n)
-            b = breakdown(a, b) or b
-            out.append((a, min(max(b, a + 4 * fps), max(nxt - fps // 4, a + fps), n), main))
+            b = (breakdown(a, b) if b > a + 8 * fps else None) or b       # (a breakdown is looked for from 8 s in)
+            out.append((a, min(max(b, a + 4 * fps), max(nxt - fps // 4, a + fps), n), main, t))
         return out
 
     found, todo = [], [(a, b, "edge") for a, b in secs]          # found: (start, end, kind)
@@ -702,13 +939,18 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto"):
                 c = openings(j + fps, min(j + 32 * fps, b - 6 * fps))
             if c:
                 j, kind = settle(c[0]), "open"
+            if trace is not None:
+                _note(j, "section", edge=a / fps, kind=kind, why="its first opening" if c else "no opening near its edge")
             moved = True
             while moved:                                         # the real drop may come later: after a pre-drop or a loud build-up
                 moved = False
                 for jj in openings(j + 3 * fps, min(j + 20 * fps, b - 6 * fps)):
                     if gain(j, jj):
+                        jj = arrival(jj)                         # not a louder hit after the arrival: where it began
                         if kind == "open" and real(j, jj - fps // 2):
                             found.append((j, jj - fps // 2, "pre"))
+                        if trace is not None:
+                            _note(jj, "moved", before=j / fps, why="a bigger arrival" + (" after a pre-drop" if kind == "open" and real(j, jj - fps // 2) else ""))
                         j, kind, moved = settle(jj), "open", True
                         break
         e = breakdown(j, b)
@@ -716,9 +958,13 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto"):
                    and m(jj, jj + 8 * fps) - m(jj - 9 * fps, jj - fps) >= 2.0), None)
         if up is not None:                                       # the drop steps up ("UP": by so much that it is a drop of its own)
             todo.insert(0, (settle(up), b, "UP" if m(up, up + 8 * fps) - m(up - 9 * fps, up - fps) >= 2.5 else "up"))
+            if trace is not None:
+                _note(up, "step up", by=m(up, up + 8 * fps) - m(up - 9 * fps, up - fps))
             b = up - fps // 2
         elif e is not None:                                      # it runs through a breakdown: the next drop starts after it
             nxt = openings(e, b - 8 * fps)
+            if trace is not None:
+                _note(e, "breakdown", next=None if not nxt else nxt[0] / fps)
             if nxt:
                 todo.insert(0, (settle(nxt[0]), b, "open"))
             b = e
@@ -743,30 +989,110 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto"):
             if e - j >= 8 * fps:
                 found.append((j, e, "scan"))
                 spans = sorted((a, b) for a, b, _ in found)
+                if trace is not None:
+                    _note(j, "section", kind="scan", why="an arrival the energy curve has no section for")
+    def soft_returns(found):
+        """Dark returns the sections above found no drop for ("a section with drums and bass that is darker than -3 is
+        what they call a soft drop"): an opening 6 s or more from every drop (and not inside one) whose next 8 s are dark
+        (4.5 dB under the song's bright level) and loud (within 3.5 dB of its plateau), and up on the bars before it
+        (1 dB louder over the next 4 s and 8 s, 2 dB more sub-bass): sustained, not a fill. A return: the music went on
+        through the break (its dip stays above -24 dB); a dark start out of near silence is a new section, which the
+        owner hears as a main drop as often as no drop at all, and is left alone. The first of a run; it runs to the next
+        breakdown or drop, 30 s at most."""
+        out = []
+        for j in openings(20 * fps, n - 12 * fps):
+            if any(a - 6 * fps <= j <= b for a, b, _ in found + out) or F(j)["br"] <= -24.0:
+                continue
+            before = (j - 4 * fps, j - fps // 4)
+            if bright(j, j + 8 * fps) > -4.5 or F(j)["F4"] < -3.5:
+                continue
+            if m(j, j + 4 * fps) - m(*before) < 1.0 or m(j, j + 8 * fps) - m(*before) < 1.0 or ms(j, j + 4 * fps) - ms(*before) < 2.0:
+                continue
+            lim = min(min([a for a, _, _ in found if a > j], default=n) - fps, j + 30 * fps, n)
+            e = breakdown(j, lim) or lim
+            if e - j >= 6 * fps:
+                out.append((j, e, "soft"))
+                if trace is not None:
+                    _note(j, "section", kind="soft", why="a dark return, rising over the bars before it")
+        return out
+
+    def doubt(a, kind, main, flip=None, gap=None):
+        """How sure the finder is of the drop it starts at a, from what it was found on: (None, None) when it is sure, else
+        ("check", why). When and whether are weighed apart. Its start: another opening within 3 s before or a second
+        after with a sub-bass arrival nearly as big; a start that only just passed as an opening; no clear beat there.
+        Its kind: a dark return (soft or nothing); a pre-drop, or a section starting within 4 s of the drop before
+        (the same drop back, a step up: of these the owner's list keeps fewer than half as the finder has them); flip,
+        how far its main/soft decision is from going the other way, in each rule's own margin (0.7 dB of brightness,
+        1.5 s of break, 0.7 dB of level)."""
+        if kind == "soft":
+            return "check", "Soft drop or none"
+        f = F(a)
+        here = f["SUBa"] - f["SUBb"]
+        if any(abs(jj - a) > fps // 6 and F(jj)["SUBa"] - F(jj)["SUBb"] >= here - 6.0 for jj in openings(a - 3 * fps, a + fps + 1)):
+            return "check", "Two possible starts"
+        if kind == "pre":
+            return "check", "Runs into the next drop"
+        if gap is not None and gap < 4.0:
+            return "check", "Right after another drop"
+        if flip is not None and flip < 1.0:
+            return "check", "Main and soft are close"
+        if not f["ok"] or f["F4"] < -4.0:
+            return "check", "A weak arrival"
+        if beats.offset(a / fps) is None:
+            return "check", "No clear beat"
+        return None, None
+
+    if SOFT_RETURNS:
+        found += soft_returns(found)
     found.sort()
     out, end, prev, plv, first = [], None, None, None, True
     for i, (a, b, kind) in enumerate(found):
-        nx = found[i + 1] if i + 1 < len(found) else None
+        if kind == "soft":                                       # a dark return between the drops: no ring, and it changes
+            if trace is not None:                                # nothing of how the others are told apart
+                _note(a, "drop", kind=kind, main=False, seconds=(b - a) / fps, bright=bright(a, min(a + 8 * fps, b)),
+                      why="a dark return, rising over the bars before it")
+            if evidence is not None:
+                evidence[a] = doubt(a, kind, False)
+            out.append((a, b, False))
+            continue
+        nx = next((x for x in found[i + 1:] if x[2] != "soft"), None)
         if kind not in ("pre", "up", "UP") and nx is not None and nx[2] not in ("pre", "up", "UP") and nx[0] - b < 6 * fps:
             dl, dsb = lvl(nx[0], nx[1]) - lvl(a, b), ms(nx[0], nx[1]) - ms(a, b)
             if (b - a < 30 * fps and dl >= 1.5) or (b - a < 20 * fps and dsb >= 1.0 and dl + dsb >= 2.0):
                 if not (kind == "open" and real(a, b)):
+                    if trace is not None:
+                        _note(a, "dropped", kind=kind, seconds=(b - a) / fps, why="the build-up of the drop after it")
                     continue                                     # a build-up
                 kind = "pre"                                     # a section that runs straight into a bigger one is its pre-drop
         if a < 20 * fps and lvl(a, b) < -1.0 and kind != "pre":  # the intro is not a drop, unless it is as loud as one
+            if trace is not None:
+                _note(a, "dropped", kind=kind, seconds=(b - a) / fps, level=lvl(a, b), why="the intro")
             continue
         lv = lvl(a, b)
-        main = kind not in ("pre", "up") and (first or (bright(a, min(a + 8 * fps, b)) >= -2.7 and (
-            a - end >= 8 * fps or prev == "pre" or kind == "UP" or lv >= plv + 2.5)))
+        br8 = bright(a, min(a + 8 * fps, b))
+        main = kind not in ("pre", "up") and (first or (br8 >= -2.7 and (
+            a - end >= NEW_GAP * fps or prev == "pre" or kind == "UP" or lv >= plv + 2.5)))
+        if trace is not None:
+            why = ("a pre-drop" if kind == "pre" else "a step up" if kind == "up" else "the first drop" if first else
+                   "too dark" if br8 < -2.7 else "a new arrival" if main else "back after a short break, no louder")
+            _note(a, "drop", kind=kind, main=main, seconds=(b - a) / fps, level=lv, bright=br8,
+                  gap=None if end is None else (a - end) / fps, why=why)
+        if evidence is not None:
+            flip = None
+            if kind not in ("pre", "up") and not first:          # main/soft by brightness AND a new arrival: how near a flip
+                mb = (br8 + 2.7) / 0.7
+                ma = max(((a - end) / fps - NEW_GAP) / 1.5, (lv - plv - 2.5) / 0.7, 9.0 if prev == "pre" or kind == "UP" else -9.0)
+                flip = min(mb, ma) if main else max(0.0, -mb) + max(0.0, -ma)
+            evidence[a] = doubt(a, kind, main, flip, None if end is None else (a - end) / fps)
         out.append((a, b, main))
         end, prev, plv, first = b, kind, lv, first and not main
     return out
 
 
 def _impulse(n, peaks, amp, fps, tau):
-    """Instant-attack, exponential-decay envelope that peaks on the onset frame."""
+    """Instant-attack, exponential-decay envelope that peaks on the onset frame. Two onsets on one frame: the stronger."""
     imp = np.zeros(n, np.float32)
-    imp[peaks] = amp
+    np.maximum.at(imp, np.asarray(peaks, np.int64), np.asarray(amp, np.float32))
     k, v, out = np.exp(-1 / (fps * tau)), 0.0, np.empty(n, np.float32)
     for i in range(n):
         v = max(v * k, imp[i])
@@ -834,27 +1160,29 @@ def analyze_pcm(pcm: np.ndarray, fps: int = 60, trim: bool = True, drops_at=None
     """trim: end the video 2 s after the last audible sound instead of at the end of the file.
     find_drops: False = the song has no drops at all: no ring, no flash, no build (config.toml [timing] drops).
     drops_at: the song's drops by ear (config.toml [drops]): the whole list, see _drops_from.
-    In two parts: listen() (everything the drops do not change: nearly all the work) and with_drops()."""
-    return with_drops(listen(pcm, fps, trim), drops_at, find_drops)
+    In three parts: listen() (everything the drops do not change: nearly all the work, at RATE), drop_part() (the drops
+    on it) and project() (both on the video's frames)."""
+    return with_drops(listen(pcm, trim), drops_at, find_drops, fps=fps)
 
 
-def listen(pcm: np.ndarray, fps: int = 60, trim: bool = True) -> Heard:
-    """analyze_pcm but for the drops: everything that does not depend on the song's drop list (Heard)."""
-    assert SR % fps == 0, "fps must divide 48000 (24, 25, 30, 50, 60)"
-    hop, mono = SR // fps, pcm.mean(1)
+def listen(pcm: np.ndarray, trim: bool = True) -> Heard:
+    """analyze_pcm but for the drops and the video's frame rate: everything that does not depend on the song's drop list
+    (Heard), at RATE."""
+    hop, mono = HOP, pcm.mean(1)
     n = int(np.ceil(len(mono) / hop))
     # The drum hits for the picture (the longest part), the short window's spectrum and the low-passed signal for the
     # oscilloscope need nothing of the long window's: they are worked out on threads of their own meanwhile.
     with ThreadPoolExecutor(max_workers=3) as pool:
-        beat_job = pool.submit(_hits, mono, fps)
+        beat_job = pool.submit(_hits, mono)
         short_job = pool.submit(_stft, mono, 2048, hop, n)
         lp_job = pool.submit(np.convolve, mono, np.ones(96, np.float32) / 96, "same")
-        return _listened(pcm, fps, trim, hop, mono, n, short_job, beat_job, lp_job)
+        return _listened(pcm, trim, hop, mono, n, short_job, beat_job, lp_job)
 
 
-def _listened(pcm, fps, trim, hop, mono, n, short_job, beat_job, lp_job) -> Heard:
+def _listened(pcm, trim, hop, mono, n, short_job, beat_job, lp_job) -> Heard:
     """listen()'s work, the short window's spectrum, the picture's drum hits and the low-passed signal coming from
     short_job, beat_job and lp_job."""
+    fps = RATE
     # --- long window: spectrum picture and band levels ------------------------------------
     NF = 4096
     pw = _stft(mono, NF, hop, n) ** 2
@@ -882,14 +1210,10 @@ def _listened(pcm, fps, trim, hop, mono, n, short_job, beat_job, lp_job) -> Hear
     ms = short_job.result()                                       # _stft(mono, NS, hop, n)
     fs = np.fft.rfftfreq(NS, 1 / SR)
     scale = np.percentile(ms, 99.9) + 1e-9
-    kp, ka, ko = _onsets(ms, fs, 30, 150, fps, scale)
+    _, _, ko = _onsets(ms, fs, 30, 150, fps, scale)
     hp, ha, ho = _onsets(ms, fs, 2000, 10000, fps, scale)
     hits = _drums(ms, fs, fps, scale)                             # for the drop finder
-    beat = beat_job.result()                                      # _hits(mono, fps): for the picture
-    beat = beat[beat[:, 0] < n]
-    bf = beat[:, 0].astype(int)
-    ba = np.clip((beat[:, 1] - 0.40) / 0.50, 0.0, 1.0)
-    ba = (ba * ba * (3.0 - 2.0 * ba)).astype(np.float32)          # what each is worth as a kick: gl.hit_table's ramp
+    beat = beat_job.result()                                      # _hits(mono): for the picture, in FINE frames
 
     # --- intensity, flow, structure ------------------------------------------------------
     # Loudness alone cannot tell a bass-heavy verse from a drop; how hard the drums hit can.
@@ -911,38 +1235,101 @@ def _listened(pcm, fps, trim, hop, mono, n, short_job, beat_job, lp_job) -> Hear
         "high": _env(high_raw, fps, 0.010, 0.18),
         "level": _env(level_raw, fps, 0.020, 0.30),
         "energy": e_slow,
-        "kick": _impulse(n, bf, ba, fps, 0.18),
-        "hit": _impulse(n, hp, ha, fps, 0.12),
-        "kick_acc": _acc(n, bf, ba, fps),
-        "hit_acc": _acc(n, hp, ha, fps),
         # never multiply time by a reactive value (it jumps backwards); integrate a speed instead
         "flow": np.cumsum((0.4 + 1.2 * _gauss(e_fast, 0.25 * fps)) / fps).astype(np.float32),
         "loud": _loudness(pw, freqs, fps),
     }
     s = {k: np.ascontiguousarray(v[:n_out], np.float32) for k, v in s.items()}
+    onsets = np.stack([hp, ha], 1).astype(np.float32).reshape(-1, 2)
 
     pad = 4096
     lp = lp_job.result()                                          # np.convolve(mono, np.ones(96, np.float32) / 96, "same")
     return Heard(
-        fps=fps, n=n, n_out=n_out, spec=spec[:n_out].astype(np.float32), s=s,
-        hits=np.ascontiguousarray(beat[beat[:, 0] < n_out]), secs=secs, drums=hits, curves=_drop_curves(pw, freqs),
+        n=n, n_out=n_out, spec=spec[:n_out].astype(np.float32), s=s,
+        hits=np.ascontiguousarray(beat[frames_of(beat[:, 0] / FINE, RATE) < n_out]), onsets=onsets[onsets[:, 0] < n_out],
+        secs=secs, drums=hits, curves=_drop_curves(pw, freqs),
         _pcm=np.pad(pcm, ((pad, pad + hop), (0, 0))), _lp=np.pad(lp, (pad, pad + hop)),
         _peak=float(np.percentile(np.abs(pcm), 99.9) * 1.1 + 1e-9),
     )
 
 
-def drop_part(h: Heard, drops_at=None, find_drops: bool = True) -> dict:
-    """The song's drops on what listen() heard, as Features has them: {"drops", "rings", and DROP_SCALARS' curves}.
-    drops_at and find_drops as analyze_pcm takes them."""
-    fps, n, n_out = h.fps, h.n, h.n_out
-    found = _drops_from(h.secs, h.drums, *h.curves, fps, pins=drops_at) if find_drops else []   # a drop starts on its hit, to the frame
-    found = [(a, min(b, n_out), main) for a, b, main in found if a < n_out - 2 * fps]
-    drops = [(a, b) for a, b, _ in found]
+def drop_part(h: Heard, drops_at=None, find_drops: bool = True, trace=None) -> dict:
+    """The song's drops on what listen() heard: {"drops": [(start, end)], "rings": [start of each main drop], "events":
+    [(start, end, main)]}, in seconds. A drop the finder found starts at its tick, to the millisecond (what the editor
+    shows, and saves back when it is kept); a drop from the list at its own time (_drops_from). project() puts them on a
+    video's frames. drops_at and find_drops as analyze_pcm takes them; trace as _drops_from takes it."""
+    n_out = h.n_out
+    evidence = {} if drops_at is None else None                  # how sure the finder is: of its own drops only
+    found = _drops_from(h.secs, h.drums, *h.curves, RATE, pins=drops_at, trace=trace, evidence=evidence) if find_drops else []
+    events, sure = [], []
+    for d in found:
+        a, b, main = d[:3]
+        if a >= n_out - 2 * RATE:                                # in the 2 s after the music: no drop (api: refused there)
+            continue
+        start = d[3] if len(d) > 3 else round(a / RATE, 3)
+        events.append((float(start), float(round(min(b, n_out) / RATE, 3)), bool(main)))
+        if evidence is not None:
+            confidence, reason = evidence.get(a, (None, None))
+            sure.append({"t": float(start), "main": bool(main), "confidence": confidence or "strong", "reason": reason})
+    part = {"drops": [(a, b) for a, b, _ in events], "rings": [a for a, _, main in events if main], "events": events}
+    if evidence is not None:
+        part["found"] = sure                                     # [{"t", "main", "confidence": "strong" | "check", "reason"}]
+    return part
+
+
+def last_start(h: Heard) -> float:
+    """The latest moment a drop can start (seconds): drop_part keeps none in the last 2 s of what is rendered."""
+    return round((h.n_out - 2 * RATE - 1) / RATE, 3)
+
+
+def with_drops(h: Heard, drops_at=None, find_drops: bool = True, part: dict | None = None, fps: int = RATE) -> Features:
+    """Features at fps: what listen() heard, with the drops (drop_part(h, drops_at, find_drops), or `part` when it is at
+    hand)."""
+    part = drop_part(h, drops_at, find_drops) if part is None else part
+    return project(h, part, fps)
+
+
+def _sample(x: np.ndarray, fps: int, n: int) -> np.ndarray:
+    """A curve at RATE read at the moments of a video's n frames (linear between two ticks; on a tick, the tick's)."""
+    if fps == RATE:
+        return x[:n]
+    pos = np.minimum(np.arange(n) * (RATE / fps), len(x) - 1)
+    return np.interp(pos, np.arange(len(x)), x).astype(np.float32)
+
+
+def events_on(events, fps: int, n: int) -> list:
+    """Drops in seconds [(start, end, main)] on a video's frames: [(start frame, end frame, main)], each start and end
+    on its nearest frame (frame_of). Two that land on one frame are one drop, main when either is."""
+    out = []
+    for start, end, main in sorted(events):
+        a = frame_of(start, fps)
+        if a >= n:
+            continue
+        b = min(max(frame_of(end, fps), a + 1), n)
+        if out and out[-1][0] == a:
+            out[-1] = (a, max(out[-1][1], b), out[-1][2] or bool(main))
+        else:
+            out.append((a, b, bool(main)))
+    return out
+
+
+def events_of(f) -> list:
+    """f's drops on its frames: Features.events, or worked out from its drops and rings (seconds) when it has none."""
+    ev = getattr(f, "events", None)
+    if ev:
+        return ev
+    rings = getattr(f, "rings", [])
+    return events_on([(a, b, any(abs(a - r) < 1e-3 for r in rings)) for a, b in getattr(f, "drops", [])], f.fps, getattr(f, "n", 1 << 40))
+
+
+def _drop_scalars(events, fps: int, n: int) -> dict:
+    """DROP_SCALARS on a video's frames, from the drops on them (events_on): drop (in 0.06 s, out 1.2 s), build (up to 8 s
+    before a drop) and impact (1 on a drop's first frame)."""
     mask = np.zeros(n, np.float32)
     build = np.zeros(n, np.float32)
     impact = np.zeros(n, np.float32)
     prev_end = 0
-    for a, b in drops:
+    for a, b, _ in events:
         mask[a:b] = 1.0
         m = min(int(8 * fps), a - prev_end)
         if m > fps:
@@ -950,17 +1337,31 @@ def drop_part(h: Heard, drops_at=None, find_drops: bool = True) -> dict:
         t = np.arange(n - a) / fps
         impact[a:] = np.maximum(impact[a:], np.exp(-t / 0.5))
         prev_end = b
-    s = {"drop": _env(mask, fps, 0.06, 1.2), "build": build, "impact": impact}
-    return {"drops": [(float(round(a / fps, 3)), float(round(b / fps, 3))) for a, b in drops],
-            "rings": [float(round(a / fps, 3)) for a, _, main in found if main],
-            **{k: np.ascontiguousarray(v[:n_out], np.float32) for k, v in s.items()}}
+    return {"drop": _env(mask, fps, 0.06, 1.2), "build": build, "impact": impact}
 
 
-def with_drops(h: Heard, drops_at=None, find_drops: bool = True, part: dict | None = None) -> Features:
-    """Features: what listen() heard, with the drops (drop_part(h, drops_at, find_drops), or `part` when it is at hand)."""
-    part = drop_part(h, drops_at, find_drops) if part is None else part
-    return Features(fps=h.fps, n=h.n_out, duration=h.n_out / h.fps, spec=h.spec, s={k: h.s[k] if k in h.s else part[k] for k in SCALARS},
-                    drops=part["drops"], rings=part["rings"], hits=h.hits, _pcm=h._pcm, _lp=h._lp, _peak=h._peak)
+def project(h: Heard, part: dict, fps: int) -> Features:
+    """What listen() heard and drop_part() found, on the frames of a video at fps (the module's docstring): the continuous
+    curves read at each frame's moment, every event (a drum hit, an onset, a drop and its end) put on its nearest frame
+    once, and the envelopes built on those frames. The spectrum stays at RATE (spec_slab reads it in seconds)."""
+    assert SR % fps == 0, "fps must divide 48000 (24, 25, 30, 50, 60)"
+    n = h.n_out if fps == RATE else max(1, frame_of(h.n_out / RATE, fps))
+    s = {k: _sample(h.s[k], fps, n) for k in CONTINUOUS}
+    kf = frames_of(h.hits[:, 0] / FINE, fps)
+    hits = np.ascontiguousarray(h.hits[kf < n])
+    kf = kf[kf < n]
+    hits[:, 0] = kf
+    ba = np.clip((hits[:, 1] - 0.40) / 0.50, 0.0, 1.0)
+    ba = (ba * ba * (3.0 - 2.0 * ba)).astype(np.float32)          # what each is worth as a kick: gl.hit_table's ramp
+    hf = frames_of(h.onsets[:, 0] / RATE, fps)
+    hf, ha = hf[hf < n], h.onsets[hf < n, 1]
+    s.update(kick=_impulse(n, kf, ba, fps, 0.18), hit=_impulse(n, hf, ha, fps, 0.12), kick_acc=_acc(n, kf, ba, fps),
+             hit_acc=_acc(n, hf, ha, fps))
+    events = events_on(part["events"], fps, n)
+    s.update(_drop_scalars(events, fps, n))
+    return Features(fps=fps, n=n, duration=n / fps, spec=h.spec, s={k: np.ascontiguousarray(s[k], np.float32) for k in SCALARS},
+                    drops=list(part["drops"]), rings=list(part["rings"]), hits=hits, _pcm=h._pcm, _lp=h._lp, _peak=h._peak,
+                    events=events, beats=picture_beats(h), _heard=h, _part=part)
 
 
 def analyze(path: str, fps: int = 60, trim: bool = True, drops_at=None, find_drops: bool = True) -> Features:
@@ -973,18 +1374,19 @@ def drop_mix(f: Features, share: float = 0.35, min_len: float = 12.0) -> np.ndar
     Showcases the opening of each drop instead of the whole of it, so the main scene keeps at
     least 1 - share of the screen time: the drop scene stays a reward, not the new normal.
     Cuts in within ~4 frames (the impact flash hides the cut), eases back out over ~2.5 s.
+    On the drops' own frames (events_of), as every other drop effect.
     """
     mask = np.zeros(f.n, np.float32)
-    if not f.drops:
+    events = events_of(f)
+    if not events:
         return mask
-    budget = max(min_len, share * f.duration / len(f.drops))
-    for a, b in f.drops:
-        end = b if (b - a) - budget < 6.0 else a + budget        # don't leave a stub of main scene
-        j = int(end * f.fps)
-        if end < b:                                              # leave on a strong hit, not between beats
+    budget = max(min_len, share * f.duration / len(events))
+    for a, b, _ in events:
+        j = b if (b - a) / f.fps - budget < 6.0 else a + frame_of(budget, f.fps)   # don't leave a stub of main scene
+        if j < b:                                                # leave on a strong hit, not between beats
             w = f.s["kick"][max(0, j - f.fps // 3):j + f.fps // 3]
             j = max(0, j - f.fps // 3) + int(np.argmax(w))
-        mask[int(a * f.fps):j] = 1.0
+        mask[a:j] = 1.0
     return _env(mask, f.fps, 0.03, 0.8)
 
 
@@ -995,7 +1397,7 @@ def debug_image(f: Features, out_png: str, title: str = "") -> None:
     from PIL import Image, ImageDraw
     Wd, Hs, Hc = 1600, 256, 110
     cols = np.linspace(0, f.n - 1, Wd).astype(int)
-    sp = f.spec[cols].T[::-1]
+    sp = f.spec[np.linspace(0, len(f.spec) - 1, Wd).astype(int)].T[::-1]      # the spectrum is at RATE
     sp = np.repeat(sp, Hs // N_BANDS, axis=0)
     rgb = np.stack([sp ** 0.7 * 255, sp ** 1.6 * 255, 60 + sp ** 0.5 * 150], -1).astype(np.uint8)
     img = Image.new("RGB", (Wd, Hs + Hc * 3 + 20), (12, 12, 16))
@@ -1055,6 +1457,18 @@ def selftest() -> None:
     assert np.all(np.diff(f.s["flow"]) > 0)
     mix = drop_mix(f)
     assert mix[int(19 * fps)] == 0 and mix[int(21 * fps)] > 0.99 and mix[-1] < 0.05
+
+    # One timeline for every frame rate: the nearest frame, halfway on the later one, from the moment itself.
+    assert [frame_of(t, 60) for t in (2.5 / 60, 50.025, 64.05, 144.867, 0.0)] == [3, 3002, 3843, 8692, 0]
+    assert frame_of(8693 / 60, 30) == 4347 and frame_of(8692 / 60, 30) == 4346
+    h = f._heard
+    f30 = with_drops(h, part=f._part, fps=30)
+    assert f30.drops == f.drops and f30.rings == f.rings and f30.n == frame_of(h.n_out / RATE, 30), (f30.drops, f.drops)
+    for (a, b, main), (s, e) in zip(f30.events, f30.drops):
+        assert abs(a / 30 - s) <= 0.5 / 30 + 1e-9 and abs(b / 30 - e) <= 0.5 / 30 + 1e-9 and f30.s["impact"][a] == 1.0, (a, b, s, e)
+    assert np.array_equal(f30.hits[:, 0], frames_of(h.hits[:, 0] / FINE, 30)[: len(f30.hits)])
+    assert all(np.array_equal(f30.s[k], f.s[k][::2][: f30.n]) for k in CONTINUOUS), "a 30 fps frame reads the 60 Hz curve at its moment"
+    assert np.array_equal(f30.spec_slab(500), f.spec_slab(1000)), "the spectrum's history is in seconds"
     print("analyze selftest OK:", f"{len(peaks)} kicks, drop {f.drops[0]}, duration {f.duration:.2f}s")
 
 

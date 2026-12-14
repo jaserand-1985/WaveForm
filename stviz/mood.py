@@ -14,7 +14,7 @@ import math
 
 import numpy as np
 
-from .analyze import SR, Features
+from .analyze import RATE, SR, Features
 from .cover import oklab
 
 # Mean and spread of each measure over the 38 songs of December 2026, and the spread of the two
@@ -48,7 +48,9 @@ def _tone(f: Features) -> float:
 
 
 def measure(f: Features, cover_img) -> dict:
-    """The raw measures behind place(), kept in the sidecar so _REF can be re-tuned later."""
+    """The raw measures behind place(), kept in the sidecar so _REF can be re-tuned later. Measured on the analysis' own
+    60 frames a second whatever the video's (Features.at): a draft's song has the mood its upload has."""
+    f = f.at(RATE) if hasattr(f, "at") else f
     px = np.asarray(cover_img.convert("RGB").resize((96, 96)), np.float64).reshape(-1, 3) / 255
     return {"kick": _per_second(f.s["kick"], f.fps), "hit": _per_second(f.s["hit"], f.fps),
             "drops": sum(b - a for a, b in f.drops) / f.duration, "energy": float(f.s["energy"].mean()),
