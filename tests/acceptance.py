@@ -337,6 +337,13 @@ def test_selection():
         assert m == {"Own": "Own.mp4", "Again": "Again (Opal 2).mp4", "Unseen (Halloween Edition)": "Unseen (Halloween Edition) (Nebula).mp4",
                      "Case Only": "case only.mp4"}, m
 
+    # A soft drop is found on its own first frame, whichever way its start (seconds, 3 decimals) was rounded: 144.867
+    # is frame 8692 (144.8667 s), and its first frame went unsoftened, a full white flash (the owner: "extra flashy").
+    from types import SimpleNamespace
+    G = importlib.import_module("stviz.gl")
+    f = SimpleNamespace(fps=60, drops=[(130.3, 143.867), (144.867, 157.817), (160.0, 170.0)], rings=[160.0])
+    assert [G.soft_drop_start(f, i) for i in (7817, 7818, 8691, 8692, 9599, 9600)] == [None, 7818, 7818, 8692, 8692, None]
+
 
 # ------------------------------------------------------------------ 5b. the channel's own look
 

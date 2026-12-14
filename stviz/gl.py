@@ -194,14 +194,16 @@ DIP = 0.15                                                # the badge's wind-up 
 DIP_LEAD = 0.07                                           # ... eased in over this long before the kick (dip_at)
 
 
-def soft_drop_start(f: Features, t: float) -> float | None:
-    """The start (seconds) of the drop that began last at or before t when it is a soft one (no ring: not one of
-    Features.rings); None when it is a main drop, or before the first drop."""
-    starts = [a for a, _ in getattr(f, "drops", []) if a <= t + 1e-6]
+def soft_drop_start(f: Features, i: int) -> int | None:
+    """The first frame of the drop that began last at or before frame i when it is a soft one (no ring: not one of
+    Features.rings); None when it is a main drop, or before the first drop. In frames: a drop's start is kept in seconds
+    to 3 decimals, and one rounded up (2:24.867 is frame 8692, 144.8667 s) came after its own first frame, which then
+    flashed in full (the owner, of a soft drop added to Unseen (Halloween Edition): "extra flashy")."""
+    starts = [a for a, _ in getattr(f, "drops", []) if round(a * f.fps) <= i]
     if not starts:
         return None
     a = max(starts)
-    return None if any(abs(a - r) < 1e-3 for r in getattr(f, "rings", [])) else a
+    return None if any(abs(a - r) < 1e-3 for r in getattr(f, "rings", [])) else round(a * f.fps)
 
 
 def ring_drops(f: Features) -> list:
@@ -589,10 +591,10 @@ class Engine:
         # where a drop lands in one frame. Nebula (the owner: its soft drop's flash "should be more soft/gradual", "only
         # for nebula"). A main drop lands as it always did.
         rise = float(a.meta.get("soft_rise", 0.0))
-        start = soft_drop_start(f, i / f.fps) if rise > 0.0 else None
-        if start is not None and i / f.fps - start < rise:
-            g = float(_smooth((i / f.fps - start) / rise))
-            pre = lambda k: float(f.s[k][max(int(round(start * f.fps)) - 1, 0)])   # the frame before the drop: from
+        fa = soft_drop_start(f, i) if rise > 0.0 else None
+        if fa is not None and (i - fa) / f.fps < rise:
+            g = float(_smooth((i - fa) / f.fps / rise))
+            pre = lambda k: float(f.s[k][max(fa - 1, 0)])                       # the frame before the drop: from
             for k in ("impact", "drop"):                                         # there, not from 0 (a drop just ended
                 u[k] = pre(k) + g * (u[k] - pre(k))                              # still glows: no dip before the swell)
             u["build"] = max(u["build"], (1.0 - g) * pre("build"))

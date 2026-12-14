@@ -53,6 +53,11 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   zoom on kicks; Cubes has 0. The drop's zoom (`punch_impact`) is unchanged. Its speed on a kick was up to 2.7x its
   median, now 1.3x (the flow's own). `qa` on Break The Sky passes (flash 2, jump 11.9, drop/x 1.49).
 
+- 0.1.0.59: a soft drop the owner added to Unseen (Halloween Edition) at 2:24.9 was "extra flashy": its first frame went
+  32 to 66 and back (their render, measured), the ease only starting a frame later. A drop's start is kept in seconds to
+  3 decimals; 144.867 is frame 8692 (144.8667 s), so `soft_drop_start` (seconds then) did not count it on its own first
+  frame, and that frame had the full flash. Now in frames (`round(a * fps) <= i`); acceptance `test_selection` checks a
+  start rounded each way. The drop re-measured: 41 to 56 over 10 frames, no spike.
 - 0.1.0.58: Nebula's soft drops come in gradually (the owner: its soft drop's flash "should be more soft/gradual"; on my
   offer of every look's soft drops, "only for nebula"). Measured on Skyward's soft drop (82.33 s): luma 19 to 64 in one
   frame, the engine's flash (`u_flash`, impact^6: exposure x2.5) about 25 of it, the drop light (`u_drop` in 0.06 s,

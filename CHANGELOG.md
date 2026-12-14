@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0.59
+
+- Nebula: some soft drops still flashed in full for one frame before coming in gradually: those whose start, kept in seconds, fell a hair after their own first frame (Unseen (Halloween Edition) at 2:24.9). Every soft drop now comes in gradually from its first frame.
+
 ## 0.1.0.58
 
 - Nebula: a soft drop comes in gradually. Its light and a smaller flash come up over about a sixth of a second, where it all landed in one frame (on Skyward's soft drop the picture went three times as bright from one frame to the next). Main drops land as before, with their ring and full flash. Only Nebula.
