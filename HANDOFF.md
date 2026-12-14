@@ -54,9 +54,13 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   bass at all); false rings at Feather Light 2:09.0, Skyward 1:36.1, Weightless 0:54.9 and 1:24.0 (soft), Before We
   Fall 1:32.4 (soft); soft drops missed at Unseen (Halloween Edition) (all five), Unstoppable 1:23.3, Unanswered
   1:53.0, Where the Sky Breaks 2:13.8; false soft drops at Aetheric Horizon, Before We Fall, Break The Sky, Cosmic,
-  Gold to Silver, Shadow & Light, The Infinite Inside, Weightless.
-- Checks: selftest, acceptance (new: 5c timing, 5d beat), api_test, cargo test (94), `qa` Default v4 and Nebula on
-  Break The Sky, Sea of Glass, Unseen (Halloween Edition) (flash <= 1.0); the 64.050 s test on Deep Territory in a
+  Gold to Silver, Shadow & Light, The Infinite Inside, Weightless. Lost against the old Draft only: Unseen (Halloween
+  Edition)'s soft 2:10.3, which its 30 fps sectioning found by chance (the 60 fps analysis never did; the owner's list
+  has it). Every new ring was reviewed (all on a main mark), and the plan's regression rows were checked one by one:
+  `docs/AUDIO_TIMING_PLAN.md`, "Results".
+- Checks: selftest, acceptance (new: 5c timing, 5d beat), api_test, cargo test (94), `qa` of every look the app offers
+  (17) on Break The Sky, Sea of Glass, Unseen (Halloween Edition) with the owner's list (all inside the limits: worst
+  2.0 flashes a second, Cubes; Default v4 and Nebula at most 1.0); the 64.050 s test on Deep Territory in a
   scratch profile (saved, reopened, frame 3843, ring on it); the badge's kicks at 56.80 and 72.65 s on Unseen (Halloween
   Edition) are there at 60 and 30 fps. Screenshot: `previews\drops_confidence.png`.
 
