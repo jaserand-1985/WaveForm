@@ -1218,7 +1218,9 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace
             if evidence is not None:
                 evidence[cut] = ("check", "A lift inside a drop: soft or none")
             if trace is not None:
-                _note(cut, "drop", kind="lift", main=False, seconds=(b - cut) / fps, why="the music lifted inside a drop")
+                ref = [x for x, _, _ in out if x != a]
+                _note(cut, "drop", kind="lift", main=False, seconds=(b - cut) / fps, why="the music lifted inside a drop",
+                      dip=float(breath[max(cut - 3 * fps // 2, 0):cut].min()), repeat=repeats(cut, ref) if spec is not None else None)
         return res
 
     if SOFT_RETURNS:
