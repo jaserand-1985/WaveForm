@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0.61
+
+- Look: Cymatics, a fifth Default. The badge stands in a pool of clear water with the song's cover on its floor, and the music moves the water. Every kick strikes it; the bass sends long waves and the treble short ones, and each travels out at its own speed until it leaves the picture. On a drop a ring of waves races out from the badge and the water rings in a star-shaped pattern that settles slowly after. Light through the waves draws bright lines on the floor, the surface mirrors a ring of light round the badge, and in quiet passages each soft note sends a gentle ripple. A small warm light on the floor circles the badge once a song, bent by every wave above it, and your logo's equalizer plays here too when it is on. Choose it under Pick for one batch, or under Default to keep it.
+
 ## 0.1.0.60
 
 - Look: Glasswing, a fourth Default. Curved glass fins round the badge bend with the music, bass at the top and treble at the bottom. On a drop, wings of light unfold on both sides and carry each note out to their tips; while the music is calm they drift slowly. A small bead of light circles the badge once a song, and the badge itself is lit by the music. Choose it under Pick for one batch, or under Default to keep it.

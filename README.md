@@ -46,6 +46,11 @@ and treble at the bottom. On drops, wings unfold on both sides. Each note travel
 sparks. A small bead of light circles the badge once per song. Choose it under **Pick** for one batch or
 under **Default** to keep using it.
 
+**Cymatics** (the fifth Default look) stands the badge in a pool of clear water with the song's cover on its floor.
+Every kick strikes the water; bass sends long waves and treble short ones, each travelling out at its own speed until
+it leaves the picture. On drops a ring of waves races out and the water rings in a star-shaped pattern. Light through
+the waves draws bright lines on the floor, and a small warm light under the water circles the badge once per song.
+
 If your logo has an equalizer printed above and below its name, a song's **Colors** sheet has **Play its
 equalizer** beside its badge: its bars then light up with that song's music in every Default look. It is off until
 you switch it on for a song, and it only shows for such a logo.

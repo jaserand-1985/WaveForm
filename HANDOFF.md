@@ -21,7 +21,7 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
-## Cymatics, Opus 5.5's look (2026-12-15, the day's second answer; role `optin`, committed, not released)
+## Cymatics, Opus 5.5's look (2026-12-15, the day's second answer; role `optin`; accepted, released in 0.1.0.61)
 
 The owner asked again for "a beautiful new music visualizer style option ... that shows off all your capabilities
 and attention to detail", "something we could have never imagined could have been made", with a Standard draft of
@@ -141,9 +141,9 @@ and the rest); the one accepted, Glasswing, is light round the badge. So this is
 - Round 6: the floor of motion for anything audible 0.45 to 0.30 (it is what moved the intro's pads), each soft note's
   ring 0.9 to 1.25 (it is what moves the outro's bells). Motion: intro 5.1 to 4.3, outro 4.0, 3.4, 2.4 to 3.7, 3.3,
   2.2, groove 8.8 to 8.4, drop 11.6 to 11.5.
-- Draft 6: Deep Territory, High, the equalizer playing, seed 0.37. **Waiting for their verdict** (they, on draft 4's
-  fix: "once that's fixed i think I can accept it"). If they accept: the role stays `optin` (a channel look, as
-  Glasswing); a release only when they ask.
+- Draft 6: Deep Territory, High, the equalizer playing, seed 0.37. The owner: "looks good release it". Accepted and
+  released in 0.1.0.61, role `optin` as Glasswing: a Default look under Default and Pick, which Fits each song never
+  chooses. In the app's Default row it sorts by id, so it shows second, after Emblem.
 - Stills and scripts (git-ignored): `previews\cymatics_dev\` (`see.py`: stills with a badge, `EQ=1` plays its
   equalizer; `covers.py`; `standard.py`, `high.py`: the drafts; `cymatics_round1.glsl` to `cymatics_round6.glsl`: the earlier drafts' shaders; `motion.py`: how much a look moves).
 
@@ -153,7 +153,7 @@ A dandelion clock of light round the cover: every seed a band on a spring, seeds
 blows half the head away. The owner, on the Standard draft of Deep Territory: "eh bad idea, rejected". Removed the
 same day; the scene is in git history (d67bf75).
 
-## Audio timing (2026-12-14, `docs/AUDIO_TIMING_PLAN.md`; committed, not released: the owner, "dont' release, just commit")
+## Audio timing (2026-12-14, `docs/AUDIO_TIMING_PLAN.md`; released in 0.1.0.60)
 
 - Review corrections (`docs/AUDIO_TIMING_REVIEW.md`; the plan's "Corrections after review"; one commit each). The
   benchmark scores the finder's own times once and each video's own frames, with an integer frame oracle, pins from
@@ -214,7 +214,7 @@ same day; the scene is in git history (d67bf75).
   Edition) are there at 60 and 30 fps. Screenshot: `previews\drops_confidence.png`.
 
 
-## Glasswing (`default_v4`; "Default v4" until it was finished) (2026-12-14; GPT 6.3 Astra's look, finished here; committed, not released)
+## Glasswing (`default_v4`; "Default v4" until it was finished) (2026-12-14; GPT 6.3 Astra's look, finished here; released in 0.1.0.60)
 
 The owner asked Codex (GPT 6.3 Astra, Max) for "a 'default v4' music visualizer style option in waveform that shows
 off all your capabilities", with a standard-quality draft of Deep Territory to look at each round. Its second session
