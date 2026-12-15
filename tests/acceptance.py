@@ -625,6 +625,7 @@ def test_scorer():
         assert bad["projection"]["start_off"] and bad["projection"]["unexpected"], bad["projection"]
         assert o["preds"] == [(a / fps, m) for a, _, m in f.events] and len(o["found"]) == len(f.events)
 
+
 def test_approval():
     """Keeping the finder's drops changes nothing in the picture (docs/AUDIO_TIMING_REVIEW.md 3): the list with the
     snapshot of their ticks draws what the finder's own analysis draws, at every rate. An edit changes only the drop
@@ -688,6 +689,7 @@ def test_approval():
                 assert first.events == again.events == own.events and np.array_equal(again.s["drop"], own.s["drop"]), fps
         finally:
             P.CACHE = cache
+
 
 def test_kick_weights():
     """Every decision about a drum hit is made once, from its own moment (docs/AUDIO_TIMING_REVIEW.md 4): on the beat or
