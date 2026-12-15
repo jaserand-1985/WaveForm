@@ -95,9 +95,34 @@ and the rest); the one accepted, Glasswing, is light round the badge. So this is
     at its front).
   - Checks: `qa` Deep Territory: flash 1.0, over, dark and fog 0, jump 3.4, drop/x 1.46; Break The Sky: flash 1.0,
     jump 3.8, drop/x 1.34. Acceptance ALL PASSED, API OK.
-- Draft 3: Deep Territory, High, the equalizer playing, seed 0.37. **Waiting for their verdict.**
+- Draft 3: Deep Territory, High, the equalizer playing, seed 0.37. The owner: "transition to calm is a little too
+  fast, let it be more natural, Currently I see the rough waves literally slow down instead of dissipating normally
+  (offscreen like it should)", "progress tracker doesn't seem to have any refraction effects", "the badge thumping
+  interacting with the water seems to be missing something, i can't tell what it is though", then "do another polish
+  pass on the physics and water".
+- Round 4:
+  - The slowing down was the look's own clock (meta `clock`): when a drop ended its pace fell, and every wave on its
+    way slowed where it was. The water runs on real time now (G and S such that a drop moves as it did): a wave keeps
+    its speed and leaves the frame. And nothing of the moment's state is laid over waves already out: each carries
+    the sound it left with, a kick's ring included; a build makes only what leaves the badge smaller.
+  - The figure rings down: it is driven by what the music was over the last 3.4 s, each moment weighed by how much
+    of it the water still holds (1.4 s to fall to a third). How big a moment was comes from the spectrum's own history
+    (`loudness()`: calm 0.1 to 0.3, a groove 0.45 to 0.6, a drop 0.6 to 0.8 on three songs), since `u_energy` and
+    `u_drop` have none. A drop's end now fades in place over two or three seconds while its rings travel off.
+  - The thump: a kick strikes every wavelength (`thump()`, the bass's rise, feeds all six), so every kick sends a
+    crisp ring; the dimple and the meniscus sit on the badge's edge where it is now, so the water is pushed out with it
+    and heaps a crest against it; and the water's light plays on the badge's rim (meta `disc_light`, as Glasswing's
+    badge light: a shimmer that runs round with the ripples, as bright as the band there, a flash on every thump;
+    with the badge's own equalizer playing it is the meter's gain).
+  - The clock's bead is a drop of amber oil, a lens: the floor magnified and upside down through it, the light it
+    gathers in a thin crescent on the far side, the overhead lamp's catchlight and an arc of the ring lamp on the near
+    side, a Fresnel rim, a meniscus, a ring of shadow on the floor, and its own capillary ripples on every kick (they
+    bend the light round it). The drawn Kelvin wake is gone.
+  - Checks: `qa` Deep Territory: flash 1.0, over, dark and fog 0, jump 3.7, drop/x 1.44; Break The Sky: flash 1.0,
+    jump 3.7, drop/x 1.33. Acceptance ALL PASSED, API OK.
+- Draft 4: Deep Territory, High, the equalizer playing, seed 0.37. **Waiting for their verdict.**
 - Stills and scripts (git-ignored): `previews\cymatics_dev\` (`see.py`: stills with a badge, `EQ=1` plays its
-  equalizer; `covers.py`; `standard.py`, `high.py`: the drafts; `cymatics_round1.glsl`, `cymatics_round2.glsl`: the earlier drafts' shaders).
+  equalizer; `covers.py`; `standard.py`, `high.py`: the drafts; `cymatics_round1.glsl` to `cymatics_round3.glsl`: the earlier drafts' shaders).
 
 ## Dandelion, Opus 5.5's look (2026-12-15): rejected
 
