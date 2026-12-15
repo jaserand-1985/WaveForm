@@ -576,6 +576,41 @@ def test_timing():
         P.listen, P.CACHE = listen, cache
 
 
+def test_scorer():
+    """tools/drop_score.py's checks (docs/AUDIO_TIMING_REVIEW.md 1): clean on the engine's own drops, and each one fails
+    when its own fault is put in: a pin gone, an impact a frame late, a ring twice, a mark the engine refuses, Draft's
+    event a frame off while its source time stays. A mark that goes missing never shrinks the count."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    S = importlib.import_module("drop_score")
+    h = A.listen(A.synth_song())                                   # kicks every 0.5 s from 1.0 s, loud 20-40 s
+    marks, lo, hi = [(21.0, True), (30.5, False)], 0, h.n_out - 2 * A.RATE - 1
+    assert [S.frame_oracle(q, r, fps) for q, r, fps in ((3842, 240, 60), (4991, 60, 30), (83183, 1000, 30), (64050, 1000, 60),
+                                                         (64050, 1000, 30), (61733, 1000, 60))] == [961, 2496, 2495, 3843, 1922, 3704]
+    for fps in (30, 60):
+        f = A.with_drops(h, ["21.0", "30.5 soft"], fps=fps)
+        rings, imp = S.ring_frames(f), f.s["impact"]
+        ok = S.pinned_report(marks, f.events, rings, imp, fps, lo, hi)
+        assert ok["clean"] and ok["marks"] == 2 and ok["expected"] == 2, ok
+        gone = S.pinned_report(marks, f.events[1:], rings, imp, fps, lo, hi)
+        assert not gone["clean"] and gone["marks"] == 2 and gone["missing"] == [21.0], gone
+        assert S.pinned_report(marks, f.events, rings, np.roll(imp, 1), fps, lo, hi)["impact_off"] == [21.0, 30.5]
+        assert S.pinned_report(marks, f.events, rings + rings[:1], imp, fps, lo, hi)["ring_duplicate"] == [21.0]
+        assert S.pinned_report(marks, [(a, b, True) for a, b, _ in f.events], rings, imp, fps, lo, hi)["kind"] == [30.5]
+        late = S.pinned_report(marks + [((hi + 1) / A.RATE, True)], f.events, rings, imp, fps, lo, hi)
+        assert late["rejected"] and late["marks"] == 3 and not late["clean"], late
+    src = S.source_drops(h)                                        # the finder's own, before anything is rounded
+    assert src and all(isinstance(a, int) for a, *_ in src)
+    for fps in (30, 60):
+        f = A.with_drops(h, fps=fps)
+        n = S.video_frames(h, fps)
+        o = S.output_report(src, f.events, S.ring_frames(f), f.s["impact"], fps, n, marks)
+        assert not o["projection"]["start_off"] and not o["projection"]["ring_missing"], o["projection"]
+        moved = [(a + 1, b, m) if i == 0 else (a, b, m) for i, (a, b, m) in enumerate(f.events)]
+        bad = S.output_report(src, moved, S.ring_frames(f), f.s["impact"], fps, n, marks)
+        assert bad["projection"]["start_off"] and bad["projection"]["unexpected"], bad["projection"]
+        assert o["preds"] == [(a / fps, m) for a, _, m in f.events] and len(o["found"]) == len(f.events)
+
+
 # ------------------------------------------------------------------ 5b. the channel's own look
 
 def test_channel_look():
@@ -767,7 +802,7 @@ def test_sync():
 
 def main():
     tests = [("1 analysis", A.selftest), ("2 scenes", test_scenes), ("2b badge motion", test_badge_motion), ("3 looks", test_looks),
-             ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection), ("5c timing", test_timing), ("5d beat", test_beats), ("5e returns", test_returns), ("5f lifts", test_lifts),
+             ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection), ("5c timing", test_timing), ("5c2 drop score", test_scorer), ("5d beat", test_beats), ("5e returns", test_returns), ("5f lifts", test_lifts),
              ("5b channel look", test_channel_look), ("6 pipeline", test_pipeline), ("6b GPU encoding", test_gpu_encoding),
              ("7 a/v sync", test_sync)]
     bad = 0

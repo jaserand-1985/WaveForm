@@ -1,4 +1,5 @@
-r"""How well the drop finder does on its own, and whether a list by ear is honoured to the frame.
+r"""How well the drop finder does on its own, what each video's frames make of it, and whether a list by ear is honoured
+to the frame (docs/AUDIO_TIMING_PLAN.md; corrected by docs/AUDIO_TIMING_REVIEW.md 1).
 
     python tools\drop_score.py                                    # the songs folder in the settings, config.toml's lists
     python tools\drop_score.py --songs "D:\A" --songs "D:\B"      # songs from several folders
@@ -10,10 +11,20 @@ user.json; an empty list there is "no drops"). Both are scored: "config" (config
 --labels freezes them: the first run writes them there, later runs read them from there, so a before and an after are
 scored against the same marks whatever the settings say meanwhile.
 
-Automatic: every song analysed with no list (drops_at=None, find_drops=True): the labels never reach the finder.
-Predictions and marks are matched one to one within 0.1 s, the nearest pairs first, and only then is main/soft compared.
-Pinned: every song analysed with its combined list: each drop must start on the frame its time converts to, and each
-main drop's ring must be born on the frame of its impact; a soft drop has no ring.
+Three reports, the same matching for all (one to one, the nearest pairs first, within TOL = 0.1 s inclusive; only then
+is main/soft compared):
+  source  the finder's own drops (every song analysed with no list: the labels never reach it), at the times it found
+          them: its ticks at analyze.RATE, before anything is rounded. Once: it is the same for every video.
+  output  per rate: what a video at that rate draws, read from its frames: [(start / fps, main)] of Features.events, and
+          the rings from gl.hit_table's ring rows on their own (a ring row is the ring; a main event is not). The
+          projection is checked against an oracle of its own (frame_oracle, integers only): every source start and end
+          on the frame it converts to. A frame grid can move a drop out of the tolerance (Draft's 30 fps puts a tick
+          halfway between two frames on the later one): such a drop is named as an output-only miss.
+  pinned  per rate: every song analysed with its combined list. Each mark's frame is worked out here from its
+          milliseconds (frame_oracle), two on one frame merged once (main wins), and compared with Features.events,
+          with the ring rows (exactly one on each main drop's frame, none elsewhere) and with the impact (1 on each
+          start frame). Missing, duplicate, unexpected, wrong-kind and rejected (outside what the engine takes) are
+          counted apart; every mark counts, so a mark that goes missing can never make the report cleaner.
 
 Held-out: songs are split by a hash of their title with its brackets taken off (so "Unseen" and "Unseen (Halloween
 Edition)" go together); a quarter of the groups are held out. Tune on the rest, report both.
@@ -28,6 +39,7 @@ import json
 import re
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -40,6 +52,18 @@ from stviz import preview as P  # noqa: E402
 
 AUDIO = (".mp4", ".m4a", ".flac", ".mp3", ".wav")
 TOL = 0.1
+
+
+def frame_oracle(q: int, rate: int, fps: int) -> int:
+    """The frame (at fps) of a moment q / rate seconds from the start (q a whole number: a tick of `rate`): the nearest
+    frame, and a moment halfway between two on the later one. Integers only, independent of the engine's own
+    conversions (docs/AUDIO_TIMING_REVIEW.md 2)."""
+    return (2 * int(q) * fps + rate) // (2 * rate)
+
+
+def ms_of(t: float) -> int:
+    """A time as the settings hold it (at most three decimals) in whole milliseconds."""
+    return int(round(float(t) * 1000))
 
 
 def parse_marks(lst) -> list[tuple[float, bool]]:
@@ -62,7 +86,7 @@ def heldout(title: str) -> bool:
 
 
 def match(preds, marks, tol=TOL) -> list[tuple[int, int]]:
-    """One to one, nearest pairs first, within tol seconds: [(prediction index, mark index)]."""
+    """One to one, nearest pairs first, within tol seconds (inclusive): [(prediction index, mark index)]."""
     pairs = sorted((abs(p[0] - m[0]), i, j) for i, p in enumerate(preds) for j, m in enumerate(marks) if abs(p[0] - m[0]) <= tol + 1e-9)
     used_p, used_m, out = set(), set(), []
     for _, i, j in pairs:
@@ -112,6 +136,14 @@ def score(preds, marks) -> dict:
     return s
 
 
+def ring_score(ring_times, marks) -> dict:
+    """The rings on their own (gl.hit_table's ring rows, seconds) against the main marks: how many main marks have a
+    ring (one to one, TOL), and how many rings no main mark."""
+    mains = [(t, True) for t, m in marks if m]
+    pairs = match([(t, True) for t in ring_times], mains)
+    return {"right": len(pairs), "of": len(mains), "extra": len(ring_times) - len(pairs)}
+
+
 def flagged(found: list[dict], marks) -> list[tuple[str, bool, str]]:
     """Each automatic drop's (confidence, right, reason): right = matched to a mark of its own kind (one to one, 0.1 s)."""
     preds = [(f["t"], f["main"]) for f in found]
@@ -135,41 +167,117 @@ def table(t: dict) -> str:
 
 
 def ring_frames(f) -> list[int]:
-    """The frames the engine starts a drop's ring on (gl.hit_table's ring rows)."""
+    """The frames the engine starts a ring on: gl.hit_table's ring rows, each row once (a duplicate is two)."""
     from stviz import gl
     tab = gl.hit_table(f)
     return [int(round(float(r[0]))) for r in tab if r[2] > 0]
 
 
-def pinned_check(f, marks) -> dict:
-    """Each pinned drop on the frame its time converts to, each main ring born on its impact's frame, no ring on a soft
-    drop; and where each section ends."""
-    fps, out = f.fps, dict(drops=0, moved=0, ring_off=0, ring_missing=0, soft_ring=0, ends=[], notes=[])
-    rings = ring_frames(f)
-    starts = [a for a, _ in f.drops]
-    for t, main in marks:
-        want = int(np.floor(t * fps + 0.5))
-        got = min(starts, key=lambda a: abs(a - t)) if starts else None
-        if got is None or abs(got - t) > 0.2:
-            continue                                            # outside the song (or ignored there): not a frame question
-        out["drops"] += 1
-        a = int(np.floor(got * fps + 0.5))
-        if a != want or abs(got - t) > 0.5 / fps + 1e-6:
-            out["moved"] += 1
-            out["notes"].append(f"{t:.3f} starts at {got:.3f}")
-        near = [r for r in rings if abs(r - a) <= round(0.06 * fps)]
-        if main:
-            if not near:
-                out["ring_missing"] += 1
-                out["notes"].append(f"{t:.2f} main has no ring")
-            elif min(abs(r - a) for r in near) != 0:
-                out["ring_off"] += 1
-                out["notes"].append(f"{t:.2f} ring {min(near, key=lambda r: abs(r - a)) - a:+d} frames from its impact")
-        elif any(r == a for r in rings):
-            out["soft_ring"] += 1
-            out["notes"].append(f"ring on the soft drop {t:.2f}")
-    out["ends"] = [[round(a, 3), round(b, 3)] for a, b in f.drops]
+def source_drops(h, trace=None) -> list[tuple]:
+    """The finder's own drops as it found them, before anything is rounded: [(start tick, end tick, main, confidence,
+    reason)] at analyze.RATE, the ones drop_part keeps (none in the 2 s after the music; ends cut at it)."""
+    ev = {}
+    raw = A._drops_from(h.secs, h.drums, *h.curves, A.RATE, evidence=ev, spec=h.spec, **({"trace": trace} if trace is not None else {}))
+    out = []
+    for d in raw:
+        a, b, main = int(d[0]), int(d[1]), bool(d[2])
+        if a >= h.n_out - 2 * A.RATE:
+            continue
+        conf, why = ev.get(a, (None, None))
+        out.append((a, min(b, h.n_out), main, conf or "strong", why))
     return out
+
+
+def video_frames(h, fps: int) -> int:
+    """The frames a video at fps has (the oracle on the analysis' own length)."""
+    return max(1, frame_oracle(h.n_out, A.RATE, fps))
+
+
+def expected_auto(src, fps: int, n: int) -> list[tuple[int, int, bool, list[int]]]:
+    """The finder's drops on a video's frames by the oracle: [(start, end, main, the source drops on it)], two on one
+    frame merged once (main wins, the later end)."""
+    out = []
+    for i, (a, b, main, _, _) in enumerate(sorted(src)):
+        fa = frame_oracle(a, A.RATE, fps)
+        if fa >= n:
+            continue
+        fb = min(max(frame_oracle(b, A.RATE, fps), fa + 1), n)
+        if out and out[-1][0] == fa:
+            pa, pb, pm, ids = out[-1]
+            out[-1] = (fa, max(pb, fb), pm or main, ids + [i])
+        else:
+            out.append((fa, fb, main, [i]))
+    return out
+
+
+def output_report(src, events, rings, impact, fps: int, n: int, marks) -> dict:
+    """One video's drops against the marks (score), its rings on their own (ring_score), and its projection against the
+    oracle: each source start and end on its frame, one ring row on each main drop's frame and none elsewhere, the
+    impact 1 on each start. events: Features.events; rings: ring_frames; impact: Features.s["impact"]."""
+    preds = [(a / fps, bool(main)) for a, _, main in events]
+    want = expected_auto(src, fps, n)
+    got = {a: (b, m) for a, b, m in events}
+    starts = Counter(a for a, _, _ in events)
+    rc = Counter(rings)
+    mains = {a for a, _, m in events if m}
+    srt = sorted(src)
+    found = []                                                   # each output drop's confidence, through the same mapping
+    for a, _, main in events:
+        ids = next((w[3] for w in want if w[0] == a), [])
+        mine = [srt[i] for i in ids if srt[i][2] == main] or [srt[i] for i in ids]
+        check = [s for s in mine if s[3] == "check"]
+        found.append({"t": a / fps, "main": bool(main), "confidence": "check" if check else "strong",
+                      "reason": check[0][4] if check else None})
+    proj = {"start_off": [round(w[0] / fps, 3) for w in want if w[0] not in got],
+            "end_off": [round(w[0] / fps, 3) for w in want if w[0] in got and got[w[0]][0] != w[1]],
+            "kind_off": [round(w[0] / fps, 3) for w in want if w[0] in got and got[w[0]][1] != w[2]],
+            "unexpected": [round(a / fps, 3) for a in starts if a not in {w[0] for w in want}],
+            "duplicate": [round(a / fps, 3) for a, c in starts.items() if c > 1],
+            "ring_missing": [round(a / fps, 3) for a in mains if rc[a] == 0],
+            "ring_duplicate": [round(a / fps, 3) for a, c in rc.items() if c > 1],
+            "ring_unexpected": [round(a / fps, 3) for a in rc if a not in mains],
+            "impact_off": [round(a / fps, 3) for a in starts if a < len(impact) and abs(float(impact[a]) - 1.0) > 1e-6]}
+    return {"preds": preds, "found": found, "rings": ring_score([a / fps for a in rings], marks), "projection": proj}
+
+
+def pinned_report(marks, events, rings, impact, fps: int, lo: int, hi: int) -> dict:
+    """A list by ear on a video's frames. marks: [(seconds, main)]; events: Features.events of the analysis with that
+    list; rings: ring_frames; impact: Features.s["impact"]; lo, hi: the ticks (analyze.RATE) a drop may start on (a mark
+    outside them is refused: "rejected", still counted). Each mark's frame from its milliseconds (frame_oracle), two on
+    one frame merged once, main winning."""
+    exp, rejected = {}, []
+    for t, main in marks:
+        ms = ms_of(t)
+        if ms <= 0 or not lo <= frame_oracle(ms, 1000, A.RATE) <= hi:
+            rejected.append(round(t, 3))
+            continue
+        fr = frame_oracle(ms, 1000, fps)
+        exp[fr] = exp.get(fr, False) or main
+    starts = Counter(a for a, _, _ in events)
+    kinds = {a: m for a, _, m in events}
+    rc = Counter(rings)
+    sec = lambda a: round(a / fps, 3)  # noqa: E731
+    out = {"marks": len(marks), "expected": len(exp), "rejected": rejected,
+           "missing": [sec(a) for a in exp if a not in starts],
+           "duplicate": [sec(a) for a, c in starts.items() if c > 1],
+           "unexpected": [sec(a) for a in starts if a not in exp],
+           "kind": [sec(a) for a in exp if a in kinds and kinds[a] != exp[a]],
+           "ring_missing": [sec(a) for a, m in exp.items() if m and rc[a] == 0],
+           "ring_duplicate": [sec(a) for a, c in rc.items() if c > 1],
+           "ring_unexpected": [sec(a) for a in rc if not exp.get(a)],
+           "impact_off": [sec(a) for a in exp if a < len(impact) and abs(float(impact[a]) - 1.0) > 1e-6],
+           "ends": [[sec(a), sec(b)] for a, b, _ in events]}
+    out["clean"] = not any(out[k] for k in ("rejected", "missing", "duplicate", "unexpected", "kind", "ring_missing",
+                                            "ring_duplicate", "ring_unexpected", "impact_off"))
+    return out
+
+
+def _problems(r: dict, keys) -> list[str]:
+    return [f"{k} {', '.join(f'{x:.3f}' for x in r[k])}" for k in keys if r[k]]
+
+
+PROJ_KEYS = ("start_off", "end_off", "kind_off", "unexpected", "duplicate", "ring_missing", "ring_duplicate", "ring_unexpected", "impact_off")
+PIN_KEYS = ("rejected", "missing", "duplicate", "unexpected", "kind", "ring_missing", "ring_duplicate", "ring_unexpected", "impact_off")
 
 
 def find_files(folders: list[Path], titles) -> tuple[dict, list, list]:
@@ -221,68 +329,101 @@ def main() -> int:
     rates = [int(x) for x in a.fps.split(",") if x.strip()]
     trim = bool(cfg["timing"]["trim_silence"])
     marks = {kind: {t: parse_marks(v) for t, v in labels[kind].items()} for kind in ("config", "combined")}
-    result = {"labels": labels, "missing": missing, "ambiguous": ambiguous, "songs": {}, "seconds": {}}
+    result = {"labels": labels, "missing": missing, "ambiguous": ambiguous, "songs": {}, "seconds": {}, "rates": rates}
     for title, path in found.items():
         t0 = time.time()
         # one listening for every rate and list: the engine's own, kept in .cache (stviz.preview.heard) unless --fresh
         h = A.listen(A.decode(str(path)), trim) if a.fresh else P.heard(str(path), trim)
         row = result["songs"][title] = {"heldout": heldout(title)}
         trace = [] if a.trace else None
-        auto = A.drop_part(h, None, True, **({"trace": trace} if trace is not None else {}))
+        src = source_drops(h, trace)
+        preds = [(s / A.RATE, main) for s, _, main, _, _ in src]
+        row["source"] = {"preds": preds, "found": [{"t": s / A.RATE, "main": main, "confidence": c, "reason": w} for s, _, main, c, w in src],
+                         **{k: score(preds, marks[k].get(title, [])) for k in ("config", "combined")}}
+        auto = A.drop_part(h, None, True)
         pinned = None if a.no_pinned else A.drop_part(h, labels["combined"][title], True)
         for fps in rates:
             f = A.with_drops(h, part=auto, fps=fps)
-            preds = [(float(s), bool(main)) for s, _, main in auto["events"]]
-            row[str(fps)] = {"preds": preds, **{k: score(preds, marks[k].get(title, [])) for k in ("config", "combined")}}
-            if "found" in auto:
-                row[str(fps)]["found"] = auto["found"]
-            if trace:
-                row[str(fps)]["trace"] = trace
+            o = output_report(src, f.events, ring_frames(f), f.s["impact"], fps, video_frames(h, fps), marks["combined"].get(title, []))
+            o.update({k: score(o["preds"], marks[k].get(title, [])) for k in ("config", "combined")})
+            row[str(fps)] = o
             if pinned is not None:
-                row[str(fps)]["pinned"] = pinned_check(A.with_drops(h, part=pinned, fps=fps), marks["combined"][title])
+                g = A.with_drops(h, part=pinned, fps=fps)
+                o["pinned"] = pinned_report(marks["combined"][title], g.events, ring_frames(g), g.s["impact"], fps, 0, h.n_out - 2 * A.RATE - 1)
         result["seconds"][title] = round(time.time() - t0, 2)
-        line = "; ".join(f"{fps}: " + ("; ".join(row[str(fps)]["combined"]["notes"]) or "ok") for fps in rates)
-        pin = "; ".join(f"{fps} pinned: " + "; ".join(row[str(fps)]["pinned"]["notes"]) for fps in rates
-                        if not a.no_pinned and row[str(fps)]["pinned"]["notes"])
-        clean = not pin and not any(row[str(fps)]["combined"]["notes"] for fps in rates)
-        print(f"{'  ' if clean else '!!'} {title:28s} {line}{'  | ' + pin if pin else ''}", flush=True)
+        parts = ["source: " + ("; ".join(row["source"]["combined"]["notes"]) or "ok")]
+        for fps in rates:
+            o = row[str(fps)]
+            only = sorted(set(o["combined"]["notes"]) - set(row["source"]["combined"]["notes"]))
+            proj = _problems(o["projection"], PROJ_KEYS)
+            parts.append(f"{fps}: " + "; ".join((["frames: " + "; ".join(only)] if only else []) + (["projection: " + "; ".join(proj)] if proj else [])) if only or proj else f"{fps}: same")
+            if pinned is not None and not o["pinned"]["clean"]:
+                parts.append(f"{fps} pinned: " + "; ".join(_problems(o["pinned"], PIN_KEYS)))
+        clean = all(p.endswith(("ok", "same")) for p in parts)
+        print(f"{'  ' if clean else '!!'} {title:28s} {' | '.join(parts)}", flush=True)
         if a.trace:                                              # rates share one analysis: the trace once
-            near = [t for t, _ in marks["combined"].get(title, [])] + [t for t, _ in row[str(rates[0])]["preds"]]
-            for c in row[str(rates[0])].get("trace", []):
+            near = [t for t, _ in marks["combined"].get(title, [])] + [t for t, _ in preds]
+            for c in trace:
                 if c["what"] != "candidate" or any(abs(c["t"] - x) <= 1.5 for x in near):
                     print("      " + "  ".join(f"{k}={v}" for k, v in c.items() if v is not None))
 
     print()
+    songs = result["songs"]
+    splits = (("all", lambda r: True), ("tuning", lambda r: not r["heldout"]), ("held-out", lambda r: r["heldout"]))
+    for kind in ("config", "combined"):
+        for part, keep in splits:
+            rows = [r["source"][kind] for r in songs.values() if keep(r)]
+            if rows:
+                print(f"source  {kind:8s} {part:8s} {len(rows):2d} songs: {table(total(rows))}")
+    for part, keep in splits[1:]:
+        fl = [x for t, r in songs.items() if keep(r) for x in flagged(r["source"]["found"], marks["combined"].get(t, []))]
+        for c in ("strong", "check"):
+            got = [x for x in fl if x[0] == c]
+            print(f"source  {part:8s} {c:6s}: {sum(not ok for _, ok, _ in got)} of {len(got)} wrong"
+                  + (f"  ({', '.join(sorted({w for _, _, w in got}))})" if c == "check" and got else ""))
+    print()
     for fps in rates:
         for kind in ("config", "combined"):
-            for part, keep in (("all", lambda r: True), ("tuning", lambda r: not r["heldout"]), ("held-out", lambda r: r["heldout"])):
-                rows = [r[str(fps)][kind] for r in result["songs"].values() if keep(r)]
-                if rows:
-                    print(f"{fps} fps, {kind:8s} {part:8s} {len(rows):2d} songs: {table(total(rows))}")
-        for part, keep in (("tuning", lambda r: not r["heldout"]), ("held-out", lambda r: r["heldout"])):
-            f = [x for t, r in result["songs"].items() if keep(r) and "found" in r[str(fps)]
-                 for x in flagged(r[str(fps)]["found"], marks["combined"].get(t, []))]
-            for c in ("strong", "check"):
-                got = [x for x in f if x[0] == c]
-                print(f"{fps} fps, {part:8s} {c:6s}: {sum(not ok for _, ok, _ in got)} of {len(got)} wrong"
-                      + (f"  ({', '.join(sorted({w for _, _, w in got}))})" if c == "check" and got else ""))
+            rows = [r[str(fps)][kind] for r in songs.values()]
+            print(f"{fps:2d} fps   {kind:8s} all      {len(rows):2d} songs: {table(total(rows))}")
+        rs = [r[str(fps)]["rings"] for r in songs.values()]
+        print(f"{fps:2d} fps   rings, from the ring rows: {sum(x['right'] for x in rs)}/{sum(x['of'] for x in rs)} main marks with a ring, "
+              f"{sum(x['extra'] for x in rs)} rings without a main mark")
+        pr = {k: sum(len(r[str(fps)]["projection"][k]) for r in songs.values()) for k in PROJ_KEYS}
+        print(f"{fps:2d} fps   projection (oracle): " + ", ".join(f"{v} {k.replace('_', ' ')}" for k, v in pr.items()))
+        lost = [f"{t} {n.split()[-1]}" for t, r in songs.items() for n in sorted(set(r[str(fps)]["combined"]["notes"]) - set(r["source"]["combined"]["notes"]))
+                if n.startswith("missed")]
+        print(f"{fps:2d} fps   output-only misses (the frame grid, not the finder): {', '.join(lost) or 'none'}")
+        fl = [x for t, r in songs.items() for x in flagged(r[str(fps)]["found"], marks["combined"].get(t, []))]
+        print(f"{fps:2d} fps   confidence: " + "; ".join(f"{c} {sum(not ok for x, ok, _ in fl if x == c)} of {sum(x == c for x, _, _ in fl)} wrong" for c in ("strong", "check")))
         if not a.no_pinned:
-            p = [r[str(fps)]["pinned"] for r in result["songs"].values()]
-            print(f"{fps} fps, pinned: {sum(x['drops'] for x in p)} drops, {sum(x['moved'] for x in p)} not on their own frame, "
-                  f"{sum(x['ring_off'] for x in p)} main rings off their impact's frame, {sum(x['ring_missing'] for x in p)} main "
-                  f"without a ring, {sum(x['soft_ring'] for x in p)} soft drops with a ring")
+            p = [r[str(fps)]["pinned"] for r in songs.values()]
+            print(f"{fps:2d} fps   pinned: {sum(x['marks'] for x in p)} marks ({sum(x['expected'] for x in p)} frames after merging): "
+                  + ", ".join(f"{sum(len(x[k]) for x in p)} {k.replace('_', ' ')}" for k in PIN_KEYS)
+                  + f"; {sum(x['clean'] for x in p)} of {len(p)} songs clean")
         print()
     if a.compare and Path(a.compare).is_file():
         old = json.loads(Path(a.compare).read_text(encoding="utf-8"))
         print("Changed since", a.compare)
-        for title, row in result["songs"].items():
+        for title, row in songs.items():
             before = old.get("songs", {}).get(title)
-            for fps in rates:
-                if before is None or str(fps) not in before:
+            if before is None:
+                continue
+            for key in ["source"] + [str(fps) for fps in rates]:
+                if key not in before or "combined" not in before[key]:
                     continue
-                o, n = before[str(fps)]["combined"]["notes"], row[str(fps)]["combined"]["notes"]
+                o, n = before[key]["combined"]["notes"], row[key]["combined"]["notes"]
                 if o != n:
-                    print(f"   {title} {fps}: {'; '.join(o) or 'ok'}  ->  {'; '.join(n) or 'ok'}")
+                    print(f"   {title} {key}: {'; '.join(o) or 'ok'}  ->  {'; '.join(n) or 'ok'}")
+                for k in ("projection", "pinned"):
+                    if k in before[key] and k in row[key]:
+                        keys = PROJ_KEYS if k == "projection" else PIN_KEYS
+                        bo, bn = _problems(before[key][k], keys), _problems(row[key][k], keys)
+                        if bo != bn:
+                            print(f"   {title} {key} {k}: {'; '.join(bo) or 'ok'}  ->  {'; '.join(bn) or 'ok'}")
+                        if k == "pinned" and before[key][k]["ends"] != row[key][k]["ends"]:
+                            moved = [(o2, n2) for o2, n2 in zip(before[key][k]["ends"], row[key][k]["ends"]) if o2 != n2]
+                            print(f"   {title} {key} pinned ends: " + ", ".join(f"{o2} -> {n2}" for o2, n2 in moved[:6]))
     if a.out:
         Path(a.out).write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
     return 0
