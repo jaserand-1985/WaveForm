@@ -689,6 +689,37 @@ def test_approval():
         finally:
             P.CACHE = cache
 
+def test_kick_weights():
+    """Every decision about a drum hit is made once, from its own moment (docs/AUDIO_TIMING_REVIEW.md 4): on the beat or
+    not, a kick under the bass, how heavy, a run, room for a wind-up, and the badge's softening and its quieter copies;
+    a video at any rate only puts them on its frames. An unknown beat is the same policy everywhere: a hit there counts
+    as on the beat, whether the song has no steady tempo at all or a stretch of a moving one has no clear beat."""
+    from types import SimpleNamespace
+    from stviz import badge
+    h = A.listen(A.synth_song())
+    rows = {fps: gl.hit_table(A.with_drops(h, [], fps=fps)) for fps in (24, 25, 30, 50, 60)}
+    for fps, tab in rows.items():                                  # by source hit: the table's rows are the hits, in order
+        assert len(tab) == len(rows[60]) and np.allclose(tab[:, [1, 5, 6, 7]], rows[60][:, [1, 5, 6, 7]], atol=1e-6), fps
+        assert np.array_equal(tab[:, 0].astype(np.int64), A.frames_at(h.hits[: len(tab), 0], A.FINE, fps)), fps
+    g60, g30 = A.with_drops(h, [], fps=60), A.with_drops(h, [], fps=30)
+    w60, w30 = badge.kick_weights(g60, rows[60]), badge.kick_weights(g30, rows[30])
+    on60, on30 = np.flatnonzero(w60), np.flatnonzero(w30)
+    assert len(on60) == len(on30) and np.allclose(w60[on60], w30[on30], atol=1e-6), (len(on60), len(on30))
+
+    # One transient, a kick under a held bass (its punch up 25 dB and down 22, the low band hardly rising): the same
+    # weight with no beat known anywhere and in a stretch of a moving tempo where no beat is clear.
+    H = np.array([[60, 0.5, 0.6, 0.0, 25.0, 22.0], [120, 1.0, 1.0, 1.0, 20.0, 20.0]], np.float32)
+    f = SimpleNamespace(fps=60, n=600, hits=H, hit_ticks=np.array([240, 480]), s={"bass": np.full(600, 0.8, np.float32)},
+                        events=[], drops=[], rings=[])
+    unknown = A.Beats(None)
+    moving = A.Beats((0.5, 0.0, 0.5), [None, (8.0, 0.4, 0.0, 0.4)], start=2.0)
+    assert np.isnan(moving.offset(np.array([1.0]))[0]) and unknown.offset(1.0) is None
+    weights = []
+    for beats in (unknown, moving):
+        f.beats = beats
+        weights.append(gl.hit_table(f)[:, 5])
+    assert weights[0][0] > 0 and np.array_equal(weights[0], weights[1]), weights
+
 
 # ------------------------------------------------------------------ 5b. the channel's own look
 
@@ -881,7 +912,7 @@ def test_sync():
 
 def main():
     tests = [("1 analysis", A.selftest), ("2 scenes", test_scenes), ("2b badge motion", test_badge_motion), ("3 looks", test_looks),
-             ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection), ("5c timing", test_timing), ("5c2 drop score", test_scorer), ("5c3 approval", test_approval), ("5d beat", test_beats), ("5e returns", test_returns), ("5f lifts", test_lifts),
+             ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection), ("5c timing", test_timing), ("5c2 drop score", test_scorer), ("5c3 approval", test_approval), ("5c4 kick weights", test_kick_weights), ("5d beat", test_beats), ("5e returns", test_returns), ("5f lifts", test_lifts),
              ("5b channel look", test_channel_look), ("6 pipeline", test_pipeline), ("6b GPU encoding", test_gpu_encoding),
              ("7 a/v sync", test_sync)]
     bad = 0

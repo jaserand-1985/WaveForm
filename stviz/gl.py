@@ -13,7 +13,7 @@ from pathlib import Path
 import moderngl
 import numpy as np
 
-from .analyze import HIST, N_BANDS, SCALARS, WAVE_N, Beats, Features, beat_map, events_of
+from .analyze import FINE, HIST, N_BANDS, RATE, SCALARS, WAVE_N, Beats, Features, beat_map, events_of, frames_at
 from .badge import motion as badge_motion
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -288,14 +288,22 @@ def hit_table(f: Features, song: float = 1.0, soft: float = 0.0, ring_soft: floa
 
 
 def _hit_rows(f, H, opens, song, soft, ring_soft, ring_w) -> np.ndarray:
-    """hit_table's rows of the drum hits themselves (H: Features.hits), the hits that carry a drop's ring marked (opens)."""
+    """hit_table's rows of the drum hits themselves (H: Features.hits), the hits that carry a drop's ring marked (opens).
+    Every decision about a hit (on the beat or not, a kick under the bass, how heavy, a run, room for a wind-up) is made
+    from its own moment (Features.hit_ticks, at FINE) and the analysis' own 60 Hz bass, so it is the same at every frame
+    rate; only where it lands and how its easing is sampled are the video's (docs/AUDIO_TIMING_REVIEW.md 4)."""
     fr, punch, kk = H[:, 0], H[:, 2], H[:, 3].copy()
+    ticks = getattr(f, "hit_ticks", None)
+    exact = ticks is not None and len(ticks) == len(H)
+    t = np.asarray(ticks, np.float64) / FINE if exact else fr / f.fps     # each hit's moment (an older analysis: its frame's)
     heavy = max(0.65, float(np.percentile(kk[kk > 0], 90))) if (kk > 0).any() else 0.65   # the song's heavy kicks (at least a 9.5 dB jump)
     beats = getattr(f, "beats", None)                           # the song's beat (analyze.picture_beats), the same at every fps
     if not isinstance(beats, Beats):                            # an analysis without one: from its own hits
         beats = beat_map(H, f.fps)
-    off = beats.offset(fr / f.fps)
-    on = np.ones(len(H), bool) if off is None else np.abs(off) < 0.05   # no steady tempo: every kick counts as a beat
+    off = beats.offset(t)
+    # Where the beat is not known (no steady tempo, or a stretch of a moving one with no clear beat: NaN) every kick
+    # counts as on it, as Beats.on has it.
+    on = np.ones(len(H), bool) if off is None else ~(np.abs(off) >= 0.05)
     # A kick under a loud bass: on the beat, its 90-250 Hz punch rising at least 15 dB and dying at least 12 within
     # 0.2 s (analyze._hits attack, decay), though the low band hardly rises. Weighed by its punch on the kick column's
     # scale: 15 dB the least, 30 dB as a 13 dB jump. Off the beat a punch like that is as often a bass stab: not counted.
@@ -304,8 +312,13 @@ def _hit_rows(f, H, opens, song, soft, ring_soft, ring_w) -> np.ndarray:
         kk[hidden] = 0.40 + 0.50 * np.clip((H[hidden, 4] - 15.0) / 15.0, 0.0, 1.0)
     jump = np.clip((kk - 0.40) / (heavy - 0.40), 0.0, 1.0)
     # How loud the kick's low end is: the bass level's peak in the 0.1 s from the kick, against the song's loudest kicks.
-    bass = np.asarray(f.s["bass"], np.float64) if "bass" in getattr(f, "s", {}) else np.ones(1)
-    peak = np.array([bass[min(int(a), len(bass) - 1):min(int(a), len(bass) - 1) + max(1, round(0.1 * f.fps))].max() for a in fr])
+    heard = getattr(f, "_heard", None)
+    if exact and heard is not None:                             # the shared analysis' own: at RATE, from each hit's tick
+        bass, at, span = np.asarray(heard.s["bass"], np.float64), frames_at(ticks, FINE, RATE), max(1, round(0.1 * RATE))
+    else:
+        bass = np.asarray(f.s["bass"], np.float64) if "bass" in getattr(f, "s", {}) else np.ones(1)
+        at, span = fr.astype(np.int64), max(1, round(0.1 * f.fps))
+    peak = np.array([bass[min(int(a), len(bass) - 1):min(int(a), len(bass) - 1) + span].max() for a in at])
     ref = float(np.percentile(peak[kk > 0], 95)) if (kk > 0).any() else 1.0
     loud = np.clip(peak / max(ref, 1e-6), 0.0, 1.0)
     strength = 0.45 * jump + 0.55 * loud
@@ -316,7 +329,7 @@ def _hit_rows(f, H, opens, song, soft, ring_soft, ring_w) -> np.ndarray:
     for w in (zoom, jump):
         kicks = np.flatnonzero(w > 0)
         if len(kicks) > 2:
-            cut = np.flatnonzero(np.diff(fr[kicks]) / f.fps >= 0.2) + 1
+            cut = np.flatnonzero(np.diff(t[kicks]) >= 0.2) + 1
             for run in np.split(kicks, cut):
                 if len(run) >= 3:
                     w[run] = np.maximum(w[run], 0.6 * w[run].max())
@@ -324,10 +337,10 @@ def _hit_rows(f, H, opens, song, soft, ring_soft, ring_w) -> np.ndarray:
     snap = np.ones(len(fr))
     kicks = np.flatnonzero(zoom > 0)                          # the camera's kicks
     if len(kicks) > 1:
-        snap[kicks[:-1]] = np.clip(np.diff(fr[kicks]) / f.fps / RUN_GAP, 0.2, 1.0)
+        snap[kicks[:-1]] = np.clip(np.diff(t[kicks]) / RUN_GAP, 0.2, 1.0)
     wind = np.zeros(len(fr))
     if len(kicks):
-        room = np.concatenate([[np.inf], np.diff(fr[kicks]) / f.fps]) >= RUN_GAP
+        room = np.concatenate([[np.inf], np.diff(t[kicks])]) >= RUN_GAP
         wind[kicks] = (on[kicks] & room).astype(np.float64)
     ring = np.where(opens, ring_w, 0.0)
     sm = 1.0 - punch * (1.0 - 0.8 * soft)

@@ -92,6 +92,8 @@ class Features:
     _peak: float
     events: list = field(default_factory=list)   # [(start frame, end frame, main)]: the drops on this video's frames
     beats: object = None      # the picture's beat (Beats, from the drum hits at RATE): the same at every frame rate
+    hit_ticks: np.ndarray = None   # [m] int64: each drum hit's own moment (hits' rows), in ticks of FINE: what is decided
+                                   # about a hit (on the beat, how heavy, a run) is decided from it, the same at every fps
     _heard: object = None     # what it was projected from (Heard, drop part): at() projects it again
     _part: object = None
 
@@ -1549,6 +1551,7 @@ def project(h: Heard, part: dict, fps: int) -> Features:
     s = {k: _sample(h.s[k], fps, n) for k in CONTINUOUS}
     kf = frames_at(h.hits[:, 0], FINE, fps)
     hits = np.ascontiguousarray(h.hits[kf < n])
+    ticks = np.rint(hits[:, 0]).astype(np.int64)
     kf = kf[kf < n]
     hits[:, 0] = kf
     ba = np.clip((hits[:, 1] - 0.40) / 0.50, 0.0, 1.0)
@@ -1561,7 +1564,7 @@ def project(h: Heard, part: dict, fps: int) -> Features:
     s.update(_drop_scalars(events, fps, n))
     return Features(fps=fps, n=n, duration=n / fps, spec=h.spec, s={k: np.ascontiguousarray(s[k], np.float32) for k in SCALARS},
                     drops=list(part["drops"]), rings=list(part["rings"]), hits=hits, _pcm=h._pcm, _lp=h._lp, _peak=h._peak,
-                    events=events, beats=picture_beats(h), _heard=h, _part=part)
+                    events=events, beats=picture_beats(h), hit_ticks=ticks, _heard=h, _part=part)
 
 
 def analyze(path: str, fps: int = 60, trim: bool = True, drops_at=None, find_drops: bool = True) -> Features:
