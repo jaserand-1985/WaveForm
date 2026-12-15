@@ -120,9 +120,28 @@ and the rest); the one accepted, Glasswing, is light round the badge. So this is
     bend the light round it). The drawn Kelvin wake is gone.
   - Checks: `qa` Deep Territory: flash 1.0, over, dark and fog 0, jump 3.7, drop/x 1.44; Break The Sky: flash 1.0,
     jump 3.7, drop/x 1.33. Acceptance ALL PASSED, API OK.
-- Draft 4: Deep Territory, High, the equalizer playing, seed 0.37. **Waiting for their verdict.**
+- Draft 4: Deep Territory, High, the equalizer playing, seed 0.37. The owner: "i liked the previous look of the
+  progress tracker, just move it under the water so it has refraction", and "once that's fixed i think I can accept
+  it".
+- Round 5: the tracker is the earlier one again (a small warm light, a ring of shadow round it, two fine arms of light
+  behind it at Kelvin's angle), now on the pool's floor: it is drawn where the eye's ray, bent by the surface, meets
+  the floor (x + KF g, as the cover), so every wave over it moves, stretches and splits it. The amber bead, its own
+  ripples and its lens are gone.
+- Then, on draft 4's outro: "it got 'too still' even though there were quiet sounds still playing". There was no
+  bass (the long waves' band), and the quiet pads and bells came out of the steep curve as a few pixels of motion.
+  Now every wavelength answers the whole sound of its moment too (`loudness()`), anything audible keeps the water at a
+  gentle floor of motion (the steeper curve above it, so grooves and drops are as they were), each soft note's attack
+  sends a ring on top (`chime()`: the mids' and highs' rise, only where the music is quiet), the slow swell breathes
+  with the sound, and the treble shimmers the reflections without needing energy. Measured as the mean change between
+  frames 1/30 s apart outside the badge (`previews\cymatics_dev\motion.py`), draft 4 against now: outro 2.3, 2.3, 1.8
+  against 4.0, 3.4, 2.4; intro 2.5 against 5.1; groove 6.9 against 8.8; drop 10.4 against 11.6 (draft 3's outro
+  was 1.7 to 1.9).
+- Checks: see the commit.
+- Draft 5: Deep Territory, High, the equalizer playing, seed 0.37. **Waiting for their verdict** (they: "once that's
+  fixed i think I can accept it"). If they accept: the role stays `optin` (a channel look, as Glasswing); a release
+  only when they ask.
 - Stills and scripts (git-ignored): `previews\cymatics_dev\` (`see.py`: stills with a badge, `EQ=1` plays its
-  equalizer; `covers.py`; `standard.py`, `high.py`: the drafts; `cymatics_round1.glsl` to `cymatics_round3.glsl`: the earlier drafts' shaders).
+  equalizer; `covers.py`; `standard.py`, `high.py`: the drafts; `cymatics_round1.glsl` to `cymatics_round5.glsl`: the earlier drafts' shaders; `motion.py`: how much a look moves).
 
 ## Dandelion, Opus 5.5's look (2026-12-15): rejected
 

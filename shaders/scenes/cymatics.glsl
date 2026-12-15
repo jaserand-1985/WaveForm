@@ -26,8 +26,9 @@
 //   - The thump: the badge's edge pushes the water when it swells, heaping a crest against itself, every kick sends a
 //     ring of every wavelength, and the water throws its light back up onto the badge's rim (meta "disc_light": the
 //     light map behind the badge; with the badge's own equalizer playing, that light is the meter's gain).
-//   - The clock: a bead of amber oil floats round the badge once a song: a lens (the floor under it seen magnified
-//     and upside down), with the lamps caught on its curve, a shadow ring under it, and its own little ripples.
+//   - The clock: a small warm light lies on the floor of the pool and goes round the badge once a song, with a ring of
+//     shadow round it and two fine arms of light behind it. It is under the water, so it is seen through the surface
+//     and wavers and splits with every wave that passes over it, as the cover does.
 // Everything runs on real time, as water does: a wave already on its way keeps its speed and its size until it has
 // left the frame, whatever the music does next; calm passages are calm because their waves are small. The standing
 // figure rings down over a second and a half when the music lets go of it.
@@ -91,8 +92,7 @@ struct Sea {
     float fig[3];
     float later;
     float shiver;
-    vec2 bead;                                                      // where the clock's bead floats
-    float bring;                                                    // the height of its own ripples here
+    float swell;                                                    // the slow swell's height: it breathes with the sound
 };
 
 // How loud the music was `age` seconds ago, all of it (broad bands, a quarter second averaged): calm 0.1 to 0.3, a
@@ -100,6 +100,16 @@ struct Sea {
 float loudness(float age){
     float a = min(age, 4.2) / 4.267;
     return (specSoft(0.15, a, 4.0) + specSoft(0.45, a, 4.0) + specSoft(0.75, a, 4.0)) / 3.0;
+}
+
+// A note's attack `age` seconds ago, any note above the bass (a bell, a pluck, a chord): how fast the mids and highs
+// rose then. In a quiet passage each one sends a gentle ring, as a kick does in a loud one (an outro of soft bells
+// stood still while they played); where the music is loud it gives way to the kicks.
+float chime(float age){
+    float a = min(age, 4.1) / 4.267, b = a + 0.09 / 4.267;
+    float now = specSoft(0.35, a, 1.6) + specSoft(0.55, a, 1.6) + specSoft(0.75, a, 1.6);
+    float was = specSoft(0.35, b, 1.6) + specSoft(0.55, b, 1.6) + specSoft(0.75, b, 1.6);
+    return sat((now - was) * 1.6) * (1.0 - smoothstep(0.32, 0.56, loudness(age))) * (1.0 - smoothstep(3.6, 4.1, age));
 }
 
 // A kick's attack `age` seconds ago: how fast the bass rose then. It strikes the water at every wavelength at once.
@@ -117,8 +127,13 @@ Sea sea(vec2 x, float lift, float drop, float R){
     float fall = (1.0 - 0.6 * u_build * exp(-s / 0.35)) / sqrt(1.0 + 2.5 * s);
     for (int j = 0; j < NW; ++j){
         float k = TAU / LAM[j], age = s / groupv(k);                // seconds since this part of the wave left the badge
-        float own = pow(sat((heard(BND[j], age, 1.8 + u_soft) - 0.15) / 0.80), 1.5);
-        own = max(own, 0.85 * thump(age));                          // a kick strikes every wavelength
+        // Each wavelength answers its own band, and every one of them the whole sound of that moment as well. Anything
+        // audible keeps the water at a gentle floor of motion; above it, the band's own steeper curve, so grooves and
+        // drops are as they were (an outro of quiet pads and bells froze: no bass, and its levels on the steep curve
+        // came to a few pixels).
+        float heardj = max(heard(BND[j], age, 1.8 + u_soft), 0.9 * loudness(age));
+        float own = max(pow(sat((heardj - 0.10) / 0.85), 1.35), 0.45 * smoothstep(0.05, 0.30, heardj));
+        own = max(own, 0.85 * thump(age)) + 0.9 * chime(age);       // a kick strikes every wavelength; a soft note rings on top
         float dir = pow(sat((heard(dirband, age, 2.4 + u_soft) - 0.15) / 0.80), 1.2);
         float damp = exp(-2.0 * NU * k * k * age);
         A.wave[j] = STEEP[j] / k * own * (0.60 + 0.40 * dir) * fall * damp * 0.62;
@@ -148,12 +163,8 @@ Sea sea(vec2 x, float lift, float drop, float R){
     A.fig[1] = M[1].w * f1 * hold;
     A.fig[2] = M[2].w * f2 * hold;
     A.later = smoothstep(0.55, 0.65, progress());
-    // The clock's bead and its own ripples: every kick makes it bob, and it rings like a float on a pond.
-    float ang = TAU * progress();
-    A.bead = 0.93 * vec2(sin(ang), cos(ang));
-    float rho = length(x - A.bead);
-    A.bring = rho < 0.34 ? 0.00030 * thump((rho - 0.03) / 0.42) * exp(-max(rho - 0.03, 0.0) / 0.09) : 0.0;
-    A.shiver = 0.009 * pow(sat((specSoft(0.78, 0.0, 3.0) - 0.20) / 0.70), 1.3) * (0.3 + 0.7 * lift) * (1.0 - 0.5 * u_build);
+    A.swell = (0.045 + 0.060 * smoothstep(0.08, 0.55, loudness(0.15))) * (1.0 - 0.6 * drop);
+    A.shiver = 0.009 * pow(sat((specSoft(0.78, 0.0, 3.0) - 0.20) / 0.70), 1.3) * (0.55 + 0.45 * lift) * (1.0 - 0.5 * u_build);
     return A;
 }
 
@@ -196,7 +207,7 @@ vec2 slope(vec2 x, Sea A, float N, float t, float drop){
 
     // A quiet pool is never quite still: slow N-fold swells drift round.
     {
-        float a = 0.065 * (1.0 - 0.6 * drop), k = 7.0, n = N;
+        float a = A.swell, k = 7.0, n = N;
         float Bs = bell((r - 0.95) / 0.62);
         float ang = n * th + 0.045 * u_time + TAU * u_seed;
         float rr = k * (r - R0) - 0.16 * u_time;
@@ -222,12 +233,6 @@ vec2 slope(vec2 x, Sea A, float N, float t, float drop){
 
     vec2 g = (er * gr + et * gt) * smoothstep(0.0, 0.03, se);
 
-    // The bead's own ripples: short capillary rings that leave it on every kick.
-    if (A.bring > 0.0){
-        vec2 d = x - A.bead;
-        float rho = max(length(d), 1e-4), k = TAU / 0.036;
-        g -= A.bring * k * sin(k * (rho - 0.03) - omega(k) * t) * d / rho * smoothstep(0.028, 0.036, rho);
-    }
     return g;
 }
 
@@ -301,13 +306,20 @@ vec4 scene(vec2 p, vec2 uv){
     light = light / 3.0 + C_HOT * 0.012 * sq(max(peak - 6.0, 0.0));
     white /= 3.0;
 
-    // The clock's bead throws a ring of shadow on the floor round the light it gathers.
-    vec2 b = A.bead;
-    float RB = 0.032 * (1.0 + 0.05 * u_kick * u_big);               // it bobs up toward the eye on a kick
-    float bd = length(x - b);
-    float shade = 1.0 - 0.55 * bell((bd - 1.25 * RB) / (0.45 * RB));
+    // The clock: a small warm light on the pool's floor, once round from the top, a ring of shadow round it and two
+    // fine arms of light behind it (Kelvin's 19.5 degrees). It is drawn where the eye's ray, bent by the surface, meets
+    // the floor (as the cover is), so every wave over it moves it, stretches it and splits it.
+    float a = TAU * progress();
+    vec2 nrm2 = vec2(sin(a), cos(a)), tng = vec2(nrm2.y, -nrm2.x);
+    vec2 b = 0.93 * nrm2;
+    vec2 xf = x + KF * g;
+    float bd = length(xf - b), fb = fwidth(bd);
+    float shade = 1.0 - 0.75 * bell((bd - 0.016) / 0.010);
     light *= shade;
     white *= shade;
+    float behind = -dot(xf - b, tng), aside = abs(dot(xf - b, nrm2));
+    light += mix(ink, fire, 0.5) * 3.0 * bell((aside - 0.354 * behind) / (0.0022 + 0.5 * px + 0.5 * fb)) * step(0.0, behind)
+           * exp(-behind / 0.07) * smoothstep(0.004, 0.02, behind);
 
     // The floor is seen through the surface (refraction moves it with the slope), lit by the lamp in the middle of the
     // pool, brighter in a drop; the cover keeps its own colours (a pale one held lower, or the pool turns to haze).
@@ -337,29 +349,8 @@ vec4 scene(vec2 p, vec2 uv){
 
     vec3 col = C_BG * 0.25 + (1.0 - F) * under + over;
 
-    // ---- The bead: a drop of amber oil riding the water, a little lens, as a drop looks from above. Through it the floor
-    // is magnified and upside down; the overhead lamp's light, gathered by it, glows in a crescent on the side away from
-    // the lamp; on the side toward it, its curve holds one sharp catchlight and a thin arc of the ring lamp; its rim
-    // mirrors most (Fresnel); the water climbs it in a meniscus. It tilts as the waves pass under it.
-    if (bd < RB * 1.3 + 3.0 * px){
-        vec2 d = (x - b) / RB;
-        float q = length(d);
-        vec2 dn = d / max(q, 1e-4), out_ = b / max(length(b), 1e-4);  // the overhead lamp is over the badge: inward
-        float cap = sqrt(max(1.0 - q * q, 0.0));
-        vec3 amber = mix(fire, vec3(1.0), 0.20);
-        vec3 seen = floorArt(p + scale * (-1.6 * (x - b)), r) * (1.3 - 0.5 * pale);
-        vec3 body = amber * (0.025 + 2.4 * seen) * (0.30 + 0.70 * cap);
-        body += mix(amber, vec3(1.0), 0.35) * 1.1 * bell((q - 0.76) / 0.10) * smoothstep(0.25, 0.90, dot(dn, out_));
-        float Fb = 0.04 + 0.96 * pow(1.0 - cap, 5.0);
-        vec2 hc = -0.36 * out_ + 1.2 * g;
-        float catchl = bell(length(d - hc) / 0.11);
-        float arc = bell((length(d + 0.10 * out_) - 0.66) / 0.085) * smoothstep(0.15, 0.85, dot(dn, -out_));
-        vec3 bead = body * (1.0 - Fb) + Fb * mix(side, C_HOT, 0.4) * 0.7 + vec3(1.0) * 3.2 * catchl
-                  + mix(side, C_HOT, 0.5) * 1.5 * arc;
-        float inside = smoothstep(RB + 1.2 * px, RB - 1.2 * px, bd);
-        float menb = bell((bd - 1.07 * RB) / (0.05 * RB + 0.6 * px)) * (1.0 - inside);
-        col = mix(col, bead, inside) + mix(ink, C_HOT, 0.3) * 0.5 * menb;
-    }
+    // The clock's light itself, seen through the surface.
+    col += (1.0 - F) * mix(fire, vec3(1.0), 0.45) * (2.6 * bell(bd / (0.0042 + 0.6 * px + 0.5 * fb)) + 0.10 * glow(bd, 0.016));
 
     // The meniscus: the water climbs the badge's edge and catches the light all round.
     float men = r - R;
