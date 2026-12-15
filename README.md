@@ -41,7 +41,7 @@
 the middle (WaveForm's, or your own logo), the spectrum round it, the cover behind. **Pick** puts one look of your
 choice on every song you add. Each look shows on your own song before you render it.
 
-**Default v4** lights the badge with the music. Curved glass fins bend on the beat, with bass at the top
+**Glasswing** (the fourth Default look) lights the badge with the music. Curved glass fins bend on the beat, with bass at the top
 and treble at the bottom. On drops, wings unfold on both sides. Each note travels out to the tips, trailing
 sparks. A small bead of light circles the badge once per song. Choose it under **Pick** for one batch or
 under **Default** to keep using it.

@@ -1,10 +1,10 @@
 /* meta
-{"title": "Default v4", "family": "channel", "roles": ["optin"], "energy": 2, "mood": [0.5, 0.5], "demo_palette": "static",
+{"title": "Glasswing", "family": "channel", "roles": ["optin"], "energy": 2, "mood": [0.5, 0.5], "demo_palette": "static",
  "disc_art": "emblem", "disc_light": true, "disc": [0.0, 0.0, 0.38], "rings": ["none"], "hit_soft": 0.38, "ring_soft": 0.60, "kick_light": 1.0,
  "ring_fx": {"shade": 0.0, "rays": 0.0, "dust": 0.0, "shock": 0.32, "rim": 0.0}, "clock": [0.094, 0.201, 1.0],
  "post": {"bloom": 0.67, "threshold": 0.82, "vignette": 0.46, "grain": 0.63, "ca": 0.56, "punch": 0.55}}
 */
-// Default v4 | The glasswing
+// Glasswing (default_v4, once "Default v4") | The glasswing
 // The iris reads the live spectrum. Behind it the same sound travels out along two
 // wings of light, so the last two seconds of a drop are still in the picture.
 // The wings move on the look's own clock (meta "clock"): in a calm passage they

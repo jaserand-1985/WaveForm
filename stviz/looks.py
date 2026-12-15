@@ -127,7 +127,8 @@ def legacy(man: dict | None = None) -> list[str]:
 # Short names the menu and --look take besides a scene's own.
 ALIAS = {"d2": "default_v2", "v2": "default_v2", "default2": "default_v2",
          "d3": "default_v3", "v3": "default_v3", "default3": "default_v3",
-         "d4": "default_v4", "v4": "default_v4", "default4": "default_v4", "default v4": "default_v4"}
+         "d4": "default_v4", "v4": "default_v4", "default4": "default_v4", "default v4": "default_v4",
+         "glasswing": "default_v4"}                     # Default v4's name since it was finished (its id stays)
 
 
 def resolve(name: str | None, cfg: dict) -> str | None:

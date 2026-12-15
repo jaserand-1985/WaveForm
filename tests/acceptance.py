@@ -734,7 +734,8 @@ def test_channel_look():
     assert man["emblem"]["roles"] == ["optin"] and man["emblem"].get("disc_art") == "emblem", man.get("emblem")
     v4 = man["default_v4"]
     assert v4["roles"] == ["optin"] and v4["disc_art"] == "emblem" and v4["rings"] == ["none"], v4
-    for name in ("d4", "v4", "default4", "Default v4", "default_v4"):
+    assert v4["title"] == "Glasswing", v4["title"]                    # its name; its id stays default_v4
+    for name in ("d4", "v4", "default4", "Default v4", "default_v4", "Glasswing", "glasswing"):
         assert L.resolve(name, c) == "default_v4", name
     assert L.resolve("default", {**c, "look": {**c["look"], "default": "default_v4"}}) == "default_v4"
 

@@ -82,7 +82,7 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   Edition) are there at 60 and 30 fps. Screenshot: `previews\drops_confidence.png`.
 
 
-## Default v4, "Glasswing" (2026-12-14; GPT 6.3 Astra's look, finished here; committed, not released)
+## Glasswing (`default_v4`; "Default v4" until it was finished) (2026-12-14; GPT 6.3 Astra's look, finished here; committed, not released)
 
 The owner asked Codex (GPT 6.3 Astra, Max) for "a 'default v4' music visualizer style option in waveform that shows
 off all your capabilities", with a standard-quality draft of Deep Territory to look at each round. Its second session

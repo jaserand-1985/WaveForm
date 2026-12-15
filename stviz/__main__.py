@@ -247,7 +247,7 @@ def _ask_look(cfg: dict, n: int) -> str | None:
     if "default_v3" in own:
         print("   d3    = default_v3   the round spectrum with the particle field")
     if "default_v4" in own:
-        print("   d4    = default_v4   curved glass fins and wings of light")
+        print("   d4    = default_v4   Glasswing: curved glass fins and wings of light")
     print("   or one visual by name:  " + "  ".join(v for v in names if v not in old and v not in own))
     if old:
         print("   legacy:  " + "  ".join(old))

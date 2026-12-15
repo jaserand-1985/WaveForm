@@ -1345,7 +1345,7 @@ mod screen {
                 visual("emblem", "Emblem", "default"),
                 visual("default_v2", "Default v2", "channel"),
                 visual("default_v3", "Default v3", "channel"),
-                visual("default_v4", "Default v4", "channel"),
+                visual("default_v4", "Glasswing", "channel"),
                 visual("ocean", "Ocean", "world"),
             ],
             default: "emblem".into(),
@@ -1422,12 +1422,12 @@ mod screen {
     }
 
     #[test]
-    fn default_v4_fits_the_gallery_and_settings() {
+    fn glasswing_fits_the_gallery_and_settings() {
         let mut s = Screen::sized(app(), Vec2::new(1180.0, 760.0));
         s.click("Default");
         s.settle();
-        assert_eq!(s.rect("Emblem (default)").top(), s.rect("Default v4").top());
-        s.click("Default v4");
+        assert_eq!(s.rect("Emblem (default)").top(), s.rect("Glasswing").top());
+        s.click("Glasswing");
         assert_eq!(s.app.get_str(&["look", "default"], ""), "default_v4");
 
         s.app.settings_open = true;
@@ -1435,9 +1435,9 @@ mod screen {
         // Settings is drawn last, above the gallery, which also has a tile named Emblem.
         let tile = |name: &str| s.named.iter().rev().find(|(n, role, _)| n == name && *role == Role::RadioButton).expect("settings tile").2;
         let first = tile("Emblem");
-        let last = tile("Default v4");
+        let last = tile("Glasswing");
         assert_eq!(first.top(), last.top());
-        assert!(last.right() < (first.left() + s.rect("Close").right()) / 2.0, "Default v4 overlaps the other settings column");
+        assert!(last.right() < (first.left() + s.rect("Close").right()) / 2.0, "Glasswing overlaps the other settings column");
     }
 
     /// The song's own reactions in its Colors sheet: a slider takes a click where it is drawn and the song has its own
