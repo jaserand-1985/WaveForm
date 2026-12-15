@@ -165,6 +165,35 @@ if True:
     assert out[0]["pinned"] == [tl["last"]] and out[0]["source"] == "app" and all("confidence" in f for f in out[0]["found"]), out
     code, out, _ = call("drops", {"song": title, "drops": None})
     assert code == 0 and out[0]["source"] != "app", out
+    # They're right (docs/AUDIO_TIMING_REVIEW.md 3): the finder's list saved as the editor saves it, with the snapshot of
+    # its ticks; a fresh process reads both back, and a render's analysis (the settings' list), from a cold cache too,
+    # draws the drops exactly as the finder's own does at both rates. A settings save keeps the snapshot; a list saved
+    # without one, or for a song file that has changed since its timeline was read, keeps none.
+    code, out, _ = call("timeline", {"song": title, "points": 400})
+    tl = out[0]
+    entries = [f["t"] if f["main"] else f"{f['t']:.3f} soft" for f in tl["found"]]
+    kept = [{"t": f["t"], "tick": f["tick"], "end": f["end"], "next": f["next"]} for f in tl["found"]]
+    assert tl["file"] and tl["kept"] is None and kept and all(k["tick"] < k["end"] for k in kept), tl
+    code, out, err = call("drops", {"song": title, "drops": entries, "kept": kept, "file": tl["file"]})
+    assert code == 0 and out[0]["kept"] == kept, (out, err[-800:])
+    call("settings", {"react": {"camera": 0.8}})
+    assert json.loads(USER.read_text(encoding="utf-8"))["found_drops"][title]["drops"] == kept, "a settings save let the snapshot go"
+    shutil.rmtree(ROOT / ".cache", ignore_errors=True)                                        # a cold cache
+    code, out, _ = call("timeline", {"song": title, "points": 400})
+    assert out[0]["kept"] == kept and out[0]["source"] == "app" and len(out[0]["pinned"]) == len(entries), out[0]["pinned"]
+    probe = ("import json, sys; from stviz import preview as P; s = sys.argv[1]; "
+             "print(json.dumps({str(r): [P.features(s, r).events, P.features(s, r, pins=None).events] for r in (30, 60)}))")
+    r = subprocess.run([PY, "-c", probe, str(ROOT / "songs" / "Api Song.wav")], capture_output=True, cwd=str(ROOT), env=env)
+    drawn = json.loads(r.stdout.decode("utf-8").strip().splitlines()[-1])
+    assert all(mine == own and mine for mine, own in drawn.values()), (drawn, r.stderr.decode("utf-8", "replace")[-800:])
+    code, out, _ = call("drops", {"song": title, "drops": entries, "kept": kept, "file": "1:2"})      # another file's ticks
+    assert code == 0 and out[0]["kept"] is None and "found_drops" not in json.loads(USER.read_text(encoding="utf-8")), out
+    code, out, _ = call("drops", {"song": title, "drops": entries, "kept": kept})                    # the file as it is now
+    assert out[0]["kept"] == kept, out
+    code, out, _ = call("drops", {"song": title, "drops": entries})                                  # an edit by hand: none kept
+    assert out[0]["kept"] is None, out
+    code, out, _ = call("drops", {"song": title, "drops": None})
+    assert code == 0 and "found_drops" not in json.loads(USER.read_text(encoding="utf-8")), "forgetting the list forgets its snapshot"
     # A song's own colours (the app's Colours sheet): what to start from, saved, kept by a settings save, listed, used by
     # a still (and an unsaved one given with the picture), refused when wrong, let go.
     code, out, err = call("colors", {"song": title})

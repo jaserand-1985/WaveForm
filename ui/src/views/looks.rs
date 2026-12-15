@@ -367,13 +367,17 @@ impl App {
     fn quick_drops(&mut self, title: &str, list: Option<&serde_json::Value>, on: bool) {
         let Some(engine) = &self.engine else { return };
         if on {
-            let back = self.drops_kept.remove(title).and_then(|v| v.as_array().cloned());
-            engine.save_drops(title, back);
+            // The list, and the snapshot of the finder's drops it kept (so the picture comes back as it was).
+            let back = self.drops_kept.remove(title);
+            let list = back.as_ref().and_then(|v| v.get("list")).and_then(|v| v.as_array().cloned());
+            let kept = back.as_ref().and_then(|v| v.get("kept")).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+            engine.save_drops(title, list, kept, None);
         } else {
             if let Some(list) = list.filter(|v| v.as_array().is_some_and(|a| !a.is_empty())) {
-                self.drops_kept.insert(title.to_string(), list.clone());
+                let kept = self.info.as_ref().and_then(|i| i.songs.iter().find(|s| s.title == title)).and_then(|s| s.kept.clone());
+                self.drops_kept.insert(title.to_string(), serde_json::json!({"list": list, "kept": kept}));
             }
-            engine.save_drops(title, Some(Vec::new()));
+            engine.save_drops(title, Some(Vec::new()), Vec::new(), None);
         }
         if self.drops.song.as_deref() == Some(title) {
             // The Drops sheet reads the song again when it opens.
@@ -386,7 +390,7 @@ impl App {
         let root = self.engine.as_ref().map(|e| e.location.root.clone()).unwrap_or_default();
         let setting = |path: &str| self.settings.pointer(path).map_or(String::new(), |v| v.to_string());
         let look = format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             setting("/look/emblem_colors"),
             setting("/look/badge"), // the Default looks' badge
             setting("/look/circle"),
@@ -394,6 +398,7 @@ impl App {
             setting("/timing/drops"),
             setting("/react"), // camera, kick brightness and drop flash change the picture too
             song.drops.as_ref().map_or(String::new(), |d| d.to_string()),
+            song.kept.as_ref().map_or(String::new(), |d| d.to_string()), // the finder's drops it keeps as found
             // The song's own colours: the Colours sheet's while they are set there.
             crate::colors::Own::key(self.colors_for(song).as_ref()),
             // The Default looks show the song's timed lyrics: their timing, the style, and the switches.

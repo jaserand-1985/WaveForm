@@ -483,10 +483,12 @@ impl Engine {
         });
     }
 
-    /// Saves one song's drops by ear (None: back to config.toml's list or the finder).
-    pub fn save_drops(&self, song: &str, drops: Option<Vec<Value>>) {
+    /// Saves one song's drops by ear (None: back to config.toml's list or the finder), with the snapshot of the drops in
+    /// it that are still the finder's own (`model::Kept` as JSON; the engine keeps it for `file`, the song file the
+    /// timeline was read from, or the song file now when none is given).
+    pub fn save_drops(&self, song: &str, drops: Option<Vec<Value>>, kept: Vec<Value>, file: Option<String>) {
         let title = song.to_string();
-        self.ask("drops", json!({"song": song, "drops": drops}), move |result| Msg::Drops { song: title, result });
+        self.ask("drops", json!({"song": song, "drops": drops, "kept": kept, "file": file}), move |result| Msg::Drops { song: title, result });
     }
 
     /// What a song's colours start from (its cover's, the channel's, the palettes) and its own as saved.

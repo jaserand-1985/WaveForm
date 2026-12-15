@@ -20,6 +20,11 @@ is main/soft compared):
           projection is checked against an oracle of its own (frame_oracle, integers only): every source start and end
           on the frame it converts to. A frame grid can move a drop out of the tolerance (Draft's 30 fps puts a tick
           halfway between two frames on the later one): such a drop is named as an output-only miss.
+  approval per rate: the finder's drops kept as the editor keeps them (They're right, Use what the finder found: the
+          list and the snapshot of their ticks, editor_entries), through the engine's drop cache (written, read back):
+          the drops' frames, the drop, impact and build curves, the ring rows and the scene mix must be what the finder's
+          own analysis draws (docs/AUDIO_TIMING_REVIEW.md 3). Also named: what the same list with no snapshot (a list
+          by ear at those times) would change.
   pinned  per rate: every song analysed with its combined list. Each mark's frame is worked out here from its
           milliseconds (frame_oracle), two on one frame merged once (main wins), and compared with Features.events,
           with the ring rows (exactly one on each main drop's frame, none elsewhere) and with the impact (1 on each
@@ -272,6 +277,37 @@ def pinned_report(marks, events, rings, impact, fps: int, lo: int, hi: int) -> d
     return out
 
 
+def editor_entries(found: list[dict]) -> tuple[list, dict]:
+    """What the editor saves when it keeps the finder's drops: the list as the settings write it (a main drop's seconds,
+    a soft one's "61.735 soft", to the millisecond: ui drops.rs Mark::entry, api._drop_entry) and the snapshot of their
+    ticks as the engine reads it back ({millisecond: (tick, end, next)}: preview.kept_drops)."""
+    entries, kept = [], {}
+    for f in found:
+        q = ms_of(f["t"])
+        s = f"{q / 1000:.3f}"
+        entries.append(q / 1000 if f["main"] else f"{s[:-1] if s.endswith('0') else s} soft")
+        kept[q] = (f["tick"], f["end"], f["next"])
+    return entries, kept
+
+
+def approval_report(path, h, auto: dict, fps: int, trim: bool) -> dict:
+    """The finder's drops kept as the editor keeps them, against the finder's own analysis at fps (see the module's
+    docstring): {"same", "diffs": what differs, "without": [(start, end as found, end with no snapshot)] seconds}."""
+    from stviz import gl
+    entries, kept = editor_entries(auto["found"])
+    fa = A.with_drops(h, part=auto, fps=fps)
+    P.analysis(str(path), fps, entries, True, trim, kept)               # written to the cache ...
+    fb = P.analysis(str(path), fps, entries, True, trim, kept)          # ... and read back
+    diffs = [] if fa.events == fb.events else ["frames"]
+    diffs += [k for k in ("drop", "impact", "build") if not np.array_equal(fa.s[k], fb.s[k])]
+    rows = lambda f: gl.hit_table(f)[:, :3].tolist()  # noqa: E731
+    diffs += [] if rows(fa) == rows(fb) else ["rings and kicks"]
+    diffs += [] if np.array_equal(A.drop_mix(fa), A.drop_mix(fb)) else ["scene mix"]
+    plain = A.with_drops(h, part=A.drop_part(h, entries, True), fps=fps)
+    without = [(round(a / fps, 3), round(b / fps, 3), round(b2 / fps, 3)) for (a, b, _), (a2, b2, _) in zip(fa.events, plain.events) if (a, b) != (a2, b2)]
+    return {"same": not diffs, "diffs": diffs, "without": without}
+
+
 def _problems(r: dict, keys) -> list[str]:
     return [f"{k} {', '.join(f'{x:.3f}' for x in r[k])}" for k in keys if r[k]]
 
@@ -347,6 +383,8 @@ def main() -> int:
             o = output_report(src, f.events, ring_frames(f), f.s["impact"], fps, video_frames(h, fps), marks["combined"].get(title, []))
             o.update({k: score(o["preds"], marks[k].get(title, [])) for k in ("config", "combined")})
             row[str(fps)] = o
+            if auto.get("found") and "next" in auto["found"][0]:          # an engine that keeps the finder's ticks
+                o["approval"] = approval_report(path, h, auto, fps, trim)
             if pinned is not None:
                 g = A.with_drops(h, part=pinned, fps=fps)
                 o["pinned"] = pinned_report(marks["combined"][title], g.events, ring_frames(g), g.s["impact"], fps, 0, h.n_out - 2 * A.RATE - 1)
@@ -359,6 +397,8 @@ def main() -> int:
             parts.append(f"{fps}: " + "; ".join((["frames: " + "; ".join(only)] if only else []) + (["projection: " + "; ".join(proj)] if proj else [])) if only or proj else f"{fps}: same")
             if pinned is not None and not o["pinned"]["clean"]:
                 parts.append(f"{fps} pinned: " + "; ".join(_problems(o["pinned"], PIN_KEYS)))
+            if "approval" in o and not o["approval"]["same"]:
+                parts.append(f"{fps} approval changes: " + ", ".join(o["approval"]["diffs"]))
         clean = all(p.endswith(("ok", "same")) for p in parts)
         print(f"{'  ' if clean else '!!'} {title:28s} {' | '.join(parts)}", flush=True)
         if a.trace:                                              # rates share one analysis: the trace once
@@ -396,6 +436,12 @@ def main() -> int:
         print(f"{fps:2d} fps   output-only misses (the frame grid, not the finder): {', '.join(lost) or 'none'}")
         fl = [x for t, r in songs.items() for x in flagged(r[str(fps)]["found"], marks["combined"].get(t, []))]
         print(f"{fps:2d} fps   confidence: " + "; ".join(f"{c} {sum(not ok for x, ok, _ in fl if x == c)} of {sum(x == c for x, _, _ in fl)} wrong" for c in ("strong", "check")))
+        ap = [(t, r[str(fps)]["approval"]) for t, r in songs.items() if "approval" in r[str(fps)]]
+        if ap:
+            wo = [(t, x) for t, r in ap for x in r["without"] if abs(x[1] - x[2]) > 0.5]
+            print(f"{fps:2d} fps   approval: {sum(r['same'] for _, r in ap)} of {len(ap)} songs draw the finder's drops kept as found exactly as "
+                  f"found; with no snapshot {sum(len(r['without']) for _, r in ap)} drops would change, {len(wo)} ends by over 0.5 s"
+                  + (": " + ", ".join(f"{t} {x[1]:.3f} -> {x[2]:.3f}" for t, x in wo) if wo else ""))
         if not a.no_pinned:
             p = [r[str(fps)]["pinned"] for r in songs.values()]
             print(f"{fps:2d} fps   pinned: {sum(x['marks'] for x in p)} marks ({sum(x['expected'] for x in p)} frames after merging): "

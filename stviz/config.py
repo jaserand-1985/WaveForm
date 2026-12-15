@@ -72,6 +72,7 @@ DEFAULTS = {
     "lyrics_styles": {},                                         # song title = its own lyrics style, over [look] lyrics_style
     "lyrics_no_parens": [],                                      # songs whose words in ( ) are left out (their Lyrics editor)
     "colors": {},                                                # song title = its own colours (the app's Colours sheet; cover.tuning)
+    "found_drops": {},                                           # song title = the finder's drops its list keeps as found (api.drops)
 }
 
 

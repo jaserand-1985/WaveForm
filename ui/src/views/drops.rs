@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Vec2};
 use serde_json::{Value, json};
 
-use crate::model::Timeline;
+use crate::model::{Found, Kept, Timeline};
 use crate::theme::{self, CYAN, HAIRLINE, QUIET, TEXT, VIOLET};
 use crate::views;
 use crate::{App, win};
@@ -26,9 +26,28 @@ const DOUBT_TIP: &str = "The finder is not sure of this drop: listen to it befor
 pub struct Mark {
     pub t: f64,
     pub main: bool,
+    /// While the drop is still the finder's own as it found it (shown as found, kept by They're right or Use what the
+    /// finder found, its time never changed here): its ticks, saved with the list so that keeping it changes nothing
+    /// in the picture. A time placed, dragged, typed or nudged here is the owner's: none. Main or soft may change.
+    pub kept: Option<Kept>,
 }
 
 impl Mark {
+    /// A drop at `t` placed by hand.
+    pub fn at(t: f64, main: bool) -> Mark {
+        Mark { t, main, kept: None }
+    }
+
+    /// A drop the finder found, with its ticks when the engine gives them.
+    pub fn found(f: &Found) -> Mark {
+        Mark { t: f.t, main: f.main, kept: Kept::of(f) }
+    }
+
+    /// Its time in the list, in whole milliseconds (how the settings hold it, and how a snapshot is matched to it).
+    fn ms(&self) -> i64 {
+        (self.t * 1000.0).round() as i64
+    }
+
     /// As the settings write it: `64.05` (main), `"113.00 soft"`; to the millisecond, as placed or typed
     /// (`64.123`, `"61.735 soft"`). The engine uses a saved time as it is.
     fn entry(self) -> Value {
@@ -47,8 +66,8 @@ pub fn parse(list: &[Value]) -> Vec<Mark> {
     let mut marks: Vec<Mark> = list
         .iter()
         .filter_map(|v| match v {
-            Value::Number(n) => n.as_f64().map(|t| Mark { t, main: true }),
-            Value::String(s) => s.to_lowercase().replace("soft", "").trim().parse::<f64>().ok().map(|t| Mark { t, main: !s.to_lowercase().contains("soft") }),
+            Value::Number(n) => n.as_f64().map(|t| Mark::at(t, true)),
+            Value::String(s) => s.to_lowercase().replace("soft", "").trim().parse::<f64>().ok().map(|t| Mark::at(t, !s.to_lowercase().contains("soft"))),
             _ => None,
         })
         .collect();
@@ -113,7 +132,16 @@ impl Editor {
         let pinned = timeline.pinned.as_deref().map(parse);
         self.unsaved_found = pinned.is_none();
         self.finder = pinned.is_none();
-        self.marks = pinned.unwrap_or_else(|| timeline.found.iter().map(|f| Mark { t: f.t, main: f.main }).collect());
+        self.marks = match pinned {
+            // The drops of the list that are still the finder's, as the engine kept them with it: their ticks again.
+            Some(mut marks) => {
+                for m in &mut marks {
+                    m.kept = timeline.kept.iter().flatten().find(|k| (k.t * 1000.0).round() as i64 == m.ms()).copied();
+                }
+                marks
+            }
+            None => timeline.found.iter().map(Mark::found).collect(),
+        };
         self.saved = self.marks.clone();
         self.history.clear();
         self.forget_asked = false;
@@ -141,13 +169,36 @@ impl Editor {
             .unwrap_or(t)
     }
 
-    /// Why the finder is not sure of mark `m`, when it is the finder's own (still at the time and of the kind it found).
+    /// Why the finder is not sure of mark `m`, when it is the finder's own (still at the tick and of the kind it found;
+    /// from an engine that gives no ticks, at its time).
     pub fn doubt_of(&self, m: &Mark) -> Option<String> {
         if !self.finder {
             return None;
         }
         let tl = self.timeline.as_ref()?;
-        tl.found.iter().find(|f| (f.t - m.t).abs() < 5e-4 && f.main == m.main).and_then(|f| f.doubt()).map(str::to_string)
+        let same = |f: &&Found| f.main == m.main && f.tick.map_or((f.t - m.t).abs() < 5e-4, |tick| m.kept.is_some_and(|k| k.tick == tick));
+        tl.found.iter().find(same).and_then(|f| f.doubt()).map(str::to_string)
+    }
+
+    /// Mark `i` moved to `t` by hand (dragged, typed, nudged): from now on the owner's time, not the finder's tick.
+    fn set_time(&mut self, i: usize, t: f64) {
+        if let Some(m) = self.marks.get_mut(i)
+            && m.t != t
+        {
+            m.t = t;
+            m.kept = None;
+        }
+    }
+
+    /// What a save sends: the list as the settings write it, and the snapshot of the drops in it that are still the
+    /// finder's own (`Kept`, each at its time in the list).
+    pub fn request(&self) -> (Vec<Value>, Vec<Value>) {
+        let kept = self
+            .marks
+            .iter()
+            .filter_map(|m| m.kept.map(|k| json!({"t": m.ms() as f64 / 1000.0, "tick": k.tick, "end": k.end, "next": k.next})))
+            .collect();
+        (self.marks.iter().map(|m| m.entry()).collect(), kept)
     }
 
     /// Selects the drop before (-1) or after (+1) the selected one (Up, Down): the first or last when none is.
@@ -177,7 +228,7 @@ impl Editor {
             self.selected = Some(i); // one there already
             return;
         }
-        self.marks.push(Mark { t, main: true });
+        self.marks.push(Mark::at(t, true));
         self.selected = Some(self.marks.len() - 1);
         self.changed();
     }
@@ -313,7 +364,8 @@ impl App {
         }
         d.saved = d.marks.clone();
         if let (Some(engine), Some(song)) = (&self.engine, &self.drops.song) {
-            engine.save_drops(song, Some(self.drops.marks.iter().map(|m| m.entry()).collect()));
+            let (list, kept) = self.drops.request();
+            engine.save_drops(song, Some(list), kept, self.drops.timeline.as_ref().and_then(|tl| tl.file.clone()));
         }
     }
 
@@ -430,10 +482,11 @@ impl App {
             });
         });
         ui.add_space(2.0);
-        let source = match (&self.drops.timeline, self.drops.unsaved_found) {
-            (None, _) => String::new(),
-            (Some(_), true) => "What the drop finder found, not checked by ear. Listen; change anything, or press They're right: it is saved as yours.".into(),
-            (Some(tl), false) => match tl.source.as_deref() {
+        let source = match (&self.drops.timeline, self.drops.unsaved_found, self.drops.finder) {
+            (None, _, _) => String::new(),
+            (Some(_), true, _) => "What the drop finder found, not checked by ear. Listen; change anything, or press They're right: it is saved as yours.".into(),
+            (Some(_), false, true) => "The finder's drops, saved as this song's list but not checked by ear. Listen; change anything, or press They're right.".into(),
+            (Some(tl), false, false) => match tl.source.as_deref() {
                 Some("app") => "Your list, placed here. Saved as you change it; it wins over config.toml and the finder.".into(),
                 Some("config") => "Your list from config.toml. Change anything and it is saved here instead.".into(),
                 _ => "Saved as you change it.".into(),
@@ -441,8 +494,10 @@ impl App {
         };
         ui.horizontal_wrapped(|ui| {
             views::quiet(ui, source);
+            // Whenever the marks are the finder's and not yet checked (shown as found, or put back by Use what the finder
+            // found): its doubts show on them, and this is how they are confirmed.
             if self.drops.timeline.is_some()
-                && self.drops.unsaved_found
+                && self.drops.finder
                 && views::bright_button(ui, "They're right").on_hover_text("Keep the finder's drops as they are, as checked by ear").clicked()
             {
                 self.drops.finder = false; // checked by ear: no doubt is shown on them any more
@@ -546,7 +601,7 @@ impl App {
             // Let go of the empty list, as "Forget my list" does: config.toml's list or the finder's is used again.
             self.drops.dirty = None;
             self.drops.forgotten = None;
-            engine.save_drops(song, None);
+            engine.save_drops(song, None, Vec::new(), None);
         }
     }
 
@@ -619,7 +674,7 @@ impl App {
                         .on_hover_text("Exact time, used as it is (drag or type; ← → nudge by 0.01 s, Shift by 0.1 s). A drop cannot start in the 2 s after the music ends.")
                         .changed()
                     {
-                        self.drops.marks[i].t = t;
+                        self.drops.set_time(i, t);
                         self.drops.changed();
                     }
                     views::quiet(ui, player_clock(t));
@@ -639,7 +694,7 @@ impl App {
                         self.drops.dirty = None;
                         self.drops.forgotten = Some(self.drops.marks.clone());
                         if let (Some(engine), Some(song)) = (&self.engine, &self.drops.song) {
-                            engine.save_drops(song, None);
+                            engine.save_drops(song, None, Vec::new(), None);
                         }
                     } else {
                         self.drops.forget_asked = true;
@@ -651,7 +706,7 @@ impl App {
                 if ui.button("Use what the finder found").on_hover_text("Replace the list with the finder's drops").clicked()
                     && let Some(tl) = &self.drops.timeline
                 {
-                    self.drops.marks = tl.found.iter().map(|f| Mark { t: f.t, main: f.main }).collect();
+                    self.drops.marks = tl.found.iter().map(Mark::found).collect(); // with their ticks: the picture as found
                     self.drops.finder = true; // the finder's again: its doubts show until each is changed or kept
                     self.drops.selected = None;
                     self.drops.changed();
@@ -861,7 +916,8 @@ impl App {
             && response.dragged()
             && i < self.drops.marks.len()
         {
-            self.drops.marks[i].t = self.drops.snap(t_of(p.x.clamp(lane.left(), lane.right()), v0, v1), free);
+            let t = self.drops.snap(t_of(p.x.clamp(lane.left(), lane.right()), v0, v1), free);
+            self.drops.set_time(i, t);
         }
         if response.drag_stopped() && self.drops.dragging.take().is_some() {
             self.drops.changed();
@@ -978,7 +1034,8 @@ impl App {
                     self.drops.changed();
                 } else if left || right {
                     let step = if shift { 0.1 } else { 0.01 } * if left { -1.0 } else { 1.0 };
-                    self.drops.marks[i].t = (self.drops.marks[i].t + step).min(latest(&tl)).max(0.05);
+                    let t = (self.drops.marks[i].t + step).min(latest(&tl)).max(0.05);
+                    self.drops.set_time(i, t);
                     self.drops.changed();
                 }
             }
@@ -1005,17 +1062,17 @@ mod tests {
     #[test]
     fn drop_lists_round_trip() {
         let marks = parse(&[json!(73.4), json!("113.0 soft"), json!("50.03"), json!(true)]);
-        assert_eq!(marks, vec![Mark { t: 50.03, main: true }, Mark { t: 73.4, main: true }, Mark { t: 113.0, main: false }]);
+        assert_eq!(marks, vec![Mark::at(50.03, true), Mark::at(73.4, true), Mark::at(113.0, false)]);
         assert_eq!(marks[2].entry(), json!("113.00 soft"));
         assert_eq!(marks[1].entry(), json!(73.4));
         // To the millisecond, as placed or typed; the lists saved before read and write back as they were.
-        assert_eq!(Mark { t: 64.05, main: true }.entry(), json!(64.05));
-        assert_eq!(Mark { t: 64.123_4, main: true }.entry(), json!(64.123));
-        assert_eq!(Mark { t: 61.735, main: false }.entry(), json!("61.735 soft"));
-        assert_eq!(Mark { t: 45.1, main: false }.entry(), json!("45.10 soft"));
+        assert_eq!(Mark::at(64.05, true).entry(), json!(64.05));
+        assert_eq!(Mark::at(64.123_4, true).entry(), json!(64.123));
+        assert_eq!(Mark::at(61.735, false).entry(), json!("61.735 soft"));
+        assert_eq!(Mark::at(45.1, false).entry(), json!("45.10 soft"));
         let old = [json!(64.08), json!("61.73 soft"), json!("130.30 soft"), json!(108.0)];
         assert_eq!(parse(&old).iter().map(|m| m.entry()).collect::<Vec<_>>(), [json!("61.73 soft"), json!(64.08), json!(108.0), json!("130.30 soft")]);
-        assert_eq!(parse(&[json!("61.735 soft")]), vec![Mark { t: 61.735, main: false }]);
+        assert_eq!(parse(&[json!("61.735 soft")]), vec![Mark::at(61.735, false)]);
     }
 
     /// docs/AUDIO_TIMING_PLAN.md 2: an Alt mark at 64.050 s stays there (the engine used to move it to a hit at 64.000);
@@ -1025,13 +1082,13 @@ mod tests {
         let mut editor = Editor::default();
         editor.set_timeline(Timeline { seconds: 200.0, last: Some(197.98), hits: vec![[64.0, 1.0], [198.5, 1.0]], ..Default::default() });
         editor.add_at(64.05, true);
-        assert_eq!(editor.marks, vec![Mark { t: 64.05, main: true }]);
+        assert_eq!(editor.marks, vec![Mark::at(64.05, true)]);
         assert_eq!(editor.marks[0].entry(), json!(64.05));
         editor.add_at(64.08, false);
         assert_eq!(editor.marks.len(), 1, "a second drop on the same spot selects the one there");
         editor.marks.clear();
         editor.add_at(64.08, false);
-        assert_eq!(editor.marks, vec![Mark { t: 64.0, main: true }], "snapped to the hard hit");
+        assert_eq!(editor.marks, vec![Mark::at(64.0, true)], "snapped to the hard hit");
         assert_eq!(editor.snap(199.0, false), 197.98, "a hit after the last start is not snapped to");
         assert_eq!(editor.snap(199.0, true), 197.98);
         assert_eq!(latest(&Timeline { seconds: 50.0, ..Default::default() }), 49.95, "an older engine: the song's end");
@@ -1062,7 +1119,8 @@ mod tests {
         assert_eq!(entries(&app), saved, "reopened as saved");
         // Undo, after a nudge.
         app.drops.selected = Some(2);
-        app.drops.marks[2].t += 0.01;
+        let t = app.drops.marks[2].t + 0.01;
+        app.drops.set_time(2, t);
         app.drops.changed();
         app.save_drops_now();
         assert_eq!(entries(&app)[2], json!(120.466));
@@ -1075,7 +1133,7 @@ mod tests {
         app.set_song_drops(true);
         assert_eq!(entries(&app), saved, "switched on again: the same list");
         // Use what the finder found: its times, to the millisecond.
-        app.drops.marks = tl.found.iter().map(|f| Mark { t: f.t, main: f.main }).collect();
+        app.drops.marks = tl.found.iter().map(Mark::found).collect();
         app.drops.changed();
         assert_eq!(entries(&app), [json!("61.733 soft"), json!(64.0)]);
     }
@@ -1109,7 +1167,7 @@ mod tests {
         assert!((49.0..51.0).contains(&t), "{t}");
         assert!(app.drops.dirty.is_none(), "nothing to save");
         click(&mut app, &mut frame); // the second click of a double-click
-        assert_eq!(app.drops.marks, vec![Mark { t: 50.02, main: true }], "a double-click places one, on the hard hit");
+        assert_eq!(app.drops.marks, vec![Mark::at(50.02, true)], "a double-click places one, on the hard hit");
         assert!(app.drops.dirty.is_some());
         // D places one where the song is while it plays.
         app.drops.playing = Some((70.0, Instant::now()));
@@ -1139,6 +1197,7 @@ mod tests {
             main,
             confidence: Some(if why.is_some() { "check" } else { "strong" }.into()),
             reason: why.map(str::to_string),
+            ..Default::default()
         };
         Timeline {
             title: "A".into(),
@@ -1162,14 +1221,15 @@ mod tests {
         let doubts = |app: &crate::App| app.drops.marks.iter().map(|m| app.drops.doubt_of(m)).collect::<Vec<_>>();
         assert_eq!(doubts(&app), [Some("Two possible starts".to_string()), Some("Right after another drop".to_string()), None]);
         // Moved by hand (a nudge): the owner's now.
-        app.drops.marks[0].t += 0.01;
+        let t = app.drops.marks[0].t + 0.01;
+        app.drops.set_time(0, t);
         app.drops.changed();
         assert_eq!(doubts(&app), [None, Some("Right after another drop".to_string()), None]);
         // Main/soft changed by hand: the owner's.
         app.drops.marks[1].main = true;
         assert_eq!(doubts(&app)[1], None);
         // Use what the finder found: its doubts again; They're right: gone.
-        app.drops.marks = app.drops.timeline.as_ref().unwrap().found.iter().map(|f| Mark { t: f.t, main: f.main }).collect();
+        app.drops.marks = app.drops.timeline.as_ref().unwrap().found.iter().map(Mark::found).collect();
         app.drops.finder = true;
         assert_eq!(doubts(&app).iter().flatten().count(), 2);
         app.drops.finder = false;
@@ -1245,4 +1305,154 @@ mod tests {
         assert_eq!(editor.snap(10.5, false), 10.5);
         assert_eq!(editor.snap(10.08, true), 10.08);
     }
+
+    /// The sheet driven as the owner drives it: one frame at a time, by its own buttons, keys and pointer.
+    struct Sheet {
+        ctx: egui::Context,
+        size: Vec2,
+    }
+
+    impl Sheet {
+        fn new() -> Sheet {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            Sheet { ctx, size: Vec2::new(1400.0, 820.0) }
+        }
+
+        /// One frame of the whole sheet: each text drawn and where it is.
+        fn frame(&self, app: &mut crate::App, events: Vec<egui::Event>) -> Vec<(String, Rect)> {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), events, ..Default::default() };
+            let mut out = self.ctx.run_ui(raw, |ui| app.drops_body(ui));
+            out.textures_delta.clear();
+            fn walk(shape: &Shape, out: &mut Vec<(String, Rect)>) {
+                match shape {
+                    Shape::Text(t) => out.push((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2()))),
+                    Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                    _ => {}
+                }
+            }
+            let mut texts = Vec::new();
+            out.shapes.iter().for_each(|c| walk(&c.shape, &mut texts));
+            texts
+        }
+
+        fn shown(&self, app: &mut crate::App, label: &str) -> bool {
+            self.frame(app, vec![]).iter().any(|(t, _)| t == label)
+        }
+
+        /// A click on the button (or label) that says `label`.
+        fn click(&self, app: &mut crate::App, label: &str) {
+            use egui::{Event, Modifiers, PointerButton};
+            let texts = self.frame(app, vec![]);
+            let at = texts.iter().find(|(t, _)| t == label).unwrap_or_else(|| panic!("no {label:?} on the sheet: {texts:?}")).1.center();
+            self.frame(app, vec![Event::PointerMoved(at)]);
+            self.frame(app, vec![Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
+            self.frame(app, vec![Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+            self.frame(app, vec![Event::PointerGone]);
+        }
+
+        fn key(&self, app: &mut crate::App, key: egui::Key, modifiers: egui::Modifiers) {
+            use egui::Event;
+            self.frame(app, vec![Event::ModifiersChanged(modifiers), Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
+            self.frame(app, vec![Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers }, Event::ModifiersChanged(egui::Modifiers::NONE)]);
+        }
+    }
+
+    /// An engine's timeline with three drops found, each with its ticks (docs/AUDIO_TIMING_REVIEW.md 3).
+    fn found_with_ticks() -> Timeline {
+        serde_json::from_value(json!({
+            "title": "A", "seconds": 200.0, "last": 197.98, "level": vec![0.5; 200], "hits": [[64.0, 1.0], [83.183, 1.0], [120.0, 1.0]],
+            "file": "123:456", "pinned": null, "kept": null, "source": null,
+            "found": [
+                {"t": 64.0, "main": true, "confidence": "check", "reason": "Two possible starts", "tick": 3840, "end": 4900, "next": 4991},
+                {"t": 83.183, "main": false, "confidence": "strong", "tick": 4991, "end": 7100, "next": 7200},
+                {"t": 120.0, "main": true, "confidence": "strong", "tick": 7200, "end": 9000, "next": null}
+            ]
+        }))
+        .unwrap()
+    }
+
+    /// docs/AUDIO_TIMING_REVIEW.md 3, by the sheet's own buttons and keys: They're right saves the finder's drops with
+    /// their ticks (from which the engine draws them exactly as found); main or soft changed keeps a drop's ticks; a drop
+    /// nudged or dragged is the owner's from then on, the others keep theirs; Ctrl+Z and switching the song's drops off
+    /// and on bring them back; Use what the finder found puts the finder's back with its doubts, and its They're right
+    /// confirms them; reopened from what the engine saved, the drops have their ticks again; a drop placed by hand at the
+    /// very millisecond the finder showed has none.
+    #[test]
+    fn keeping_the_finders_drops_keeps_their_ticks() {
+        use egui::{Key, Modifiers};
+        let mut app = crate::App::for_test();
+        app.drops.open = true;
+        app.drops.song = Some("A".into());
+        app.drops.set_timeline(found_with_ticks());
+        let sheet = Sheet::new();
+        let ticks = |app: &crate::App| app.drops.marks.iter().map(|m| m.kept.map(|k| k.tick)).collect::<Vec<_>>();
+        let all = [Some(3840), Some(4991), Some(7200)];
+        assert_eq!(ticks(&app), all, "shown as found: the finder's ticks");
+        assert!(sheet.shown(&mut app, "They're right"));
+        sheet.click(&mut app, "They're right");
+        assert!(!app.drops.finder && app.drops.dirty.is_none(), "kept and saved");
+        assert!(!sheet.shown(&mut app, "They're right"));
+        let (list, kept) = app.drops.request();
+        assert_eq!(list, [json!(64.0), json!("83.183 soft"), json!(120.0)]);
+        assert_eq!(kept, [json!({"t": 64.0, "tick": 3840, "end": 4900, "next": 4991}), json!({"t": 83.183, "tick": 4991, "end": 7100, "next": 7200}),
+                          json!({"t": 120.0, "tick": 7200, "end": 9000, "next": null})]);
+        // Soft made main (selected with Down, then its Main button): the same moments, so the same ticks.
+        sheet.key(&mut app, Key::ArrowDown, Modifiers::NONE);
+        sheet.key(&mut app, Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(app.drops.selected, Some(1));
+        sheet.click(&mut app, "Main");
+        app.save_drops_now();
+        assert!(app.drops.marks[1].main);
+        assert_eq!(ticks(&app), all);
+        // Nudged (→): the owner's time; the others keep their ticks. Ctrl+Z: back, with its ticks.
+        sheet.key(&mut app, Key::ArrowRight, Modifiers::NONE);
+        assert_eq!(app.drops.marks[1].entry(), json!(83.193));
+        assert_eq!(ticks(&app), [Some(3840), None, Some(7200)]);
+        sheet.key(&mut app, Key::Z, Modifiers::COMMAND);
+        assert_eq!((app.drops.marks[1].t, ticks(&app)), (83.183, all.to_vec()), "undo brings the finder's drop back");
+        // Switched off and on: the list comes back with its ticks.
+        app.drops.timeline.as_mut().unwrap().source = Some("app".into());
+        app.set_song_drops(false);
+        assert!(app.drops.request().1.is_empty());
+        app.set_song_drops(true);
+        assert_eq!(ticks(&app), all, "switched on again: the same drops, kept as found");
+        // Reopened from what the engine saved: its ticks again (matched by the millisecond).
+        let saved = Timeline { pinned: Some(app.drops.request().0), kept: serde_json::from_value(json!(kept)).ok(), source: Some("app".into()), ..found_with_ticks() };
+        app.drops.set_timeline(saved.clone());
+        assert_eq!(ticks(&app), all);
+        assert!(!app.drops.finder, "a list saved before is the owner's: no doubt, no They're right");
+        // Dragged on the timeline (120.0 to about 132): the owner's.
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let canvas = |app: &mut crate::App, events: Vec<egui::Event>| {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0))), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| app.timeline_canvas(ui));
+            out.textures_delta.clear();
+        };
+        let (from, to) = (Pos2::new(600.0, 200.0), Pos2::new(660.0, 200.0)); // 120 s and 132 s on a 200 s lane 1000 wide
+        canvas(&mut app, vec![egui::Event::PointerMoved(from)]);
+        canvas(&mut app, vec![egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
+        for x in [607.0, 620.0, 640.0, 660.0] { // (a drag starts past 6 px, on a drop within 8)
+            canvas(&mut app, vec![egui::Event::PointerMoved(Pos2::new(x, 200.0))]);
+        }
+        canvas(&mut app, vec![egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+        assert!((131.0..133.0).contains(&app.drops.marks[2].t), "{:?}", app.drops.marks);
+        assert_eq!(ticks(&app), [Some(3840), Some(4991), None]);
+        // Use what the finder found: its drops and ticks back, its doubt shown, and They're right to confirm them.
+        sheet.click(&mut app, "Use what the finder found");
+        assert_eq!(ticks(&app), all);
+        assert!(app.drops.finder && app.drops.doubt_of(&app.drops.marks[0]).is_some());
+        assert!(sheet.shown(&mut app, "They're right"), "the doubts show, so the way to confirm them does");
+        sheet.click(&mut app, "They're right");
+        assert!(!app.drops.finder && app.drops.doubt_of(&app.drops.marks[0]).is_none());
+        assert_eq!(app.drops.request().1.len(), 3);
+        // A drop placed by hand at the finder's millisecond (83.183, Alt: exactly there) is the owner's: no ticks.
+        app.drops.marks.remove(1);
+        app.drops.add_at(83.183, true);
+        app.drops.sort();
+        assert_eq!(app.drops.marks[1].t, 83.183);
+        assert_eq!(ticks(&app), [Some(3840), None, Some(7200)]);
+    }
+
 }

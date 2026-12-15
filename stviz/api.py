@@ -274,7 +274,7 @@ def info() -> int:
                 pass
         rows.append({"title": s.stem, "file": str(s), "added": s.parent != songs_dir, "done": s in done, "video": str(out) if s in done else None,
                      "look": None if lk is None else {"main": lk.main, "circle": lk.circle, "palette": lk.palette, "seed": lk.seed},
-                     "drops": cfg.get("drops", {}).get(s.stem), "seconds": secs.get(s, 180.0),
+                     "drops": cfg.get("drops", {}).get(s.stem), "kept": _kept_list(s, cfg), "seconds": secs.get(s, 180.0),
                      "lyrics": "timed" if stamp else "written" if tagged.get(s) or timing.text_path(gl.ROOT, s.stem).is_file() else None,
                      "lyrics_stamp": stamp,
                      "lyrics_checks": checks,
@@ -669,8 +669,9 @@ def settings(given: dict) -> int:
     merged = config.load(new, user=False)
     if merged["songs_dir"] and config.inside(gl.ROOT / merged["output_dir"], Path(merged["songs_dir"])):
         raise ValueError("The videos folder cannot be the songs folder or inside it: the songs folder is only read.")
-    for kept in ("drops", "lyrics_off", "lyrics_styles", "lyrics_no_parens", "colors"):   # what the app keeps per song
-        if old.get(kept):                                         # (drops, lyrics off, their styles, ( ) left out, colours): it stays
+    for kept in ("drops", "found_drops", "lyrics_off", "lyrics_styles", "lyrics_no_parens", "colors"):   # what the app keeps per
+        if old.get(kept):                                         # song (drops and the finder's they keep as found, lyrics off,
+                                                                  # their styles, ( ) left out, colours): it stays
             new[kept] = old[kept]
     _write_user(new)
     say({"saved": str(path), "settings": _settings(config.load())})
@@ -764,10 +765,13 @@ def timeline(req: dict) -> int:
     in the 2 s after the music), "level": [points x 0..1, the loudness, peak per slot], "hits": [[seconds, strength],
     ...] the hard hits (the editor snaps a drop to one within 0.12 s; a saved time is used as it is), "found": [{"t",
     "main", "confidence": "strong" | "check", "reason": why it deserves a listen (only with "check": "Two possible
-    starts", "Main and soft are close", ...)}] what the drop finder finds on its own (a list by ear has no confidence:
-    it is the truth), "pinned": the song's list by ear or null, "source": "app"
-    (user.json), "config" (config.toml) or null}. The analysis is the one renders and stills read (cached in .cache, one
-    a song for every quality), so a second call is quick."""
+    starts", "Main and soft are close", ...), "tick", "end": where it starts and ends and "next": where the next one
+    starts, in ticks of analyze.RATE}] what the drop finder finds on its own (a list by ear has no confidence: it is the
+    truth), "pinned": the song's list by ear or null, "kept": the drops of that list that are still the finder's as it
+    found them ([{"t", "tick", "end", "next"}], saved with it: drops) or null, "file": the song file as read (its size
+    and age: a list saved with "kept" names it), "source": "app" (user.json), "config" (config.toml) or null}. The
+    analysis is the one renders and stills read (cached in .cache, one a song for every quality), so a second call is
+    quick."""
     from . import analyze, preview
     song = _song_path(req["song"])
     cfg = config.load()
@@ -781,25 +785,58 @@ def timeline(req: dict) -> int:
     top = max(max(peaks), 1e-6)
     hits = [[round(float(j) / f.fps, 3), round(float(s), 2)] for j, s, *_ in f.hits if s >= 0.6]
     found = [{"t": round(x["t"], 3), "main": x["main"], "confidence": x["confidence"], **({"reason": x["reason"]} if x["reason"] else {}),
-              "tick": x["tick"], "end": x["end"]} for x in f._part.get("found", [])]
+              "tick": x["tick"], "end": x["end"], "next": x["next"]} for x in f._part.get("found", [])]
     user = (_user().get("drops") or {}).get(song.stem)
     pinned = cfg.get("drops", {}).get(song.stem)
     say({"title": song.stem, "seconds": round(f.duration, 3), "last": analyze.last_start(f._heard),
          "level": [round(p / top, 3) for p in peaks], "hits": hits, "found": found, "pinned": pinned,
+         "kept": _kept_list(song, cfg), "file": preview.file_id(str(song)),
          "source": "app" if user is not None else "config" if pinned is not None else None})
     return 0
 
 
+def _kept_list(song: Path, cfg: dict) -> list | None:
+    """The drops of the song's list that are still the finder's as it found them, as the engine uses them now
+    (preview.kept_drops): [{"t", "tick", "end", "next"}], or None."""
+    from . import preview
+    try:
+        kept = preview.kept_drops(str(song), cfg, cfg.get("drops", {}).get(song.stem))
+    except (OSError, ValueError):
+        return None
+    return [{"t": q / 1000, "tick": t, "end": e, "next": n} for q, (t, e, n) in sorted(kept.items())] if kept else None
+
+
+def _found_snapshot(song: Path, saved: list, kept, file) -> dict | None:
+    """What user.json [found_drops] keeps for a list saved with "kept" (the drops in it that are still the finder's, as
+    the editor sends them): {"file", "rate", "drops": [{"t", "tick", "end", "next"}]}, each drop at a millisecond of the
+    saved list whose tick shows as it; None when none is, or the timeline was read from another file (the song was
+    replaced since: its ticks are another song's)."""
+    from . import analyze, preview
+    now = preview.file_id(str(song))
+    if not isinstance(kept, list) or not kept or (file is not None and file != now):
+        return None
+    snap = {"file": now, "rate": analyze.RATE, "drops": [e for e in kept if isinstance(e, dict)]}
+    good = preview.kept_drops(str(song), {"found_drops": {song.stem: snap}}, saved) or {}
+    snap["drops"] = [{"t": q / 1000, "tick": t, "end": e, "next": n} for q, (t, e, n) in sorted(good.items())]
+    return snap if snap["drops"] else None
+
+
 def drops(req: dict) -> int:
-    """{"song": title, "drops": [73.4, "113.0 soft", ...] | null} -> {"saved", "pinned", "source"}. The list goes to
-    user.json [drops] (config.toml keeps its own list; this one wins for the song), each time as given, to the
-    millisecond. null removes it: the song goes back to its config.toml list, or to the drop finder. A drop after the
-    music has ended (analyze.last_start, on the song's analysis: the timeline made it) is refused, not saved and left
-    out of the video."""
+    """{"song": title, "drops": [73.4, "113.0 soft", ...] | null, "kept": [{"t", "tick", "end", "next"}, ...], "file"}
+    -> {"saved", "pinned", "kept", "source"}. The list goes to user.json [drops] (config.toml keeps its own list; this
+    one wins for the song), each time as given, to the millisecond. null removes it: the song goes back to its
+    config.toml list, or to the drop finder. A drop after the music has ended (analyze.last_start, on the song's
+    analysis: the timeline made it) is refused, not saved and left out of the video.
+    "kept": the drops of the list that are still the finder's own as it found them (the timeline's "found" ticks),
+    saved with it in the same write (user.json [found_drops], _found_snapshot), for "file" (the timeline's: none given,
+    the song file now): the engine then draws them exactly as found (docs/AUDIO_TIMING_REVIEW.md 3). A save without it
+    keeps none: every drop of the list is then a time placed by ear."""
     song = _song_path(req["song"])
     want = req.get("drops")
     user = _user()
     table = user.setdefault("drops", {})
+    found = user.setdefault("found_drops", {})                   # the finder's drops a list keeps as found: saved with it
+    found.pop(song.stem, None)
     if want is None:
         table.pop(song.stem, None)
     else:
@@ -813,11 +850,16 @@ def drops(req: dict) -> int:
             with quiet():
                 last = analyze.last_start(preview.heard(str(song), bool(config.load()["timing"]["trim_silence"])))
         table[song.stem] = sorted((_drop_entry(x, seconds, last) for x in want), key=lambda x: float(str(x).split()[0]))
+        snap = _found_snapshot(song, table[song.stem], req.get("kept"), req.get("file"))
+        if snap is not None:
+            found[song.stem] = snap
+    if not found:
+        user.pop("found_drops", None)
     if not table:
         user.pop("drops", None)
     _write_user(user)
     cfg = config.load()
-    say({"saved": str(config.ROOT / "user.json"), "pinned": cfg.get("drops", {}).get(song.stem),
+    say({"saved": str(config.ROOT / "user.json"), "pinned": cfg.get("drops", {}).get(song.stem), "kept": _kept_list(song, cfg),
          "source": "app" if song.stem in table else "config" if song.stem in cfg.get("drops", {}) else None})
     return 0
 

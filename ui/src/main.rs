@@ -173,7 +173,8 @@ pub struct App {
     pub drops: views::drops::Editor,
     pub lyrics: views::lyrics::Sheet,
     pub colors: views::colors::Sheet,
-    /// A song's drop list as it was when its drops were switched off in the Look column: switched on, it comes back.
+    /// A song's drop list, and the finder's drops it kept as found (`{"list", "kept"}`), as they were when its drops were
+    /// switched off in the Look column: switched on, they come back.
     pub drops_kept: HashMap<String, Value>,
     /// A song's Drops or Lyrics switch just flipped in the Look column ((title, "drops" or "lyrics") -> on, when): shown
     /// so until the song list agrees, a few seconds at most (the save and the list's new read take a second or two).

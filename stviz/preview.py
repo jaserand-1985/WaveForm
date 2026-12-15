@@ -45,7 +45,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from . import config, cover
-from .analyze import Features, Heard, decode, drop_mix, drop_part, frame_at, listen, ms_of, with_drops
+from .analyze import RATE, Features, Heard, decode, drop_mix, drop_part, frame_at, listen, ms_of, with_drops
 from .cover import _art  # noqa: F401  (kept importable from here)
 from .encode import open_encoder
 from .gl import ROOT, Engine, cover_px, hex_to_linear, manifest, palettes, song_gain, song_soft
@@ -56,7 +56,7 @@ PREROLL = 150          # frames simulated before a still of a feedback scene
 REVIEW_OTHERS = "Before We Fall,Fragments of Forever,Unstoppable"
 COVER_SONGS = ("Aurora Pulse", "Aetheric Horizon", "Before We Fall", "Feather Light", "Fragments of Forever",
                "Gold to Silver", "Unstoppable", "Above the Clouds")
-_CACHE_V = 18           # bump when analyze.py changes what it computes (ui/src/cache.rs ANALYSIS_V follows it)
+_CACHE_V = 19           # bump when analyze.py changes what it computes (ui/src/cache.rs ANALYSIS_V follows it)
 
 
 def _cfg() -> dict:
@@ -124,48 +124,89 @@ def heard(song: str, trim: bool) -> Heard:
     return dataclasses.replace(h, _pcm=h._pcm.astype(np.float32), _lp=h._lp.astype(np.float32))
 
 
-def analysis(song: str, fps: int, drops_at, find: bool, trim: bool) -> Features:
+def analysis(song: str, fps: int, drops_at, find: bool, trim: bool, kept=None) -> Features:
     """The song's analysis on a video's frames at fps, with the settings given (a render passes its job's own): heard()
     (nearly all the work, once a song) and its drops on that (analyze.drop_part: a small file per drop list and drop
     finding on or off). So another drop list (the app's Drops sheet, the finder's own for its timeline) or another
     quality costs a fraction of a second, not a whole analysis.
-    drops_at: the song's drops by ear (None: the finder's own); find: drop finding on or off."""
+    drops_at: the song's drops by ear (None: the finder's own); find: drop finding on or off; kept: the drops of the
+    list that are still the finder's as it found them (kept_drops)."""
     h = heard(song, trim)
-    path = CACHE / "analysis" / f"drops-{_drops_key(song, drops_at, find, trim)}.pkl"
+    path = CACHE / "analysis" / f"drops-{_drops_key(song, drops_at, find, trim, kept)}.pkl"
     part = _cached(path)
     if not (isinstance(part, dict) and "exact" in part):
-        part = drop_part(h, drops_at, find)
+        part = drop_part(h, drops_at, find, kept=kept)
         _keep(path, part)
     return with_drops(h, part=part, fps=fps)
 
 
-def _drops_key(song: str, drops_at, find: bool, trim: bool) -> str:
+def _drops_key(song: str, drops_at, find: bool, trim: bool, kept=None) -> str:
     pins_key = None if drops_at is None else tuple(str(x) for x in drops_at)   # [] (no drops) is not None (the finder's)
-    return _key(song, bool(trim), bool(find), pins_key)
+    return _key(song, bool(trim), bool(find), pins_key, *([tuple(sorted(kept.items()))] if kept else []))
+
+
+def file_id(song: str) -> str:
+    """The song file as it is now (its size and age): a snapshot of the finder's drops holds for this file only."""
+    st = Path(song).stat()
+    return f"{st.st_size}:{st.st_mtime_ns}"
+
+
+def kept_drops(song: str, cfg: dict, drops_at) -> dict | None:
+    """The drops of the song's list that are still the finder's own as it found them: the snapshot saved with the list
+    when its drops were accepted (settings "found_drops", docs/AUDIO_TIMING_REVIEW.md 3), as analyze._drops_from takes
+    it: {millisecond in the list: (start tick, end tick, the next found drop's start tick or None)}. Only its drops that
+    are in drops_at, at that very millisecond and whose tick shows as it; None when there are none, or the snapshot was
+    taken of another file (the song replaced since) or at another analysis rate."""
+    snap = (cfg.get("found_drops") or {}).get(Path(song).stem)
+    if not drops_at or not isinstance(snap, dict) or snap.get("rate") != RATE:
+        return None
+    try:
+        if snap.get("file") != file_id(song):
+            return None
+    except OSError:
+        return None
+    listed = set()
+    for x in drops_at:
+        try:
+            listed.add(ms_of(str(x).lower().replace("soft", "").strip()))
+        except ValueError:
+            pass
+    out = {}
+    for e in snap.get("drops") or []:
+        try:
+            q, tick, end, nxt = ms_of(e["t"]), e["tick"], e["end"], e.get("next")
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+        ints = all(isinstance(v, int) and not isinstance(v, bool) for v in (tick, end)) and (nxt is None or isinstance(nxt, int) and not isinstance(nxt, bool))
+        if ints and q in listed and 0 <= tick < end and round(tick * 1000 / RATE) == q:
+            out[q] = (tick, end, nxt)
+    return out or None
 
 
 def features(song: str, fps: int = 60, pins="config", find: bool | None = None) -> Features:
     """analysis() with the settings in force (config.toml, then user.json).
     pins: the song's drops by ear; "config" = its list in the settings, None = none (what the finder finds alone).
     find: drop finding on or off; None = as the settings say."""
-    at, find, trim, _ = _analysis(song, pins, find)
-    return analysis(song, fps, at, find, trim)
+    at, find, trim, kept, _ = _analysis(song, pins, find)
+    return analysis(song, fps, at, find, trim, kept)
 
 
 def _analysis(song: str, pins, find) -> tuple:
-    """(the drop list, drop finding on or off, trim, the cache key) that features() works with for this song now."""
+    """(the drop list, drop finding on or off, trim, the finder's drops the list keeps as found, the cache key) that
+    features() works with for this song now."""
     cfg = _cfg()
     trim = bool(cfg["timing"]["trim_silence"])
     at = cfg.get("drops", {}).get(Path(song).stem) if pins == "config" else pins
+    kept = kept_drops(song, cfg, at) if pins == "config" else None
     find = bool(cfg["timing"].get("drops", True)) if find is None else find
-    return at, find, trim, _drops_key(song, at, find, trim)
+    return at, find, trim, kept, _drops_key(song, at, find, trim, kept)
 
 
 def analysis_key(song: str, fps: int = 60, pins="config", find: bool | None = None) -> str:
     """What features() is keyed by now: the song's file, its drop list and the settings that change the analysis (not
     the frame rate: every rate is projected from one analysis). While it is the same, so is the analysis (stviz.api
     stills keeps a song's between batches of pictures)."""
-    return _analysis(song, pins, find)[3]
+    return _analysis(song, pins, find)[4]
 
 
 def _cached(path: Path):

@@ -753,7 +753,7 @@ def _drop_curves(pw, freqs) -> tuple:
     return pl, band(45, 160), band(30, 70), band(5000, 16000)
 
 
-def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace=None, evidence=None, spec=None):
+def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace=None, evidence=None, spec=None, kept=None):
     """_drop_starts on its four curves, dB per frame: pl loudness, bs the bass (45-160 Hz), sub the sub-bass (30-70 Hz),
     air the highs (5-16 kHz).
 
@@ -822,6 +822,11 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace
     that very time (placed by ear, snapped in the editor or typed to the millisecond: a saved time is the truth, no hit
     near it is looked for), and runs to the end of the loud section it is in, or to the first breakdown, and always ends
     before the next one. A pinned drop comes back as (start, end, main, its time in seconds, its start in whole 1/EXACT s).
+    kept: the drops of the list that are still the finder's own as it found them ({millisecond in the list: (start tick,
+    end tick, the next found drop's start tick or None)}, the snapshot saved when its drops were accepted: preview.
+    kept_drops). Such a drop starts on its tick, not its millisecond; and while the drop after it is still that one (or
+    none follows, as none did), it ends where the finder ended it. Any other is worked out as above: accepting the
+    finder's drops changes nothing in the picture, and an edit changes only the drop edited and the one before it.
     trace: a list to append what was weighed to (tools/drop_score.py --trace): each candidate hit with its numbers and
     why it was or was not an opening, each section's decisions, each drop with why it is main or soft.
     evidence: a dict to fill with each drop found's (start frame -> (confidence, reason)) (doubt): ("check", "Two
@@ -961,17 +966,24 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace
         return b - j >= 6 * fps and m(j, min(j + 8 * fps, b)) - T >= -2.5 and F(j)["SUBa"] - F(j)["SUBb"] >= 5.0
 
     if pins is not None:                                         # [] (placed in the app): this song has no drops
+        kept = kept or {}
         want = sorted((ms_of(str(x).lower().replace("soft", "").strip()), "soft" not in str(x).lower()) for x in pins)
-        ticks = [frame_at(q, 1000, fps) for q, _ in want]        # each from its own milliseconds (a tie: the later tick)
+        # each from its own milliseconds (a tie: the later tick), or the finder's own tick when it is kept as found
+        starts = [(kept[q][0], True) if q in kept else (frame_at(q, 1000, fps), False) for q, _ in want]
         out = []
-        for k, ((q, main), a) in enumerate(zip(want, ticks)):
+        for k, ((q, main), (a, as_found)) in enumerate(zip(want, starts)):
             if not 0 <= a < n - 2 * fps:                         # (from the very first tick: what the api takes, the engine draws)
                 continue
-            inside = next((sb for sa, sb in secs if sa - 4 * fps <= a < sb), None)
-            nxt = ticks[k + 1] if k + 1 < len(want) else n
-            b = min(inside if inside is not None else a + 60 * fps, nxt - fps, n)
-            b = (breakdown(a, b) if b > a + 8 * fps else None) or b       # (a breakdown is looked for from 8 s in)
-            out.append((a, min(max(b, a + 4 * fps), max(nxt - fps // 4, a + fps), n), main, q / 1000, q * (EXACT // 1000)))
+            after = starts[k + 1] if k + 1 < len(want) else None
+            nxt = after[0] if after else n
+            if as_found and kept[q][2] == (None if after is None else after[0] if after[1] else "placed"):
+                b = min(kept[q][1], n)                           # the same drop after it as when found: its own end
+            else:
+                inside = next((sb for sa, sb in secs if sa - 4 * fps <= a < sb), None)
+                b = min(inside if inside is not None else a + 60 * fps, nxt - fps, n)
+                b = (breakdown(a, b) if b > a + 8 * fps else None) or b       # (a breakdown is looked for from 8 s in)
+                b = min(max(b, a + 4 * fps), max(nxt - fps // 4, a + fps), n)
+            out.append((a, b, main, q / 1000, a * (EXACT // RATE) if as_found else q * (EXACT // 1000)))
         return out
 
     found, todo = [], [(a, b, "edge") for a, b in secs]          # found: (start, end, kind)
@@ -1423,16 +1435,19 @@ def _listened(pcm, trim, hop, mono, n, short_job, beat_job, lp_job) -> Heard:
     )
 
 
-def drop_part(h: Heard, drops_at=None, find_drops: bool = True, trace=None) -> dict:
+def drop_part(h: Heard, drops_at=None, find_drops: bool = True, trace=None, kept=None) -> dict:
     """The song's drops on what listen() heard: {"drops": [(start, end)], "rings": [start of each main drop], "events":
     [(start, end, main)]} in seconds, to the millisecond (what the editor shows and saves), and "exact": [(start, end)]
     each moment exactly, in whole 1/EXACT s: a drop the finder found starts on its tick, one from the list at its own
     millisecond (_drops_from), and every end is a tick. project() puts each on a video's frame from "exact" (frame_at),
     so a tick halfway between two of Draft's frames goes on the later one whatever its millisecond rounds to.
-    drops_at and find_drops as analyze_pcm takes them; trace as _drops_from takes it."""
+    drops_at and find_drops as analyze_pcm takes them; trace and kept (the finder's drops the list keeps as found) as
+    _drops_from takes them. The finder's own come with "found": each one's time, kind, how sure it is, and its start and
+    end tick and the next one's start tick (what a list that keeps them saves: kept)."""
     n_out = h.n_out
     evidence = {} if drops_at is None else None                  # how sure the finder is: of its own drops only
-    found = _drops_from(h.secs, h.drums, *h.curves, RATE, pins=drops_at, trace=trace, evidence=evidence, spec=h.spec) if find_drops else []
+    found = _drops_from(h.secs, h.drums, *h.curves, RATE, pins=drops_at, trace=trace, evidence=evidence, spec=h.spec,
+                        kept=kept if drops_at is not None else None) if find_drops else []
     events, exact, sure = [], [], []
     for d in found:
         a, b, main = d[:3]
@@ -1449,7 +1464,9 @@ def drop_part(h: Heard, drops_at=None, find_drops: bool = True, trace=None) -> d
     part = {"drops": [(a, b) for a, b, _ in events], "rings": [a for a, _, main in events if main], "events": events,
             "exact": exact}                                      # each start and end exactly: whole 1/EXACT s (project)
     if evidence is not None:
-        part["found"] = sure                                     # [{"t", "main", "confidence": "strong" | "check", "reason", "tick", "end"}]
+        for x, y in zip(sure, sure[1:] + [None]):
+            x["next"] = None if y is None else y["tick"]
+        part["found"] = sure                                     # [{"t", "main", "confidence", "reason", "tick", "end", "next"}]
     return part
 
 

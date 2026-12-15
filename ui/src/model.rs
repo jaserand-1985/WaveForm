@@ -40,6 +40,9 @@ pub struct Song {
     pub seconds: f64,
     /// The song's drop list by ear, as the engine reads it (null: the finder's). Part of a still's key.
     pub drops: Option<Value>,
+    /// The drops of that list that are still the finder's own as it found them (`Kept`, the snapshot kept when its
+    /// drops are accepted), as the engine uses them now; none when there are none. Part of a still's key.
+    pub kept: Option<Value>,
     /// "timed" (its video shows them), "written" (not timed yet) or none. Part of a still's key.
     pub lyrics: Option<String>,
     /// Its lyrics are not turned off for it (the Lyrics sheet).
@@ -191,6 +194,10 @@ pub struct Timeline {
     pub found: Vec<Found>,
     /// The song's list by ear (`73.4`, `\"113.0 soft\"`), or none.
     pub pinned: Option<Vec<Value>>,
+    /// The drops of that list that are still the finder's, as it found them (saved with the list when it was accepted).
+    pub kept: Option<Vec<Kept>>,
+    /// The song file as the engine read it (its size and age): a snapshot saved with the list holds for this file only.
+    pub file: Option<String>,
     /// `app` (placed in the app), `config` (config.toml) or none.
     pub source: Option<String>,
 }
@@ -204,6 +211,30 @@ pub struct Found {
     pub confidence: Option<String>,
     /// Why it is worth a listen ("Two possible starts", "Main and soft are close", ...); with "check" only.
     pub reason: Option<String>,
+    /// Where it starts and ends, and where the next drop the finder found starts, in the engine's ticks (60 a second;
+    /// `t` is the start to the millisecond). None from an engine before 0.1.0.61.
+    pub tick: Option<i64>,
+    pub end: Option<i64>,
+    pub next: Option<i64>,
+}
+
+/// A drop of the list that is still the finder's own, as found (docs/AUDIO_TIMING_REVIEW.md 3): `t` its time in the
+/// list, its start and end ticks and the start tick of the drop that followed it when it was found. Saved with the
+/// list, so that keeping the finder's drops (They're right, Use what the finder found) changes nothing in the picture:
+/// the engine starts it on its tick and, while the drop after it is still the same, ends it where the finder did.
+#[derive(Deserialize, serde::Serialize, Clone, Copy, PartialEq, Debug, Default)]
+pub struct Kept {
+    pub t: f64,
+    pub tick: i64,
+    pub end: i64,
+    pub next: Option<i64>,
+}
+
+impl Kept {
+    /// A found drop as the snapshot keeps it (none from an engine that gives no ticks).
+    pub fn of(found: &Found) -> Option<Kept> {
+        Some(Kept { t: found.t, tick: found.tick?, end: found.end?, next: found.next })
+    }
 }
 
 impl Found {

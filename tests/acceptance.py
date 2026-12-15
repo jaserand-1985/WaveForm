@@ -625,6 +625,70 @@ def test_scorer():
         assert bad["projection"]["start_off"] and bad["projection"]["unexpected"], bad["projection"]
         assert o["preds"] == [(a / fps, m) for a, _, m in f.events] and len(o["found"]) == len(f.events)
 
+def test_approval():
+    """Keeping the finder's drops changes nothing in the picture (docs/AUDIO_TIMING_REVIEW.md 3): the list with the
+    snapshot of their ticks draws what the finder's own analysis draws, at every rate. An edit changes only the drop
+    edited and the one before it; main or soft changed keeps the moments; a time typed by hand is the owner's, even at
+    the very millisecond the finder showed; a snapshot of another file, or of a drop no longer in the list, is not used."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    S = importlib.import_module("drop_score")
+    P = importlib.import_module("stviz.preview")
+    h = A.listen(A.synth_song())                                   # kicks every 0.5 s from 1.0 s, loud 20-40 s
+    auto = A.drop_part(h)
+    entries, kept = S.editor_entries(auto["found"])
+    acc = A.drop_part(h, entries, kept=kept)
+    assert acc["exact"] == auto["exact"] and acc["events"] == auto["events"], (acc["exact"], auto["exact"])
+    for fps in (24, 25, 30, 50, 60):
+        fa, fb = A.with_drops(h, part=auto, fps=fps), A.with_drops(h, part=acc, fps=fps)
+        assert fa.events == fb.events and all(np.array_equal(fa.s[k], fb.s[k]) for k in ("drop", "impact", "build")), fps
+        assert np.array_equal(gl.hit_table(fa), gl.hit_table(fb)) and np.array_equal(A.drop_mix(fa), A.drop_mix(fb)), fps
+
+    # Two drops kept as found: each on its tick (1805 is halfway between Draft's frames 902 and 903: the later one) and
+    # to the end the finder gave it.
+    pins, kept = ["20.0", "30.083 soft"], {20000: (1200, 1700, 1805), 30083: (1805, 2400, None)}
+    part = A.drop_part(h, pins, kept=kept)
+    assert part["exact"] == [(1200 * 50, 1700 * 50), (1805 * 50, 2400 * 50)], part["exact"]
+    for fps in (24, 25, 30, 50, 60):
+        assert A.with_drops(h, part=part, fps=fps).events == [
+            (A.frame_at(1200, 60, fps), A.frame_at(1700, 60, fps), True), (A.frame_at(1805, 60, fps), A.frame_at(2400, 60, fps), False)]
+    assert A.drop_part(h, ["20.0", "30.083"], kept=kept)["exact"] == part["exact"], "main or soft changed: the same moments"
+    gone = A.drop_part(h, ["20.0"], kept=kept)                       # the one after it removed: its end worked out again
+    assert gone["exact"] == A.drop_part(h, ["20.0"])["exact"] and gone["exact"][0][1] != 1700 * 50, gone["exact"]
+    moved = A.drop_part(h, ["20.0", "31.0 soft"], kept={20000: kept[20000]})   # the second moved by hand
+    assert moved["exact"] == A.drop_part(h, ["20.0", "31.0 soft"])["exact"] and moved["exact"][1][0] == 31000 * 3
+    typed = A.drop_part(h, ["20.0", "30.083 soft"], kept={20000: kept[20000]})  # typed at the millisecond it showed
+    assert A.with_drops(h, part=typed, fps=30).events[1][0] == 902 and A.with_drops(h, part=part, fps=30).events[1][0] == 903
+    three = A.drop_part(h, ["20.0", "25.0 soft", "30.083 soft"], kept=kept)      # one placed between: the first's end again
+    assert three["exact"][2] == part["exact"][1] and three["exact"][0][1] != 1700 * 50, three["exact"]
+
+    # The snapshot as the settings keep it (preview.kept_drops): its file, its drops still in the list, each tick showing
+    # as that millisecond; and through the drop cache (written, read back) the same picture.
+    with tempfile.TemporaryDirectory() as d:
+        song = Path(d) / "Kept Song.wav"
+        _wav(song, A.synth_song()[: A.SR * 45])
+        snap = {"file": P.file_id(str(song)), "rate": A.RATE, "drops": [{"t": 20.0, "tick": 1200, "end": 1700, "next": None},
+                                                                          {"t": 25.0, "tick": 1499, "end": 1600, "next": None}]}
+        cfg = {"found_drops": {"Kept Song": snap}}
+        assert P.kept_drops(str(song), cfg, ["20.0", "25.0 soft"]) == {20000: (1200, 1700, None)}, "1499 shows as 24.983"
+        assert P.kept_drops(str(song), cfg, ["21.0"]) is None and P.kept_drops(str(song), cfg, None) is None
+        assert P.kept_drops(str(song), {"found_drops": {"Kept Song": {**snap, "rate": 50}}}, ["20.0"]) is None
+        st = song.stat()
+        os.utime(song, ns=(st.st_atime_ns, st.st_mtime_ns + 10 ** 9))   # the song replaced: its ticks are not this file's
+        assert P.kept_drops(str(song), cfg, ["20.0"]) is None
+        cache = P.CACHE
+        try:
+            P.CACHE = Path(d) / "cache"
+            h2 = P.heard(str(song), True)
+            auto2 = A.drop_part(h2)
+            e2, k2 = S.editor_entries(auto2["found"])
+            for fps in (30, 60):
+                first = P.analysis(str(song), fps, e2, True, True, k2)
+                again = P.analysis(str(song), fps, e2, True, True, k2)
+                own = A.with_drops(h2, part=auto2, fps=fps)
+                assert first.events == again.events == own.events and np.array_equal(again.s["drop"], own.s["drop"]), fps
+        finally:
+            P.CACHE = cache
+
 
 # ------------------------------------------------------------------ 5b. the channel's own look
 
@@ -817,7 +881,7 @@ def test_sync():
 
 def main():
     tests = [("1 analysis", A.selftest), ("2 scenes", test_scenes), ("2b badge motion", test_badge_motion), ("3 looks", test_looks),
-             ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection), ("5c timing", test_timing), ("5c2 drop score", test_scorer), ("5d beat", test_beats), ("5e returns", test_returns), ("5f lifts", test_lifts),
+             ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection), ("5c timing", test_timing), ("5c2 drop score", test_scorer), ("5c3 approval", test_approval), ("5d beat", test_beats), ("5e returns", test_returns), ("5f lifts", test_lifts),
              ("5b channel look", test_channel_look), ("6 pipeline", test_pipeline), ("6b GPU encoding", test_gpu_encoding),
              ("7 a/v sync", test_sync)]
     bad = 0
