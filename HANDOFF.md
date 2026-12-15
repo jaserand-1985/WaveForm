@@ -21,7 +21,44 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
-## Tension, Opus 5.5's look (2026-12-15, the day's third answer; role `pick`; draft 1 waiting for the owner)
+## Voltage, Opus 5.5's look (2026-12-15, the answer after Tension; role `pick`; draft 1 waiting for the owner)
+
+The owner on Tension's draft: "progress tracker is too visible. try a different style", "rainbow effects are a little
+much", "the style seems pretty minimal, just a 'simple' ring", "rejected. try something else. this should be a
+visual/audio cinematic experience". High draft of One More Day again.
+
+- `shaders/scenes/voltage.glsl` (the header says it all): the badge is charged and the music is its discharge. The
+  StaticTrapeze badge already has lightning printed round its rim; this carries that charge out into the frame.
+  - Calm: a few long plasma filaments, as in a plasma lamp, wander out from the rim on the musical clock. Each stands
+    in its band's direction (bass at the top, mirrored) and reaches as far as the band is loud, so the tips draw the
+    spectrum's outline; kicks light them and throw them a little further. Louder passages bring more filaments, quicker,
+    with branches (20 at most, the seed sets where they stand and how they wander).
+  - Build: the filaments are drawn back into the rim, a white corona gathers there and crackles (short jagged sparks
+    re-drawn 14 times a second, small enough not to count as flashes).
+  - Drop: lightning to the frame's edges, seven jagged branching channels (one or two great ones), a new set per drop
+    (seeded by the drop's start; meta `ring_hold` 60 keeps the drop's row so long drops keep their set). Cores flicker
+    on every kick, the wide glow holds (a wide light that flickers is a strobe). Sparks thrown off on the kicks fall as
+    they cool; one soft swell of light, the drop's shock, runs out through the air. The plasma steps back in a drop.
+  - The air: a dark haze lit where the discharge is, the storm flickering far off in it now and then (dim, slow, more
+    often when the music is loud), the cover dim and soft behind it all.
+  - Clock: a small ball of lightning drifting once round from the top at 0.93 of the frame's half height: a few
+    pixels, dimmer than the filaments (the owner found Tension's ball and its knot of rings too visible).
+  - Colours from the cover, cores white-hot: blue covers give blue lightning, gold ones gold; no spectral colours.
+- What came first and did not work (stills only, nothing rendered): "Radiance", the badge as a light in a cloud of
+  black glass debris in haze, with volumetric shafts, a blast on the drop and the debris falling back. Per-shard
+  shadows made a starburst of planks, broad shadows from drifts made muddy brown haze, and the debris read as
+  confetti. Its last state is in `previews\radiance_dev\` (git-ignored).
+- Checks: `qa` One More Day: flash 0.5, over, dark and fog 0, jump 9.7, drop/x 2.54; Break The Sky: flash 1.0, jump
+  3.4, drop/x 1.50. 17.8 ms a frame at 1440p with 4 samples (Cymatics 15.5). `check_scenes()` []. Stills on the covers
+  of Deep Territory, Velvet Eclipse, Above the Clouds, Gold to Silver, Break The Sky, Sea of Glass.
+- Draft 1: One More Day, High (1440p60, 4 samples), the channel badge with its equalizer playing, seed 0.37.
+- Stills and scripts (git-ignored): `previews\voltage_dev\` (`see.py`, `covers.py`, `high.py`, earlier versions as
+  `voltage_v*.glsl`).
+
+## Tension, Opus 5.5's look (2026-12-15, the day's third answer): rejected, removed
+
+Rejected on its first draft (the owner's words are in the Voltage section above). The scene was removed; it is in git
+history (09e322d) and `previews\rejected scenes\`. What follows is how it was made.
 
 The owner asked once more for "a beautiful new music visualizer style option ... that shows off all your capabilities
 and attention to detail", "general, not track specific", "something we could have never imagined could have been
