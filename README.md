@@ -41,9 +41,10 @@
 the middle (WaveForm's, or your own logo), the spectrum round it, the cover behind. **Pick** puts one look of your
 choice on every song you add. Each look shows on your own song before you render it.
 
-**Default v4** surrounds the badge with curved glass fins. Bass moves the top of the circle and treble moves
-the bottom. On drops, wings of light unfold on both sides, carrying the last notes out to their tips. A spark
-circles the badge once per song. Choose it under **Pick** for one batch or under **Default** to keep using it.
+**Default v4** lights the badge with the music. Curved glass fins bend on the beat, with bass at the top
+and treble at the bottom. On drops, wings unfold on both sides. Each note travels out to the tips, trailing
+sparks. A small bead of light circles the badge once per song. Choose it under **Pick** for one batch or
+under **Default** to keep using it.
 
 **Colors…**, beside Drops and Lyrics in the Look column, gives a song its own colors, in every look it is made with.
 Start from the cover's colors, WaveForm's own or one of 16 palettes; turn them round the color wheel or make them

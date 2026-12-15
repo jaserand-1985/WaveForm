@@ -53,6 +53,7 @@ uniform sampler2D u_ring;              // worlds only: this frame's ring layer (
 
 uniform vec3  u_disc;                  // xy: disc centre in p units. z: its radius this frame (swells with bass and kick)
 uniform float u_disc0;                 // its resting radius (meta "disc")
+uniform int   u_badge_light;           // disc_light scenes: 0 off, 1 radial badge, 2 stacked meters
 uniform vec4  u_fx;                    // ring layer only: shade, rays, dust, shock (meta "ring_fx")
 uniform vec3  u_fx2;                   // ring layer only: rim, reach, (spare)
 

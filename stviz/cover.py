@@ -380,6 +380,40 @@ def colors(art: Image.Image, palette_name: str) -> list[str] | None:
 MEMO_SIZE = 16          # pictures dress() keeps in a memo (a cover's backdrops, badges and sprites)
 
 
+def _stacked_bars(mark: Image.Image) -> bool:
+    """Look for evenly spaced dark gaps in a bank of LEDs on each side of a wordmark.
+
+    Average across several columns so that isolated edges disappear. Measure
+    the original mark once, independent of the size of the preview or video.
+    """
+    gray = mark.convert("L").resize((512, 512), Image.Resampling.LANCZOS)
+    profile = np.asarray(gray)[:, 200:312].mean(axis=1)
+    for rows in (profile[119:207], profile[305:393]):
+        gap = np.minimum(rows[:-6], rows[6:]) - rows[3:-3]
+        troughs = np.flatnonzero((gap[1:-1] > 15) & (gap[1:-1] > gap[:-2]) & (gap[1:-1] >= gap[2:]))
+        spacing = np.diff(troughs)
+        if np.count_nonzero((spacing >= 5) & (spacing <= 11)) < 5:
+            return False
+    return True
+
+
+def _meter_colors(mark: Image.Image) -> tuple:
+    """Sample the brightest ink on each side, after any palette change.
+
+    One colour per side survives even when the live bars extend past the
+    printed ones. Use a median to ignore isolated stars and white glints.
+    """
+    pixels = np.asarray(mark.resize((256, 256), Image.Resampling.BOX))
+
+    def ink(columns):
+        bank = pixels[58:106, columns, :3].reshape(-1, 3)
+        peak = bank.max(axis=1)
+        bright = bank[peak >= np.percentile(peak, 93)]
+        return tuple(np.median(bright, axis=0) / 255.0)
+
+    return ink(slice(70, 123)), ink(slice(140, 198))
+
+
 def dress(art: Image.Image, meta: dict, palette_name: str, px: int, pal_colors: list[str] | None = None, badge: str | None = None,
           tuned: bool = False, disc: str | None = None, memo: dict | None = None):
     """What a world gets of a song's cover: (the picture behind u_art, the disc's sprite `px` across).
@@ -421,7 +455,18 @@ def dress(art: Image.Image, meta: dict, palette_name: str, px: int, pal_colors: 
     else:
         key, make = ("badge", badge, own), lambda: emblem(badge) if own else recolor(emblem(badge), art)
     mark = kept(key, make)
-    return back, kept(("sprite of", key, px), lambda: sprite(mark, px, rim=0.0))
+    lit = bool(meta.get("disc_light"))
+
+    def badge_sprite():
+        img = sprite(mark, px, rim=0.0)
+        if lit and _stacked_bars(mark):
+            img.info["badge_light"] = 2
+            img.info["meter_colors"] = _meter_colors(mark)
+        elif lit:
+            img.info["badge_light"] = 1
+        return img
+
+    return back, kept(("sprite of", key, px, lit), badge_sprite)
 
 
 # ------------------------------------------------------------------- a song's own colours

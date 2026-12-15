@@ -6,6 +6,8 @@ uniform vec3  u_disc;        // disc centre (p units) and radius this frame (gl.
 uniform float u_cover_k;     // cover sprite: disc diameter / sprite side (one transparent pixel all round)
 uniform vec2  u_vis_use;     // per scene: 1 = its alpha is disc visibility, 0 = ignore it (feedback state)
 uniform float u_cover_haze;  // share of the bloom screened over the cover
+uniform vec2  u_disc_light;  // per scene: the pixels under the badge carry gain and two emission weights
+uniform vec3  u_meter_left, u_meter_right; // sampled from the recoloured badge
 uniform vec2  u_res;
 uniform float u_mix;
 uniform float u_bloom_k, u_exposure, u_vignette, u_ca, u_grain, u_sat, u_contrast;
@@ -160,7 +162,16 @@ void main(){
     vec2 p = (uv - 0.5) * vec2(2.0 * u_res.x / u_res.y, 2.0);
     vec2 q = (p - u_disc.xy) / max(u_disc.z, 1e-4);
     vec4 cv = texture(u_cover, 0.5 + vec2(0.5, -0.5) * q * u_cover_k) * step(dot(q, q), 1.1);
-    cv *= V(texture(u_a, uv), texture(u_b, uv)) * u_fade;
+    vec4 A = texture(u_a, uv), B = texture(u_b, uv);
+    if (u_disc_light.x + u_disc_light.y > 0.0 && cv.a > 0.0){
+        // Use only pixels completely behind the opaque part of the ring.
+        float inset = smoothstep(2.5, 4.5, (1.0 - length(q)) * u_disc.z * u_res.y * 0.5);
+        vec3 unit = vec3(1.0, 0.0, 0.0);
+        vec3 light = mix((A.rgb - unit) * u_disc_light.x, (B.rgb - unit) * u_disc_light.y, u_mix);
+        vec3 emission = u_meter_left * light.g + u_meter_right * light.b;
+        cv.rgb = min(cv.rgb + inset * (cv.rgb * light.r + emission), vec3(cv.a));
+    }
+    cv *= V(A, B) * u_fade;
     vec3 hz = pow(tonemap(bloom * u_exposure), vec3(1.0 / 2.2)) * u_cover_haze;
     c = c * (1.0 - cv.a) + cv.rgb + hz * max(cv.a - cv.rgb, 0.0);          // screen blend of the haze, premultiplied
     vec4 ov = texture(u_overlay, fuv) * u_overlay_a * u_fade;               // premultiplied alpha

@@ -2,6 +2,7 @@
 
 ## 0.1.0.60
 
+- Look: Default v4, a fourth Default. Curved glass fins round the badge bend with the music, bass at the top and treble at the bottom. On a drop, wings of light unfold on both sides and carry each note out to their tips. A small bead of light circles the badge once a song, and the badge itself is lit by the music. Choose it under Pick for one batch, or under Default to keep it.
 - Drops land on the same moment at every quality. A song is now listened to once, and Draft, Standard, High, 4K, the pictures and the Drops timeline all use that one hearing. Draft used to find different drops (on 37 songs it found 47 of 76 main drops where Standard found 71), and a drop could move by a frame between qualities.
 - A drop you place stays exactly where you put it. Hold Alt to place it freely, or type its time, to the millisecond. WaveForm no longer moves it onto a drum hit within 70 ms (a drop at 64.05 s on Deep Territory went to 64.00). A drop can no longer be placed in the two seconds after the music ends, where it would not show.
 - A main drop's ring now starts on the very frame of its impact. Before, 14 of 76 started a frame or two early or late.

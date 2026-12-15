@@ -82,6 +82,52 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   Edition) are there at 60 and 30 fps. Screenshot: `previews\drops_confidence.png`.
 
 
+## Default v4, "Glasswing" (2026-12-14; GPT 6.3 Astra's look, finished here; committed, not released)
+
+The owner asked Codex (GPT 6.3 Astra, Max) for "a 'default v4' music visualizer style option in waveform that shows
+off all your capabilities", with a standard-quality draft of Deep Territory to look at each round. Its second session
+was cut off in round 3 and the owner asked for it to be finished here ("can you finish the glasswing tweaks?"; the
+sessions: `%USERPROFILE%\.codex\sessions\2026\12\14`).
+
+- `shaders/scenes/default_v4.glsl`, role `optin` (`d4`; Look, Default or Pick): fins of curved glass round the badge
+  (the live spectrum, bass at the top), two wings of light that carry the last two seconds of sound outward and unfold
+  on a drop, and a bead of light round the badge as the song's clock. Round 1 (08d721d), the owner: "looks good."
+- Round 2, the owner: the badge and its bars "uncanny like a screenshot, but moving"; the wing trails' "physics don't
+  flow correctly"; the tracker's lens flare "a little much"; "let's make it look more alive". Codex: the badge is lit
+  by the music (meta `"disc_light"`: the scene writes a light map in the pixels behind the disc and `composite.glsl`
+  applies it to the badge alone; `docs/SCENES.md` 1b), the fins bend in groups, the wings read the spectrum's history
+  through a cubic (a corner at 1:09 went), the flare is a small ember that sheds sparks. Draft:
+  `D:\Shared\Deep Territory (Default v4 - Glasswing II).mp4`.
+- Round 3, the owner: "I really like the equalizer inside the badge! excellent idea, just needs more tweaks and polish,
+  the vertical height of the bars shouldn't be limited by the 'template' height ... thin needles of light on the
+  'empty' parts of the bars, get the exact fill right and we are golden". Glasswing II lit the bars printed on the
+  StaticTrapeze badge: a bar could not be taller than its print, and the light's bands ran across the printed bars'
+  edges (the needles). Now `meter()` hides the print under a dark plate and draws the equalizer itself: 23 columns
+  (bass in the middle) and their reflection; each column reads one band and has one level across its whole width; the
+  same scale in every column, up to 18 rows, the outer three eased down so that no bar runs into the badge's own ring;
+  an unlit LED is faint dark glass; a lit bar spills a little glow that ends inside the gap beside it; in a small
+  picture (the app's 640x360) the rows merge into whole bars. Wings, fins and tracker are as in Glasswing II.
+- Measured (`tests\acceptance.py` 5b at 1080p; `previews\glasswing_meter\exact.py <w> <h> <samples>` at any size): on a
+  dark badge, where all the light is the meter's, with staircases, every other column and random spectra, every
+  column is lit from the bottom up with at most one LED coming on at its top, and nothing is lit outside the lit LEDs
+  but their glow (24 of 255 one pixel away, 0 at five; 1080p, 1440p x2 and x4, 4K). The test fails when a column's
+  level is made to vary across its width, which is what the needles were.
+- Checks: acceptance ALL PASSED, API OK, `qa` on Break The Sky and Deep Territory (0.5 flashes a second), 234 frames at
+  13 seeds fully visible, the StaticTrapeze badge in six covers' colours and its own, WaveForm's badge and a cover in
+  the disc (both as before), the lyrics layout.
+- Draft for the owner, round 3: `D:\Shared\Deep Territory (Default v4 - Glasswing III).mp4` (Standard, 1440p60, the
+  StaticTrapeze badge, seed 0.37 as in the first two; 0.5 flashes a second; `check_output.py`: 10596 frames, its sound
+  on the FLAC's at six places, the whole file decodes). **Waiting for their verdict on it.**
+- Left as Codex made them: the reflection answers the bars 70 ms later (in Glasswing II too; the owner did not mention
+  it), and the two halves are mirror images.
+- Not handled: the plate, the rails and the pitch are the StaticTrapeze badge's own (the shader's `M_` constants;
+  `cover._stacked_bars` decides whether a badge gets the meter). Another logo with an equalizer above and below its
+  name would get this badge's layout over its own print.
+- Stills and checks: `previews\glasswing_meter\` (git-ignored): `gw.py` (the badge at times, with made-up spectra, in
+  consecutive frames), `palettes.py`, `exact.py`, `standard.py` (renders the draft), `check_output.py` (checks it
+  against the FLAC). Songs: `D:\Music\Music\Static Trapeze`.
+
+
 ## Fountain, Opus 5.5's signature look (2026-12-12, not committed)
 
 The owner asked Opus 5.5 (Max) for "a music visualizer style option ... that shows off all your visual 2d/3d/audio

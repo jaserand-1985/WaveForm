@@ -801,9 +801,130 @@ def test_channel_look():
     eng.set_cover(spr)
     px = np.frombuffer(eng.frame(f, 21 * 30, sc, pal=gl.hex_to_linear(C.palette(red)), seed=0.5, circle=ring), np.uint8)
     px = px.reshape(180, 320, 3).astype(int)
-    eng.close()
     assert px[80:100, 150:170].mean() > 12, f"the emblem must be in the disc: {px[80:100, 150:170].mean():.1f}"
     assert 1.0 < px.mean() < 200.0, f"frame is black or blown out (mean {px.mean():.1f})"
+
+    # The v4 badge is lit in place, never through the cover or another Default.
+    # Use two banks of synthetic LEDs so this also runs without a custom logo.
+    from PIL import ImageDraw
+    mark = Image.new("RGB", (512, 512), (146, 146, 146))
+    pen = ImageDraw.Draw(mark)
+    for y in range(120, 208, 8):
+        for r in (y, 511 - y):
+            pen.line((180, r, 332, r), fill="black", width=2)
+    memo = {}
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "meter.png"
+        mark.save(path)
+
+        def middle(meta, disc):
+            return C.dress(red, meta, "emblem", 100, disc=disc, memo=memo)[1]
+
+        meter = middle(v4, str(path))
+        assert meter.info["badge_light"] == 2
+        assert middle(v4, "waveform").info["badge_light"] == 1
+        assert "badge_light" not in middle(v4, "cover").info
+        assert "badge_light" not in middle(sc.meta, str(path)).info
+    eng.set_cover(meter)
+    glass = eng.load("default_v4")
+
+    def lit(level):
+        f.spec.fill(level)
+        img = eng.frame(f, 21 * 30, glass, pal=gl.palettes()["static"], seed=0.5, circle=ring)
+        return np.frombuffer(img, np.uint8).reshape(180, 320, 3).astype(float)
+
+    delta = lit(1.0) - lit(0.0)
+    assert delta[75:81, 157:163].mean() > 35, "the badge's meter should follow the spectrum"
+    assert abs(delta[88:92, 157:163]).max() < 5, "the lettering should stay steady"
+    eng.set_cover(None)
+    assert eng.badge_light == 0
+    eng.close()
+
+    # The meter's bars are the shader's own LEDs on a plate that covers the printed ones (default_v4.glsl, meter).
+    # The owner, 2026-12-14: a bar's height must not stop where the printed bar did, and no light in a bar's empty
+    # part ("thin needles of light"). On a dark badge all the light in the disc is the meter's, so both are measured:
+    # at full level every column is lit as far as it fits under the badge's ring, each column is lit from the bottom
+    # up with at most one LED coming on at its top, and nothing is lit outside those LEDs but their own small glow.
+    PITCH, STEP, ROWS, COLS, LED = 0.0615, 0.0302, 18, 11, (0.350, 0.400)       # the shader's M_* constants
+    RAIL, FIRST, RING = (0.127, 0.165), 0.006, 0.89
+    W, H = 1920, 1080
+    dark = Image.new("RGB", (512, 512))
+    pen = ImageDraw.Draw(dark)
+    for top in (120, 304):                                  # as much of a print as cover._stacked_bars asks for
+        pen.rectangle((200, top, 312, top + 88), fill=(200, 200, 200))
+        for y in range(top, top + 89, 8):
+            pen.line((200, y, 312, y), fill="black", width=2)
+    big = gl.Engine(W, H, samples=1)
+    big.react = {"camera": 0.0}                             # no zoom on the kick: the grid stands where the disc is
+    haze, gl.HOUSE["cover_haze"] = gl.HOUSE["cover_haze"], 0.0   # the picture's bloom over the badge is not the meter's
+    try:
+        glass, ring = big.load("default_v4"), big.load("circle_none")
+        with tempfile.TemporaryDirectory() as d:
+            dark.save(Path(d) / "dark.png")
+            spr = C.dress(red, v4, "emblem", gl.cover_px(H, glass), disc=str(Path(d) / "dark.png"), memo={})[1]
+        assert spr.info["badge_light"] == 2
+        big.set_cover(spr)
+        bands, mids = np.arange(128) / 127.0, 0.085 + 0.073 * np.arange(COLS + 1)
+
+        def shot(levels):
+            """The frame with each column's band at its level, flat in time: the brightest channel, 0..255."""
+            f.spec[:] = np.interp(bands, mids, levels).astype(np.float32)[None, :]
+            img = big.frame(f, 21 * 30, glass, pal=gl.palettes()["static"], seed=0.5, circle=ring)
+            return np.frombuffer(img, np.uint8).reshape(H, W, 3).astype(float).max(axis=2)
+
+        zero, on = shot(np.zeros(COLS + 1)), shot(np.ones(COLS + 1))
+        on -= zero
+        R = big._disc["u_disc"][2] * H / 2                  # the disc's radius in pixels, this frame
+
+        def room(col):                                      # the rows that fit under the ring: the shader's meterRoom
+            xo = (abs(col) + LED[0]) * PITCH
+            return min(ROWS, int(np.floor((np.sqrt(RING * RING - xo * xo) - RAIL[1] - FIRST) / STEP)))
+
+        def box(col, row, lower, grow=-1.0):
+            """A LED's pixels: its inside (the antialiased border left out), or with `grow` pixels round it."""
+            half = LED[0] * PITCH * R + grow
+            a = (RAIL[lower] + FIRST + (row + 0.5 - LED[1]) * STEP) * R - grow
+            b = (RAIL[lower] + FIRST + (row + 0.5 + LED[1]) * STEP) * R + grow
+            y0, y1 = (H / 2 + a, H / 2 + b) if lower else (H / 2 - b, H / 2 - a)
+            x = W / 2 + col * PITCH * R
+            return slice(int(np.ceil(y0)), int(np.floor(y1)) + 1), slice(int(np.ceil(x - half)), int(np.floor(x + half)) + 1)
+
+        cells = [(lower, col, row) for lower in (0, 1) for col in range(-COLS, COLS + 1) for row in range(room(col))
+                 if not (lower and col in (4, 5) and row < 3)]   # the wordmark's tail passes in front of these
+        assert min(room(c) for c in range(COLS + 1)) >= 10 and room(0) == ROWS
+        for lower, col, row in cells:                       # full: every LED a column has is lit, at any height
+            if row >= 2:                                    # (the two rows on the rail stand in its own glow)
+                assert on[box(col, row, lower)].min() > 30, f"at full level column {col} is dark in row {row}"
+        yy, xx = np.mgrid[0:H, 0:W]
+        disc = np.hypot(xx + 0.5 - W / 2, yy + 0.5 - H / 2) < 0.93 * R
+        rng = np.random.default_rng(7)
+        tests = [np.linspace(0.2, 1.0, COLS + 1), np.linspace(1.0, 0.2, COLS + 1), np.arange(COLS + 1) % 2 * 1.0,
+                 1.0 - np.arange(COLS + 1) % 2] + [rng.uniform(0.0, 1.0, COLS + 1) for _ in range(4)]
+        for levels in tests:
+            img = shot(levels) - zero
+            lit, tops = np.zeros((H, W), bool), {}
+            for col in (4, 5):                              # behind the wordmark's tail: not weighed either way
+                for row in range(3):
+                    lit[box(col, row, 1, grow=6.0)] = True
+            for lower, col, row in cells:
+                a, ref = img[box(col, row, lower)], on[box(col, row, lower)]
+                state = "0" if a.max() <= 2.0 else "2" if a.mean() > 0.9 * ref.mean() else "1"
+                tops.setdefault((lower, col), []).append(state)
+                if state != "0":
+                    lit[box(col, row, lower, grow=6.0)] = True
+            for (lower, col), states in tops.items():
+                s = "".join(states).rstrip("0")
+                assert "0" not in s and s.rstrip("1").strip("2") == "" and s.count("1") <= 1 + (s[:1] == "1"), \
+                    f"column {col} is not lit from the bottom up with one LED coming on: {''.join(states)}"
+            for col in range(-COLS + 1, COLS):              # a bar's count never depends on its neighbours'
+                assert "".join(tops[0, col]) == "".join(tops[0, -col]), f"columns {col} and {-col} differ"
+            stray = np.where(disc & ~lit, img, 0.0)
+            assert stray.max() <= 3.0, f"light outside the lit LEDs and their glow: {stray.max():.0f} of 255 at " \
+                                       f"{np.unravel_index(stray.argmax(), stray.shape)}"
+        assert sum(len("".join(v).rstrip("0")) for v in tops.values()) > 100, "the last spectrum lit hardly anything"
+    finally:
+        gl.HOUSE["cover_haze"] = haze
+        big.close()
 
 
 # ----------------------------------------------------------------------------- 6. pipeline

@@ -536,6 +536,7 @@ class Engine:
         self.lyrics = None                                # a lyrics.Track: drawn in the final pass when set
         self.layout = (0.0, 1.0)                          # the Default looks' lift and scale (lyrics.LAYOUT when they show)
         self.cover_k = 1.0
+        self.badge_light = 0
         self.song = 1.0                                   # the song's size (song_gain): scales every kick reaction
         self.soft = 0.0                                   # how smooth its hits are drawn (song_soft)
         self.hit_soft = 0.0                               # the world's own floor on that, for its hits only (meta "hit_soft")
@@ -591,6 +592,10 @@ class Engine:
         cover_px(height, world) pixels; it is mipmapped, so any size works. None: no cover."""
         if self.cover is not self.black:
             self.cover.release()
+        self.badge_light = sprite.info.get("badge_light", 0) if sprite is not None else 0
+        if self.badge_light == 2:
+            left, right = sprite.info["meter_colors"]
+            _set(self.p_comp, u_meter_left=left, u_meter_right=right)
         if sprite is None:
             self.cover, self.cover_k = self.black, 1.0
             return
@@ -650,6 +655,10 @@ class Engine:
         # feedback scenes keep simulation state in alpha: for them visibility is 1
         sa, sb = (a, b or a) if ta is not None else (b, b)
         vis_use = (0.0 if sa.feedback else 1.0, 0.0 if sb.feedback else 1.0)
+        # An opaque ring hides the scene under the badge. Each world can
+        # use that space for its own light map, even through a crossfade.
+        lit = tr is not None and self.badge_light != 0
+        u["disc_light"] = tuple(float(lit and bool(s.meta.get("disc_light"))) for s in (sa, sb))
         return self._finish(ta or tb, tb or ta, mix, P, u, fade, overlay, i, tr, vis_use)
 
     def scalars(self, f: Features, i: int) -> dict:
@@ -703,7 +712,7 @@ class Engine:
         for unit, t in enumerate((self.spec, self.wave, prev, self.art, self.noise, ring if ring is not None else self.black)):
             t.use(unit)
         _set(p, u_res=(self.w, self.h), u_dt=u["dt"], u_dur=u["dur"], u_seed=u["seed"], u_has_art=self.has_art, u_big=u["big"],
-             u_kick_push=u.get("kick_push", 0.0),
+             u_kick_push=u.get("kick_push", 0.0), u_badge_light=self.badge_light if ring is not None else 0,
              **self._disc, **{"u_" + k: u[k] for k in SCALARS if k != "flow"})
         m = p.get("u_pal", None)
         if m is not None:
@@ -752,6 +761,7 @@ class Engine:
         for unit, t in enumerate((ta, tb, self.mips[0][0], self.overlay, self.cover, tr if tr is not None else self.black)):
             t.use(unit)
         _set(self.p_comp, u_res=(self.w, self.h), u_mix=mix, u_frame=float(i), u_fade=fade, u_overlay_a=overlay,
+             u_disc_light=u["disc_light"],
              u_disc=self._disc["u_disc"], u_cover_k=self.cover_k, u_vis_use=vis_use, u_cover_haze=H["cover_haze"],
              u_bloom_k=P["bloom"] * (1 + H["bloom_kick"] * kl * kick * (0.2 + 0.8 * big) + H["bloom_impact"] * fl * imp),
              u_exposure=P["exposure"] * (1 - H["build_dim"] * build),

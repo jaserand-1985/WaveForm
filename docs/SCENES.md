@@ -31,6 +31,7 @@ and helper (`pal`, `palc`, `spec`, `specAt`, `wave`, `fbm`, `fbm3`, `tnoise`, `c
 | `affinity` | Lower-case words, the obvious ones only. With `title_pairing` on (off by default), a song whose title has one at a word start gets this scene. |
 | `mood` | `[energy, brightness]`, 0..1: where the picker places the scene (`docs/ART_DIRECTION.md` section 6). |
 | `disc`, `rings`, `ring_fx` | The album cover's disc and the ring around it: section 1b. |
+| `disc_light` | A channel scene can light its badge by writing RGB gain behind it (Default v4, section 1b). Off by default. |
 | `soft_rise` | Seconds over which a soft drop (a drop with no ring) comes in: the world's drop light (`u_drop`, `u_impact`, `u_big`) and the engine's flash, bloom, colour fringe and drop zoom swell in over that long, and a build-up lets go over it, where a drop lands in one frame (`gl.Engine.frame`). Main drops are untouched. Only `nebula` (0.175): the owner, of its soft drop's flash, "should be more soft/gradual", "only for nebula"; from drafts, 0.35 "too soft" (no flash left at all) "and a tiny bit more brightness", 0.1 "too quick". The fade is a main drop's, timed from the drop's start, so a longer rise also means a lower, shorter peak. |
 | `post` | Overrides for `gl.POST`: `bloom`, `threshold`, `exposure`, `vignette`, `ca`, `grain`, `sat`, `contrast`, `punch` (the house zoom-in on each kick, times this; `0` in a world whose camera flies, such as `cubes`, where it reads as the camera jolting forward on the beat; a drop's zoom stays unless `punch_impact` is `0` too, as in `singularity`, where any whole-scene zoom reads as camera shake). |
 
@@ -74,6 +75,21 @@ between blends (a glass highlight). The engine applies it to the ring layer (blo
 and to the cover. Keep at least 88 % of the cover visible at all times; `tests\acceptance.py`
 checks it on the synthetic drop. Do not draw the cover yourself, and do not draw over the disc
 expecting it to show: inside the disc the ring layer is opaque and the cover sits on top.
+
+**Lighting a badge.** A channel scene with `"disc_light": true` can use the pixels hidden behind the
+opaque disc as a light map. When `u_badge_light` is nonzero, return three numbers there and alpha 1, at
+least two pixels inside the edge. Red is a gain on the badge as it is printed (1 leaves it as drawn, 0
+hides it). Green and blue add light in the badge's two ink colours, its left side's and its right side's
+(`cover._meter_colors` reads them from the badge in the song's colours). The compositor applies all three
+to the badge alone, after the grade, and fades them out at the rim. Mode 1 is the radial lighting of
+Glasswing (`default_v4`), for any badge. Mode 2 is for a badge with an equalizer printed above and below
+its wordmark (`cover._stacked_bars`; the StaticTrapeze badge): `meter` in `default_v4.glsl` hides the
+printed bars under a dark plate and draws them again as 23 columns of LEDs that the music plays. Each
+column reads one band and has one level across its whole width, and is as tall as that band is loud, up
+to 18 rows or to the badge's own ring. The rails, the pitch and the plate's outline are that badge's (the
+`M_` constants). `tests\acceptance.py` (5b) measures the fill on a dark badge: every column lit from the
+bottom up, and no light outside the lit LEDs but their small glow. With an album cover, no badge or no
+ring layer the mode is 0. Draw the usual dark disc there.
 
 Look-dev (`$env:PYTHONPATH = (Get-Location).Path` first). Every command shows world + ring +
 cover, colours from the song's cover:
