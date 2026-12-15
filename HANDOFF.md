@@ -21,6 +21,45 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
+## Tension, Opus 5.5's look (2026-12-15, the day's third answer; role `pick`; draft 1 waiting for the owner)
+
+The owner asked once more for "a beautiful new music visualizer style option ... that shows off all your capabilities
+and attention to detail", "general, not track specific", "something we could have never imagined could have been
+made", with a High draft of One More Day. A channel look (`"disc_art": "emblem"`), abstract light round the badge like
+the two accepted ones, but a phenomenon neither uses: photoelasticity, the colours stressed glass shows between
+polarising filters.
+
+- `shaders/scenes/tension.glsl` (the header says it all): the badge is fitted into clear crystal between two polarisers
+  on a light box; unstressed crystal is dark, stress turns the light's polarisation and comes through in the
+  interference colours of the Michel-Levy chart. Every pixel's retardation is summed over 16 wavelengths through CIE
+  colour matching (table made with Wyman's fit), with the lamp's spectrum (white narrowed toward the cover's colours) and
+  the crystal's dispersion; rings finer than a pixel are averaged analytically (their cosine term attenuated by the
+  retardation's change across the pixel, `fwidth`).
+  - Equalizer: a hoop of crystal (a round glass rod) round the badge, bent into the spectrum's outline (15-band
+    B-spline, bass at the top, a sixth of a second of history so it heaves and does not twitch). Its stress is beam
+    bending, `sigma = E (k - k0) y` from the outline's curvature, plus stretch: stripes along it about a dark line,
+    bright where it bends hard, grey glass at rest; a loud passage stretches it into the second order's blues and
+    greens. Retardation follows the rod's thickness (colour fades at its outline); it refracts the backdrop and has a
+    glint.
+  - It rings like a bell: its bending modes n = 2, 3, 4 driven by the bass attacks of the last two seconds (each mode
+    the convolution of `thump(age)` with its own decaying sine) and struck hardest by the drop's row.
+  - Bezel: a narrow band of fine rings at the rim (exp profile, crisp edge just past the first order so no white glow),
+    and Flamant rosettes at 20 pins (compact, so their low-order tails do not haze).
+  - Thump: the badge's swell presses harder (new rings at the rim, the hoop stretched). Build: the fit tightens, the
+    hoop draws in. Drop: one thin stress wave (a Gaussian packet of about three orders) leaves the badge and runs off
+    the frame (meta `ring_hold` 3.5). Polarisers turn slowly: faint isoclinic brushes. Clock: a steel ball at 0.93 of
+    the dial with its own knot of rings. The seed sets the rod's gauge and gap.
+- What did not work, so it is not tried again: filled stress fields round the badge (Flamant 1/r, Lame, Kirsch) wash
+  the frame in first-order white or read as tie-dye bands; many orders average to a cream fill; per-pin rosettes alone
+  are a crown of "eyes"; a stress ring per attack is a target of rings (and Cymatics' device). Thin lines on black are
+  what look good: the hoop and the one drop wave.
+- Checks: `qa` One More Day: flash 1.0, over, dark and fog 0, jump 1.4, drop/x 1.27; Break The Sky: flash 1.0, jump 1.3,
+  drop/x 1.24. 19.5 ms a frame at 1440p with 4 samples (Cymatics 17.5). `check_scenes()` []. Stills on the covers of
+  Deep Territory, Velvet Eclipse, Above the Clouds, Gold to Silver, Break The Sky, Sea of Glass.
+- Draft 1: One More Day, High (1440p60, 4 samples), the channel badge with its equalizer playing, seed 0.37.
+- Stills and scripts (git-ignored): `previews\tension_dev\` (`see.py`, `covers.py`, `high.py`, the earlier versions as
+  `tension_v*.glsl`).
+
 ## Cymatics, Opus 5.5's look (2026-12-15, the day's second answer; role `optin`; accepted, released in 0.1.0.61)
 
 The owner asked again for "a beautiful new music visualizer style option ... that shows off all your capabilities
