@@ -4,19 +4,26 @@
  "kick_light": 1.0, "ring_fx": {"shade": 0.0, "rays": 0.0, "dust": 0.0, "shock": 0.0, "rim": 0.0}, "clock": [0.12, 0.30, 0.80],
  "post": {"bloom": 0.75, "threshold": 0.8, "vignette": 0.5}}
 */
-// cymatics -- the badge stands in a shallow pool of clear liquid with the song's cover on its floor, under a lamp.
-// The music drives the badge and the badge drives the liquid, and the liquid gathers the lamp's light into lines on
-// the floor (caustics): every wave the music makes is drawn in light over the cover. Nothing else draws the music.
-//   - The equalizer: round the badge the liquid stands in a mound, each direction as high as its band (bass at the
-//     top, the same both sides). The mound's edge gathers the light into one bright line, as far out as the band is
-//     loud: the spectrum's outline, drawn by the liquid.
-//   - The rings: what the badge plays leaves it as rings, each direction carrying its band as it was when the ring
-//     set out, so every ring is the spectrum of its moment; the bass sends long rings, the mids short ones.
-//   - The figure: grooves and drops raise standing waves round the badge (Faraday waves, N-fold, N from the seed),
-//     and the light on the floor falls into their lattice. In the song's second half the liquid finds another
-//     symmetry (N + 2, wrapped into 5..8), so a later drop draws a figure of its own.
-//   - The drop: one great ring of liquid leaves the badge.
-//   - The clock: a drop of clear liquid floats round the badge once a song; its lens focuses the lamp to a point.
+// cymatics -- the badge stands in a pool of clear water with the song's cover on its floor, under two lamps: a ring
+// of light low over the water and a small bright lamp high overhead. The music drives the badge and the badge drives
+// the water. We look straight down and see the water do two things with the light, as real water does:
+//   - It REFLECTS: the ring lamp is mirrored in the surface, a perfect ring round the badge while the water is still,
+//     bent and broken by every wave; its diffuser is a soft sheen that shows the swell; the overhead lamp glints on
+//     the flanks of the ripples. Fresnel's law for water (2 % head on) weighs all of it.
+//   - It REFRACTS: the cover on the floor is seen through the surface and wavers with it, and the overhead lamp's light
+//     is gathered by the waves into lines on the floor (caustics, 1 / |det J| of the light's path), each with a fringe,
+//     since short waves of light bend more.
+// The waves obey water's own law, w^2 = g k + (tension / density) k^3: in a ring that leaves the badge the long waves
+// and the shortest ripples run ahead, the crests run through the group, the short ones die soonest (viscosity), and
+// steep crests are sharper than their troughs (Stokes). What drives them:
+//   - The equalizer: round the badge the water is drawn down in a dimple, each direction as deep as its band (bass at
+//     the top, the same both sides). Its wall gathers the light into one bright line, as far out as the band is loud.
+//   - The rings: what the badge plays leaves it as waves, each band at its own wavelength (bass long, treble short),
+//     each direction as loud as its band was when the wave set out, so every ring is the spectrum of its moment.
+//   - The figure: grooves and drops raise standing waves round the badge (Faraday waves, N-fold, N from the seed); in
+//     the song's second half the water finds another symmetry (N + 2, wrapped into 5..8).
+//   - The drop: one great ring train leaves the badge, as from a stone thrown into a pond.
+//   - The clock: a drop of clear liquid floats round the badge once a song, its lens a point of light on the floor.
 
 float sq(float x){ return x * x; }
 float bell(float x){ return exp(-x * x); }
@@ -29,19 +36,27 @@ vec3 tint(vec3 c, float angle){
     return v / max(0.045, 0.70 * max(v.r, max(v.g, v.b)) + 0.66 * luma(v));
 }
 
-const float R0 = 0.38;      // the badge's resting radius (badge space)
-const float K = 1.6;        // how strongly the liquid bends the light onto the floor
+const float R0 = 0.38;                      // the badge's resting radius (badge space: the frame is 2 high)
+// The water's law of waves, w^2 = G k + S k^3, on the look's clock: the slowest waves (0.08 long) go 0.5 a second
+// of clock, long swells and the finest ripples faster. NU: its viscosity (a 0.05 ripple dies within half a unit).
+const float G = 9.8, S = 1.59e-3, NU = 5.4e-5;
+// The optics: the eye 5 over the water; the floor 1.5 under it (refraction 1.333: a slope s moves what is seen and
+// lit there by 0.375 s); the ring lamp 0.26 over the water, mirrored at RING by still water; the overhead lamp.
+const float HC = 5.0, KF = 0.375, HL = 0.26, RING = 0.66, HS = 6.0, RS = 0.05;
 
-// The sound of band f that left the badge's rim when the look's clock stood `back` behind now.
-float carried(float f, float back, float lod){
-    float age = clock_age(back);
-    float v = specSoft(f, min(age, 4.25) / 4.267, lod);
-    return mix(v, specSoft(f, 0.6, 5.0), smoothstep(3.2, 4.2, age));
-}
+float omega(float k){ return sqrt(G * k + S * k * k * k); }
+float groupv(float k){ return (G + 3.0 * S * k * k) / (2.0 * omega(k)); }
+
+// The travelling waves: wavelength, the band that drives it, its steepest slope.
+const int NW = 6;
+const float LAM[NW] = float[NW](0.40, 0.27, 0.18, 0.12, 0.08, 0.052);
+const float BND[NW] = float[NW](0.06, 0.12, 0.22, 0.36, 0.52, 0.70);
+const float STEEP[NW] = float[NW](0.150, 0.125, 0.080, 0.045, 0.024, 0.014);
+const float DROPW[NW] = float[NW](0.20, 0.24, 0.22, 0.16, 0.10, 0.07);   // the drop's ring train, slope by wavelength
 
 // The spectrum at f (0 = bass .. 1 = treble) as a rounded line: NC broad bands joined by a cubic B-spline (Default v3's
-// way), mirrored past both ends so the figure crosses its two axes without a kink. The liquid turns every small
-// wrinkle of a line into a fold of light, so it must be round.
+// way), mirrored past both ends so the figure crosses its two axes without a kink. Water turns every small wrinkle of
+// a line into a fold of light, so it must be round.
 const float NC = 15.0;
 float ctl(float j){
     j = abs(j);
@@ -54,87 +69,124 @@ float spectrumAt(float f){
           + (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) * ctl(i + 1.0) + t3 * ctl(i + 2.0)) / 6.0;
 }
 
-// The slope of the liquid's surface at x (its gradient, scaled).
-vec2 slopes(vec2 x, float lift, float drop, float N){
+// How loud band f was `age` seconds ago; older than the history: its long average.
+float heard(float f, float age, float lod){
+    float v = specSoft(f, min(age, 4.25) / 4.267, lod);
+    return mix(v, specSoft(f, 0.6, 5.0), smoothstep(3.2, 4.2, age));
+}
+
+// What drives the water near one pixel, worked out once there (it changes slowly across a pixel): each travelling
+// wave's height, the dimple's depth, the figure's amplitudes, the shiver's.
+struct Sea {
+    float wave[NW];
+    float dimple;
+    float fig[3];
+    float later;
+    float shiver;
+};
+
+Sea sea(vec2 x, float lift, float drop){
+    Sea A;
+    float r = length(x), th = atan(x.x, x.y), s = max(r - R0, 0.0);
+    float dirband = 0.04 + 0.38 * (1.0 - cos(th));                 // the band of this direction: bass at the top
+    float fall = (1.0 - 0.6 * u_build) / sqrt(1.0 + 2.5 * s);       // a ring spreads its height round a longer line
+    for (int j = 0; j < NW; ++j){
+        float k = TAU / LAM[j], back = s / groupv(k);               // clock since this part of the wave left the badge
+        float age = clock_age(back);
+        float own = pow(sat((heard(BND[j], age, 1.8 + u_soft) - 0.15) / 0.80), 1.5);
+        float dir = pow(sat((heard(dirband, age, 2.4 + u_soft) - 0.15) / 0.80), 1.2);
+        float damp = exp(-2.0 * NU * k * k * back);
+        A.wave[j] = STEEP[j] / k * own * (0.60 + 0.40 * dir) * fall * damp * (0.55 + 0.45 * lift) * (1.0 - 0.40 * drop);
+    }
+    float lev = spectrumAt(abs(th) / PI);
+    float bass = pow(sat((specSoft(0.10, 0.0, 3.2) - 0.15) / 0.85), 1.4);
+    A.dimple = 0.0094 + 0.128 * (0.30 * bass + 0.70 * pow(sat((lev - 0.12) / 0.83), 1.5)) + 0.043 * u_kick * u_big;
+    float form = (0.10 + 0.80 * lift + 0.55 * drop) * (1.0 - 0.75 * u_build);
+    const vec4 M[3] = vec4[3](vec4(0.14, 1.0, 10.0, 0.21), vec4(0.42, 2.0, 18.0, 0.11), vec4(0.66, 3.0, 29.0, 0.051));
+    for (int m = 0; m < 3; ++m)
+        A.fig[m] = M[m].w * pow(sat((specSoft(M[m].x, 0.05, 4.4) - 0.25) / 0.70), 1.6) * form;
+    A.later = smoothstep(0.55, 0.65, progress());
+    A.shiver = 0.016 * pow(sat((specSoft(0.78, 0.0, 3.0) - 0.20) / 0.70), 1.3) * (0.3 + 0.7 * lift) * (1.0 - 0.5 * u_build);
+    return A;
+}
+
+// The slope of the water's surface at x (the gradient of its height).
+vec2 slope(vec2 x, Sea A, float N, float clk, float drop){
     float r = length(x), th = atan(x.x, x.y);
     vec2 er = x / max(r, 1e-4), et = vec2(er.y, -er.x);
     float s = max(r - R0, 0.0);
-    float start = smoothstep(0.0, 0.03, s);
-    float dr = 0.0, dt = 0.0;
-    float clk = u_clock;
-    float band = 0.04 + 0.38 * (1.0 - cos(th));                // the band of this direction: bass at the top (smooth there and at the bottom)
+    float gr = 0.0, gt = 0.0;
 
-    // The equalizer: a mound round the badge, A exp(-s / w), each direction as high as its band.
-    {
-        float lev = spectrumAt(abs(th) / PI);
-        float bass = pow(sat((specSoft(0.10, 0.0, 3.2) - 0.15) / 0.85), 1.4);
-        float A = 0.0022 + 0.030 * (0.30 * bass + 0.70 * pow(sat((lev - 0.12) / 0.83), 1.5)) + 0.010 * u_kick * u_big;
-        float w = 0.05;
-        dr -= A / w * exp(-s / w) * start;
+    // The travelling waves, crests sharpened as a steep water wave's are: h = a (cos p + k a cos 2p / 2).
+    for (int j = 0; j < NW; ++j){
+        float k = TAU / LAM[j], a = A.wave[j];
+        float ph = k * s - omega(k) * clk + 1.7 * float(j);
+        gr -= a * k * (sin(ph) + k * a * sin(2.0 * ph));
     }
 
-    // The rings: each direction carries its band as it was when the ring set out. A build holds its breath.
-    float fall = exp(-s / 1.6) / sqrt(1.0 + 2.5 * s) * start * (1.0 - 0.6 * u_build);
-    {
-        float k = TAU / 0.17, v = 0.46;
-        float lev = carried(band, s / v, 1.8 + u_soft);
-        float env = pow(sat((lev - 0.18) / 0.78), 1.5);
-        dr += 0.020 * (0.5 + 0.5 * lift) * (1.0 - 0.3 * drop) * env * fall * sin(k * (s - v * clk));
-    }
-    {   // the mids: short ripples, the lace in the light
-        float k = TAU / 0.085, v = 0.32;
-        float lev = carried(0.48, s / v, 2.0 + u_soft);
-        float env = pow(sat((lev - 0.30) / 0.65), 1.6);
-        dr += 0.0055 * (0.3 + 0.7 * lift) * (1.0 - 0.4 * drop) * env * fall * sin(k * (s - v * clk));
-    }
-    {   // the bass: long rings all round
-        float k = TAU / 0.30, v = 0.40;
-        float lev = carried(0.09, s / v, 2.2 + u_soft);
-        float env = pow(sat((lev - 0.15) / 0.80), 1.6);
-        dr += 0.036 * (0.55 + 0.45 * lift) * env * fall * sin(k * (s - v * clk));
-    }
+    // The dimple round the badge, -d exp(-s / w): its wall gathers the light into the equalizer's line.
+    const float WD = 0.05;
+    gr += A.dimple / WD * exp(-s / WD);
 
-    // The figure: standing waves round the badge (Faraday waves), N-fold, each as loud as its band; the second half
-    // of the song has its own symmetry, faded over from the first across a tenth of the song.
-    const vec4 M[3] = vec4[3](vec4(0.14, 1.0, 10.0, 0.050), vec4(0.42, 2.0, 18.0, 0.026), vec4(0.66, 3.0, 29.0, 0.012));
-    float form = (0.10 + 0.80 * lift + 0.55 * drop) * (1.0 - 0.75 * u_build);
-    float later = smoothstep(0.55, 0.65, progress());
+    // The figure: standing waves round the badge, N-fold; the second half of the song has its own symmetry.
+    const vec4 M[3] = vec4[3](vec4(0.14, 1.0, 10.0, 0.21), vec4(0.42, 2.0, 18.0, 0.11), vec4(0.66, 3.0, 29.0, 0.051));
     float c = 0.74 + 0.05 * drop, wb = 0.40 + 0.08 * drop;
-    float B = bell((r - c) / wb) * start;
-    float dB = -2.0 * (r - c) / sq(wb) * B;
+    float B = bell((r - c) / wb), dB = -2.0 * (r - c) / sq(wb) * B;
     for (int h = 0; h < 2; ++h){
-        float share = h == 0 ? 1.0 - later : later;
+        float share = h == 0 ? 1.0 - A.later : A.later;
         if (share < 0.001) continue;
         float Nh = h == 0 ? N : 5.0 + mod(N - 3.0, 4.0);
         for (int m = 0; m < 3; ++m){
-            vec4 q = M[m];
-            float lev = specSoft(q.x, 0.05, 4.4);
-            float a = q.w * pow(sat((lev - 0.25) / 0.70), 1.6) * form * share;
-            float n = q.y * Nh, k = q.z;
+            float a = A.fig[m] * share, n = M[m].y * Nh, k = M[m].z;
             float ang = n * th + float(m) * 1.3 + 0.7 * float(h) + (m == 1 ? -0.05 : 0.04) * clk;
             float rr = k * (r - R0);
-            dr += a * cos(ang) * (dB * cos(rr) / k - B * sin(rr));
-            dt -= a * B * cos(rr) * n / (k * max(r, 0.1)) * sin(ang);
+            gr += a * cos(ang) * (dB * cos(rr) / k - B * sin(rr));
+            gt -= a * B * cos(rr) * n / (k * max(r, 0.1)) * sin(ang);
         }
     }
 
-    // A quiet pool is never quite still: slow N-fold swells drift round, and the light on the floor with them.
+    // A quiet pool is never quite still: slow N-fold swells drift round.
     {
-        float a = 0.024 * (1.0 - 0.6 * drop), k = 7.0, n = N;
-        float B = bell((r - 0.95) / 0.62) * start;
+        float a = 0.065 * (1.0 - 0.6 * drop), k = 7.0, n = N;
+        float Bs = bell((r - 0.95) / 0.62);
         float ang = n * th + 0.045 * u_time + TAU * u_seed;
         float rr = k * (r - R0) - 0.16 * u_time;
-        dr -= a * B * cos(ang) * sin(rr);
-        dt -= a * B * cos(rr) * n / (k * max(r, 0.1)) * sin(ang);
+        gr -= a * Bs * cos(ang) * sin(rr);
+        gt -= a * Bs * cos(rr) * n / (k * max(r, 0.1)) * sin(ang);
+        gr += 0.021 * sin(7.0 * s - 0.5 * clk + 1.7 * sin(0.21 * u_time));
     }
 
-    // The drop: one great ring of liquid leaves the badge (its ring, hit_rings).
-    float e = 0.01, xr = s / 1.15;
-    dr += 0.07 * (hit_rings(xr + e) - hit_rings(xr - e)) / (2.0 * e) * start;
+    // The drop: a ring train leaves the badge as from a stone thrown in. Each wavelength's group sets out at once and
+    // goes at its own group speed, its crests at their own phase speed, so the train spreads into rings of every size.
+    for (int i = 0; i < 2; ++i){
+        vec4 hit = u_hits[i];
+        if (hit.y < 0.003 || hit.x > 3.2) continue;
+        float tc = 0.8 * hit.x;                                     // clock since the drop (its pace in a drop)
+        for (int j = 0; j < NW; ++j){
+            float k = TAU / LAM[j], w = omega(k), cg = (G + 3.0 * S * k * k) / (2.0 * w);
+            float at = cg * tc, width = 0.035 + 0.30 * tc * abs(cg - w / k) + 0.06 * tc;
+            float env = bell((s - at) / width) * exp(-2.0 * NU * k * k * tc) / sqrt(1.0 + 2.5 * at);
+            gr -= DROPW[j] * hit.y * env * sin(k * s - w * tc);
+        }
+    }
 
-    // Never quite still: a long slow swell.
-    dr += 0.005 * sin(7.0 * s - 0.5 * clk + 1.7 * sin(0.21 * u_time)) * start;
-    return er * dr + et * dt;
+    vec2 g = (er * gr + et * gt) * smoothstep(0.0, 0.03, s);
+
+    return g;
+}
+
+// The treble shivers the surface with ripples too fine and low to move the light on the floor, but a mirror image
+// is far more sensitive than the light under the water: they make the reflections shimmer. Seven directions at
+// lengths with no common measure, so they never line up into a grid.
+vec2 shiver(vec2 x, float amp, float clk){
+    vec2 g = vec2(0.0);
+    for (int i = 0; i < 7; ++i){
+        float fi = float(i), a = 2.39996 * fi + 5.0 * u_seed;
+        vec2 d = vec2(cos(a), sin(a));
+        float k = TAU / (0.021 + 0.0047 * fi * (1.0 + 0.31 * fract(0.618 * fi)));
+        g -= amp * d * sin(k * dot(d, x) - omega(k) * clk + 2.1 * fi);
+    }
+    return g / sqrt(7.0);
 }
 
 // The cover on the pool's floor, dim (the Default looks' backdrop).
@@ -149,12 +201,19 @@ vec3 floorArt(vec2 p, float r){
     return mix(vec3(luma(pic)), pic, 0.88) * smoothstep(0.0, 1.0, m);
 }
 
+// A line of light at distance d, its footprint fw on screen: never thinner than a pixel, its light kept.
+float tube(float d, float w, float fw){
+    float wv = max(w, 0.75 * fw);
+    return bell(d / wv) * (w / wv);
+}
+
 vec4 scene(vec2 p, vec2 uv){
     float scale = u_disc0 / 0.38, px = 2.0 / (u_res.y * scale);
     vec2 x = (p - u_disc.xy) / scale;
     float r = length(x), R = u_disc.z / scale;
     float lift = smoothstep(0.0, 1.0, u_energy);
     float N = 5.0 + floor(u_seed * 3.999);
+    float clk = u_clock;
 
     float warm = smoothstep(0.0, 0.52, C_MID.r - C_MID.b);
     vec3 ink = tint(C_MID, -0.04);
@@ -162,20 +221,21 @@ vec4 scene(vec2 p, vec2 uv){
     vec3 deep = tint(C_MID + 0.48 * C_LOW, mix(0.77, -0.81, warm));
     vec3 fire = tint(C_MID, mix(3.04, 3.69, warm));
 
-    // The slope and how it changes (a pixel either way): the light it gathers.
+    // The surface's slope here and how it bends (a pixel either way).
+    Sea A = sea(x, lift, u_drop);
     float e = 0.0016;
-    vec2 D = slopes(x, lift, u_drop, N);
-    vec2 Gx = (slopes(x + vec2(e, 0.0), lift, u_drop, N) - slopes(x - vec2(e, 0.0), lift, u_drop, N)) / (2.0 * e);
-    vec2 Gy = (slopes(x + vec2(0.0, e), lift, u_drop, N) - slopes(x - vec2(0.0, e), lift, u_drop, N)) / (2.0 * e);
+    vec2 g = slope(x, A, N, clk, u_drop);
+    vec2 gx = (slope(x + vec2(e, 0.0), A, N, clk, u_drop) - slope(x - vec2(e, 0.0), A, N, clk, u_drop)) / (2.0 * e);
+    vec2 gy = (slope(x + vec2(0.0, e), A, N, clk, u_drop) - slope(x - vec2(0.0, e), A, N, clk, u_drop)) / (2.0 * e);
 
-    // Caustics: the light lands focused or spread, 1 / |det J|. Shorter waves of light bend a little more, so every
-    // line has a fringe (three of the look's colours stand in for the rainbow).
+    // ---- Through the water: the floor. The overhead lamp's light is bent toward each crest on its way down and lands
+    // focused or spread, 1 / |det J| of its path; shorter waves of light bend a little more (a fringe on every line).
     vec3 light = vec3(0.0);
     float peak = 0.0, white = 0.0;
     for (int i = 0; i < 3; ++i){
-        float k = K * (1.0 + (0.10 + 0.05 * u_drop) * float(i));
-        float det = (1.0 - k * Gx.x) * (1.0 - k * Gy.y) - k * k * Gx.y * Gy.x;
-        float fd = fwidth(det);                                   // a line thinner than a pixel is spread over it
+        float k = KF * (1.0 + (0.05 + 0.03 * u_drop) * float(i));
+        float det = (1.0 + k * gx.x) * (1.0 + k * gy.y) - k * k * gx.y * gy.x;
+        float fd = fwidth(det);
         float I = 1.0 / sqrt(det * det + 0.0016 + 0.5 * fd * fd);
         vec3 col = i == 0 ? mix(rim, fire, 0.40) : i == 1 ? ink : deep;
         light += col * pow(I, 1.3);
@@ -185,30 +245,51 @@ vec4 scene(vec2 p, vec2 uv){
     light = light / 3.0 + C_HOT * 0.012 * sq(max(peak - 6.0, 0.0));
     white /= 3.0;
 
-    // The clock: a floating drop, once round from the top. Its lens gathers the lamp to a point and leaves a ring
-    // of shadow round it on the floor, and it draws a fine wake behind it (the two arms at Kelvin's 19.5 degrees).
+    // The clock: a floating drop, once round from the top. Its lens gathers the lamp to a point on the floor with a
+    // ring of shadow round it, and it draws a fine wake (two arms at Kelvin's 19.5 degrees).
     float a = TAU * progress();
-    vec2 nrm = vec2(sin(a), cos(a)), tng = vec2(nrm.y, -nrm.x);
-    vec2 b = 0.93 * nrm;
+    vec2 nrm2 = vec2(sin(a), cos(a)), tng = vec2(nrm2.y, -nrm2.x);
+    vec2 b = 0.93 * nrm2;
     float bd = length(x - b);
-    light *= 1.0 - 0.75 * bell((bd - 0.016) / 0.010);
-    float behind = -dot(x - b, tng), aside = abs(dot(x - b, nrm));
-    float arm = bell((aside - 0.354 * behind) / (0.0022 + 0.5 * px)) * step(0.0, behind) * exp(-behind / 0.07) * smoothstep(0.004, 0.02, behind);
-    light += mix(ink, fire, 0.5) * 3.0 * arm;
-    white *= 1.0 - 0.75 * bell((bd - 0.016) / 0.010);
+    float shade = 1.0 - 0.75 * bell((bd - 0.016) / 0.010);
+    light *= shade;
+    white *= shade;
+    float behind = -dot(x - b, tng), aside = abs(dot(x - b, nrm2));
+    light += mix(ink, fire, 0.5) * 3.0 * bell((aside - 0.354 * behind) / (0.0022 + 0.5 * px)) * step(0.0, behind)
+           * exp(-behind / 0.07) * smoothstep(0.004, 0.02, behind);
 
-    // The lamp lights the middle of the pool; the corners stay in the dark. The cover keeps its own colours under the
-    // lamp (a pale one is held lower, or the whole pool turns to haze); the gathered light carries the look's.
-    float spot = (0.30 + 0.70 * bell(r / 1.25)) * (1.0 + 0.22 * u_drop);    // and burns brighter in a drop
+    // The floor is seen through the surface (refraction moves it with the slope), lit by the lamp in the middle of the
+    // pool, brighter in a drop; the cover keeps its own colours (a pale one held lower, or the pool turns to haze).
+    float spot = (0.30 + 0.70 * bell(r / 1.25)) * (1.0 + 0.22 * u_drop);
     float pale = smoothstep(0.14, 0.34, art_mean());
-    vec3 art = floorArt(p + 0.5 * D * scale, r) * (1.3 - 0.5 * pale);
-    vec3 c = C_BG * 0.25 + (art * mix(vec3(white), light, 0.35) + 0.020 * (0.6 + 0.4 * lift) * light) * spot;
-    c += mix(fire, vec3(1.0), 0.45) * (2.6 * bell(bd / (0.0042 + 0.6 * px)) + 0.10 * glow(bd, 0.016));
+    vec3 art = floorArt(p + KF * g * scale, r) * (1.3 - 0.5 * pale);
+    vec3 under = (art * mix(vec3(white), light, 0.35) + 0.020 * (0.6 + 0.4 * lift) * light) * spot;
 
-    // The meniscus: the liquid climbs the badge's edge and catches the light all round.
+    // ---- On the water: what the surface mirrors, as much as Fresnel's law gives at this angle.
+    vec3 n = normalize(vec3(-(g + shiver(x, A.shiver, clk)), 1.0));
+    vec3 v = normalize(vec3(x, -HC));
+    float F = 0.02 + 0.98 * pow(1.0 - sat(dot(-v, n)), 5.0);
+    vec3 rd = reflect(v, n);
+    float tz = 1.0 / max(rd.z, 0.08);
+    // The ring lamp, low over the water: where the mirrored ray meets its plane, scaled so still water shows x at x.
+    vec2 PL = (x + rd.xy * tz * HL) / (1.0 + HL / HC);
+    float dl = length(PL) - RING, fl = fwidth(dl);
+    vec3 side = mix(rim, ink, smoothstep(-0.35, 0.35, PL.x / max(length(PL), 1e-3)));
+    vec3 lamp = mix(side, C_HOT, 0.45) * 80.0 * tube(dl, 0.0045, fl) + mix(deep, side, 0.5) * 3.0 * bell(dl / 0.10);
+    // The overhead lamp glints where a ripple turns the eye's ray back up to it: out on the water, not on the dimple's
+    // steep wall, where it would only stand beside the meniscus as blots.
+    vec2 PS = x + rd.xy * tz * HS;
+    float ds = length(PS), fs = fwidth(ds);
+    float glint = bell(ds / max(RS, 0.9 * fs)) * sq(RS / max(RS, 0.9 * fs)) * smoothstep(0.08, 0.22, r - R0);
+    vec3 over = F * (lamp + mix(C_HOT, side, 0.35) * 150.0 * glint);
+
+    vec3 col = C_BG * 0.25 + (1.0 - F) * under + over;
+    col += mix(fire, vec3(1.0), 0.45) * (2.6 * bell(bd / (0.0042 + 0.6 * px)) + 0.10 * glow(bd, 0.016));
+
+    // The meniscus: the water climbs the badge's edge and catches the light all round.
     float men = r - R;
-    c += mix(ink, C_HOT, 0.3) * (bell((men - 0.004) / (0.0018 + 0.5 * px)) * (0.6 + 0.5 * u_kick * u_big) + 0.06 * glow(max(men, 0.0), 0.02));
+    col += mix(ink, C_HOT, 0.3) * (bell((men - 0.004) / (0.0018 + 0.5 * px)) * (0.6 + 0.5 * u_kick * u_big) + 0.06 * glow(max(men, 0.0), 0.02));
 
     if (u_badge_light == 2 && r < R - 2.0 * px) return vec4(meter(x / R, 1.0), 1.0);
-    return vec4(c, 1.0);
+    return vec4(col, 1.0);
 }

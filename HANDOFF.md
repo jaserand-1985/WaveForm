@@ -53,9 +53,31 @@ and the rest); the one accepted, Glasswing, is light round the badge. So this is
   `check_scenes()` []; `tests\acceptance.py` ALL PASSED. Stills at seeds 0.1, 0.37, 0.6 and 0.9 (5- to 8-fold) and on
   the covers of Gold to Silver, Above the Clouds and Velvet Eclipse.
 - Not in the terminal runner's menu (it prints the four Defaults by hand); `--look cymatics` and the app find it.
-- Draft for the owner: Deep Territory, Standard, the channel badge, seed 0.37. **Waiting for their verdict.**
-- Stills and scripts (git-ignored): `previews\cymatics_dev\` (`see.py`: stills with a badge; `covers.py`;
-  `standard.py`: the draft).
+- Draft 1: Deep Territory, Standard, the channel badge, seed 0.37. The owner: "I like the water idea. lean into it.
+  make ripples and reflections MUCH more accurate and polished. then do a high quality draft with the badge equalizer
+  too".
+- Round 2, the water made real (the shader's header says it all):
+  - The surface is one height field whose waves obey water's dispersion, w^2 = g k + (tension / density) k^3, on the
+    look's clock: six wavelengths (0.40 down to 0.052), each driven by its band, each carrying the sound it set out
+    with at its own group speed (`clock_age`), its crests at their own phase speed, the short ones damped by viscosity
+    (2 nu k^2), steep crests sharpened (second-order Stokes). A kick's packet spreads into rings within rings.
+  - The drop's ring is a ring train from the drop's row in `u_hits`: every wavelength's group leaves the badge at
+    once, so it spreads as a stone's rings do in a pond.
+  - Reflections, by Fresnel's law for water: a ring lamp low over the water is mirrored as a ring round the badge,
+    nearly perfect in a calm passage and bent and broken by the waves, its diffuser a soft sheen; a small lamp high
+    overhead glints on the ripples' flanks (not on the dimple's wall, where it made blots by the badge). Fine
+    capillary ripples driven by the treble shimmer the reflections only: a mirror image is far more sensitive to
+    them than the light on the floor. Four plane waves in the caustics made a honeycomb mesh over the frame.
+  - Refraction and caustics use the same slope with the pool's own constants (1.5 deep, n 1.333: 0.375 a slope);
+    the light focuses under the crests, so the equalizer is a dimple (the water drawn down round the badge).
+  - The cost went down: what the sound drives is read once a pixel (`Sea`), only the waves are evaluated five times.
+    11 ms a frame at 1440p with 4 samples.
+  - Checks: `qa` Deep Territory: flash 1.0, over, dark and fog 0, jump 2.4, drop/x 1.47; Break The Sky: flash 1.0,
+    jump 3.7, drop/x 1.35; covers of Gold to Silver, Above the Clouds, Velvet Eclipse; acceptance ALL PASSED.
+- Draft 2: Deep Territory, High (1440p60, 4 samples), the channel badge with its equalizer playing (the song's own
+  colours' "equalizer"), seed 0.37. **Waiting for their verdict.**
+- Stills and scripts (git-ignored): `previews\cymatics_dev\` (`see.py`: stills with a badge, `EQ=1` plays its
+  equalizer; `covers.py`; `standard.py`, `high.py`: the drafts; `cymatics_round1.glsl`: the first draft's shader).
 
 ## Dandelion, Opus 5.5's look (2026-12-15): rejected
 
