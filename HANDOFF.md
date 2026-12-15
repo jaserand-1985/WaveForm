@@ -95,8 +95,7 @@ sessions: `%USERPROFILE%\.codex\sessions\2026\12\14`).
   (shown for Settings' logo when the engine's info says it has the printed bars, `badge_has_equalizer`, and for a
   picture chosen for the song; never for its cover or WaveForm's badge). `meter` lives in
   `lib/common.glsl`; Emblem, Default v2 and v3 play it too (`disc_meter`); off, Glasswing lights every badge its own way
-  (mode 1). The owner's Settings badge path was missing on 2026-12-14 (the songs folder's emblem PNG moved), so the
-  switch shows once the logo is chosen again (`private\statictrapeze-badge.png` has the bars).
+  (mode 1).
 
 - `shaders/scenes/default_v4.glsl`, role `optin` (`d4`; Look, Default or Pick): fins of curved glass round the badge
   (the live spectrum, bass at the top), two wings of light that carry the last two seconds of sound outward and unfold
