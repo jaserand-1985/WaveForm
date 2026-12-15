@@ -103,8 +103,9 @@ sessions: `%USERPROFILE%\.codex\sessions\2026\12\14`).
   'empty' parts of the bars, get the exact fill right and we are golden". Glasswing II lit the bars printed on the
   StaticTrapeze badge: a bar could not be taller than its print, and the light's bands ran across the printed bars'
   edges (the needles). Now `meter()` hides the print under a dark plate and draws the equalizer itself: 23 columns
-  (bass in the middle) and their reflection; each column reads one band and has one level across its whole width; the
-  same scale in every column, up to 18 rows, the outer three eased down so that no bar runs into the badge's own ring;
+  then, 27 since round 4 (bass in the middle), and their reflection; each column reads one band and has one level
+  across its whole width; the same scale in every column, up to 18 rows, the outer ones eased down so that no bar
+  runs into the badge's own ring;
   an unlit LED is faint dark glass; a lit bar spills a little glow that ends inside the gap beside it; in a small
   picture (the app's 640x360) the rows merge into whole bars. Wings, fins and tracker are as in Glasswing II.
 - Measured (`tests\acceptance.py` 5b at 1080p; `previews\glasswing_meter\exact.py <w> <h> <samples>` at any size): on a
@@ -115,9 +116,31 @@ sessions: `%USERPROFILE%\.codex\sessions\2026\12\14`).
 - Checks: acceptance ALL PASSED, API OK, `qa` on Break The Sky and Deep Territory (0.5 flashes a second), 234 frames at
   13 seeds fully visible, the StaticTrapeze badge in six covers' colours and its own, WaveForm's badge and a cover in
   the disc (both as before), the lyrics layout.
-- Draft for the owner, round 3: `D:\Shared\Deep Territory (Default v4 - Glasswing III).mp4` (Standard, 1440p60, the
-  StaticTrapeze badge, seed 0.37 as in the first two; 0.5 flashes a second; `check_output.py`: 10596 frames, its sound
-  on the FLAC's at six places, the whole file decodes). **Waiting for their verdict on it.**
+- Draft, round 3: `D:\Shared\Deep Territory (Default v4 - Glasswing III).mp4` (Standard, 1440p60, the StaticTrapeze
+  badge, seed 0.37 as in the first two). The owner: "ok good job."
+- Round 4, the owner: "now can we have the slow wing flow in calm parts like v1 does?" and "also add a few more bars
+  inside the badge, you are missing some".
+  - The wings. The first version ran them on the musical clock (slow while the music is calm); round 2 put them on
+    real time, so that shape, light and sound travel together, and with that they moved at a drop's pace all the time
+    (in the intro their folds turned over in 2 s; in the first version in 12 s). Now the look has a clock of its own
+    (meta `"clock": [0.094, 0.201, 1.0]`, `gl.clock`, `u_clock`): outside a drop it runs at the first version's pace
+    (0.17 of real time in a calm passage, up to 0.42 in a loud one), inside a drop at 1, easing over as the drop comes
+    (half a second) and goes (about 4 s). Every part of a wing is still a function of the moment it set out, now on
+    that clock, and reads the sound of that moment through the clock's own history (`u_clock_ago`, `clock_age` in
+    common.glsl), so nothing slides or stretches when the pace changes; sound older than the spectrum's 4.27 s
+    settles to those seconds' level. In a drop the wings are as in Glasswing II and III (the same formulas at pace 1).
+  - The bars. 27 columns where there were 23 (the print has about 27): two more on each side, short ones, as the
+    ring leaves them 9 and 5 rows (`M_COLS`; the rooms are 18 x 9, 16, 14, 12, 9, 5). The easing of the outer columns
+    is now `room * (1 - (1 - level)^(rows / room))`: the old one overshot a column with under half the rows (it lit
+    6 rows of 5 at middle levels; `exact.py` found it). And the rails' glow is in front of the LEDs, not behind: in
+    the reflection's first row a lit LED was darker than an unlit one standing in that glow.
+  - Checks: acceptance (5b with 27 columns and every row, new 5g: the clock, its history, and that the wings and
+    nothing else move with it), API, `exact.py` at 1080p, 1440p and 4K, four frames 0.15 s apart in calm passages and
+    drops against the first and third drafts (`previews\glasswing_wings\motion.py`).
+  - Draft: `D:\Shared\Deep Territory (Default v4 - Glasswing IV).mp4` (Standard, as the others; 0.5 flashes a second;
+    `check_output.py` passed; in its intro the wings hold their shape over half a second as the first draft's do,
+    where the third draft's turn over: `previews\glasswing_wings\motion_12s_v1_III_IV.jpg`). **Waiting for their
+    verdict on it.**
 - Left as Codex made them: the reflection answers the bars 70 ms later (in Glasswing II too; the owner did not mention
   it), and the two halves are mirror images.
 - Not handled: the plate, the rails and the pitch are the StaticTrapeze badge's own (the shader's `M_` constants;
@@ -125,7 +148,8 @@ sessions: `%USERPROFILE%\.codex\sessions\2026\12\14`).
   name would get this badge's layout over its own print.
 - Stills and checks: `previews\glasswing_meter\` (git-ignored): `gw.py` (the badge at times, with made-up spectra, in
   consecutive frames), `palettes.py`, `exact.py`, `standard.py` (renders the draft), `check_output.py` (checks it
-  against the FLAC). Songs: `D:\Music\Music\Static Trapeze`.
+  against the FLAC); `previews\glasswing_wings\`: `motion.py` (frames 0.15 s apart for the eye), `clockcheck.py`,
+  `flowrate.py`, `v1.glsl` (the first version). Songs: `D:\Music\Music\Static Trapeze`.
 
 
 ## Fountain, Opus 5.5's signature look (2026-12-12, not committed)

@@ -42,6 +42,10 @@ uniform vec3  u_pal[5];                // linear rgb. 0 background tint, 1 low, 
 uniform vec4  u_hits[HITS];            // the drum hits still in the air, newest first (gl.hits_at): x seconds since the hit, y how bright
                                        // its ring is (0..1: a hard hit in a big moment), z how soft it is drawn (0 crisp .. 1 a slow swell),
                                        // w its size (the drop's ring goes 1.8 times as far). In practice: one row per drop.
+uniform float u_clock;                 // the look's own clock (meta "clock": gl.clock), which is u_flow when the look has none
+#define CLOCK_AGO 33
+uniform float u_clock_ago[CLOCK_AGO];  // how far that clock stood behind, now and every 2/15 s back through the spectrum's 4.27 s:
+                                       // use clock_age()
 uniform float u_soft;                  // the song: 0 punchy .. 1 calm (gl.song_soft). A calm song's light swells, it does not snap.
 uniform sampler2D u_spec;              // x: 30 Hz..16 kHz log, y: age, 0 = now .. 1 = 4.27 s ago
 uniform sampler2D u_wave;              // x: 43 ms of waveform, r = left, g = right, -1..1
@@ -139,6 +143,18 @@ float specAt(float f, float age){ return textureLod(u_spec, vec2(f * 0.992 + 0.0
 // second and six bands, lod 4 a quarter of a second and twelve. For things that should heave, not
 // twitch: a blanket of cloud, a swell.
 float specSoft(float f, float age, float lod){ return textureLod(u_spec, vec2(f * 0.992 + 0.004, age * 0.996 + 0.002), lod).r; }
+// Seconds ago (0 .. 4.27) that the look's clock stood `back` behind where it stands now: the moment something that
+// travels on u_clock set out. Its sound is the spectrum's of that age (specSoft(f, clock_age(back) / 4.267, lod)),
+// however the clock's pace has changed since, so what travels keeps the sound it left with.
+float clock_age(float back){
+    int lo = 0, hi = CLOCK_AGO - 1;
+    for(int s = 0; s < 5; ++s){
+        int mid = (lo + hi) / 2;
+        if(u_clock_ago[mid] < back) lo = mid; else hi = mid;
+    }
+    float a = u_clock_ago[lo], b = u_clock_ago[hi];
+    return (float(lo) + sat((back - a) / max(b - a, 1e-6))) * (2.0 / 15.0);
+}
 vec2  wave(float x){ return texture(u_wave, vec2(x, 0.5)).rg; }
 vec3  art(vec2 q){ return pow(texture(u_art, vec2(q.x, 1.0 - q.y)).rgb, vec3(2.2)); }   // q 0..1, origin bottom-left
 

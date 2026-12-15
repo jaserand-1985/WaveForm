@@ -1,12 +1,14 @@
 /* meta
 {"title": "Default v4", "family": "channel", "roles": ["optin"], "energy": 2, "mood": [0.5, 0.5], "demo_palette": "static",
  "disc_art": "emblem", "disc_light": true, "disc": [0.0, 0.0, 0.38], "rings": ["none"], "hit_soft": 0.38, "ring_soft": 0.60, "kick_light": 1.0,
- "ring_fx": {"shade": 0.0, "rays": 0.0, "dust": 0.0, "shock": 0.32, "rim": 0.0},
+ "ring_fx": {"shade": 0.0, "rays": 0.0, "dust": 0.0, "shock": 0.32, "rim": 0.0}, "clock": [0.094, 0.201, 1.0],
  "post": {"bloom": 0.67, "threshold": 0.82, "vignette": 0.46, "grain": 0.63, "ca": 0.56, "punch": 0.55}}
 */
 // Default v4 | The glasswing
 // The iris reads the live spectrum. Behind it the same sound travels out along two
-// wings of light, so the last two seconds of music are still in the picture.
+// wings of light, so the last two seconds of a drop are still in the picture.
+// The wings move on the look's own clock (meta "clock"): in a calm passage they
+// drift at a fifth of a drop's pace, as in the first version, and hold four seconds.
 // All dimensions below are in the badge's space, including when it lifts for lyrics.
 
 float sq(float x){ return x * x; }
@@ -187,13 +189,15 @@ vec3 iris(vec3 bg, float r, float R, float th, float px, float lift, float sprea
     return mix(bg, c, smoothstep(-0.002, 0.001, h) * (1.0 - smoothstep(0.46, 0.55, h)));
 }
 
-// The history slides under the wing every frame. Straight interpolation
-// puts a corner at each row of the mipmap. A cubic B-spline over four
-// rows keeps the slope continuous. Pair weights for two linear reads.
+// The sound of `seconds` before this frame (clock_age gives them). The
+// history slides under the wing every frame. Straight interpolation puts
+// a corner at each row of the mipmap. A cubic B-spline over four rows
+// keeps the slope continuous. Pair weights for two linear reads.
+// The history ends after 4.27 s: what is older settles to the level of
+// those seconds as a whole, instead of repeating the last row.
 float wingNote(float pitch, float seconds, float lod){
     float stride = exp2(lod);
-    float offset = u_time - round(u_time / u_dt) * u_dt;
-    float row = ((seconds - offset) * 60.0 + 0.5) / stride - 0.5;
+    float row = (seconds * 60.0 + 0.5) / stride - 0.5;
     float t = fract(row);
     float a = sq(1.0 - t) * (1.0 - t) / 6.0;
     float b = (4.0 + t * t * (3.0 * t - 6.0)) / 6.0;
@@ -201,7 +205,8 @@ float wingNote(float pitch, float seconds, float lod){
     float left = a + b;
     vec2 y = (floor(row) + vec2(0.5 - a / left, 1.5 + d / (1.0 - left))) * (stride / 256.0);
     float x = pitch * 0.992 + 0.004;
-    return mix(textureLod(u_spec, vec2(x, y.y), lod).r, textureLod(u_spec, vec2(x, y.x), lod).r, left);
+    float note = mix(textureLod(u_spec, vec2(x, y.y), lod).r, textureLod(u_spec, vec2(x, y.x), lod).r, left);
+    return mix(note, textureLod(u_spec, vec2(0.5), 7.0).r, smoothstep(3.3, 4.1, seconds));
 }
 
 // Trace a sheet back to its birth at the rim. Distance is in screen space:
@@ -215,17 +220,22 @@ vec3 wings(vec2 d, float px, float lift, float spread, float late,
     float reach = 0.78 + 0.38 * lift + 0.32 * spread - 0.33 * gather;
     if(dist < -0.04 || dist > reach * 1.065) return vec3(0.0);
     float x = max(0.0, dist) / 1.45;
+    // How long this part of the wing has been on its way, on the look's clock.
+    // Everything below is a function of when it set out, so shape, light and
+    // sound travel together, at whatever pace the music gives the clock.
     float lag = x * (1.16 + 0.69 * x);
-    float born = u_time + 11.0 * u_seed - lag;
+    float born = u_clock + 11.0 * u_seed - lag;
+    float pace = (u_clock_ago[1] - u_clock_ago[0]) * 7.5;
     float side = sign(d.x);
     float splay = 0.68 + 0.16 * lift + 0.15 * spread;
     // A common stroke, then a small crosswind that the two tips feel differently.
     float wingbeat = 2.58 * born + 0.46 * sin(1.53 * born);
     float air = sin(wingbeat) + 0.37 * cos(4.78 * born) + 0.19 * side * sin(3.2 * born);
-    float low = wingNote(0.095, lag, 4.0);
+    float left = clock_age(lag);
+    float low = wingNote(0.095, left, 4.0);
     // Push on the rise, recoil on the release. A sustained bass only
     // carries the wing up, without forcing it into repeated downstrokes.
-    float recoil = low - wingNote(0.095, lag + 0.31, 4.0);
+    float recoil = low - wingNote(0.095, left + 0.31, 4.0);
     float wake = (0.048 + 0.083 * x) * air + 0.12 * (low - 0.50) + 0.085 * recoil;
     float fan = 0.29 + 0.32 * smoothstep(0.03, 0.84, x) + 0.08 * cos(1.91 * born);
     float arch = sin(PI * x * 0.92);
@@ -240,7 +250,7 @@ vec3 wings(vec2 d, float px, float lift, float spread, float late,
         if(t >= 1.0) continue;
         float end = 1.0 - smoothstep(0.73, 1.0, t);
         float fade = join * end;
-        float age = lag * (1.0 + 0.14 * f);
+        float age = clock_age(lag * (1.0 + 0.14 * f));
         float clock = born - 0.14 * f * lag;
         float phase = 2.93 * clock - 0.91 * i + 0.45 * sin(1.48 * clock + 2.5 * f);
         float roll = sin(phase);
@@ -281,7 +291,7 @@ vec3 wings(vec2 d, float px, float lift, float spread, float late,
         vec2 v = (fract(cell) - 0.5 - 0.63 * (rnd.xy - 0.5)) * vec2(speed / 9.0, w / 8.0);
         float size = 0.00086 + 0.00155 * rnd.z;
         float radius = sqrt(sq(size) + 0.17 * sq(px));
-        float blur = sqrt(sq(radius) + sq(0.17 * speed * u_dt));
+        float blur = sqrt(sq(radius) + sq(0.17 * speed * pace * u_dt));
         float fleck = bell(v.x / blur) * bell(v.y / radius) * (size / blur) * bell(1.26 * z);
         fleck *= smoothstep(0.16, 0.88, rnd.z) * (0.24 + 0.76 * sq(sin(12.0 * rnd.y + 2.7 * u_time)));
         float dance = 0.5 + 0.5 * cos(3.34 * clock - 1.56 * i + 0.65 * roll);
@@ -295,11 +305,11 @@ vec3 wings(vec2 d, float px, float lift, float spread, float late,
     return sum * (0.62 + 0.39 * lift + 0.76 * spread) * (1.0 - smoothstep(0.84, 0.985, abs(d.y)));
 }
 
-// The badge's own equalizer: 23 columns of LEDs above the wordmark and
+// The badge's own equalizer: 27 columns of LEDs above the wordmark and
 // their reflection below it, bass in the middle. Dimensions are in the
 // badge's space (its radius is 1); the row pitch is the printed one.
 // tests/acceptance.py (5b) measures the fill with these numbers.
-const float M_PITCH = 0.0615, M_STEP = 0.0302, M_ROWS = 18.0, M_COLS = 11.0;
+const float M_PITCH = 0.0615, M_STEP = 0.0302, M_ROWS = 18.0, M_COLS = 13.0;
 const vec2  M_RAIL = vec2(0.127, 0.165);       // where the bars stand: above the wordmark, below it
 const float M_FIRST = 0.006;                   // the first row's distance from its rail
 const float M_RING = 0.89;                     // how near the badge's own ring a bar may come
@@ -319,16 +329,17 @@ float meterRoom(float col){
 // band at the same moment, so no part of it can show a neighbour's level.
 // The spectrum already rises at once and falls over 0.14 s (analyze.py).
 float meterHeight(float col, float lower){
-    float f = 0.085 + 0.073 * col;
+    float f = 0.085 + 0.803 * col / M_COLS;
     float lag = 0.017 * lower + 0.004 * col * M_PITCH;
     float live = specSoft(f, lag, 1.62 + u_soft);
     float trail = specSoft(f, lag + 0.026, 2.31 + u_soft);
     float level = sat((mix(live, trail, 0.30) - 0.18) / 0.79);
-    float want = M_ROWS * pow(level, 1.75);
     // Every column has the same scale: a bar's height is its band's level,
-    // whatever the print showed there. Only the outer columns, which would
-    // reach the ring first, are eased down to the rows they have.
-    return want - (M_ROWS - meterRoom(col)) * sq(want / M_ROWS);
+    // whatever the print showed there. The outer columns, which would reach
+    // the ring first, start on that scale and ease into the rows they have:
+    // always rising with the level, full at full level, never past their room.
+    float room = meterRoom(col);
+    return room * (1.0 - pow(1.0 - pow(level, 1.75), M_ROWS / room));
 }
 
 // The red channel retains the original badge. Green and blue add light
@@ -353,9 +364,10 @@ vec3 meter(vec2 q, float gain){
     float shade = (1.0 - smoothstep(0.68, 0.87, x)) * (1.0 - smoothstep(0.65, 0.79, y));
     float base = mix(0.94, gain, smoothstep(0.0, 0.035, h));
     base *= (1.0 - plate * old * surround) * (1.0 - plate * shade * (0.15 + 0.25 * u_energy));
-    // Reflected light from the two rails. This stays behind the whole grid,
-    // independent of column heights and of which cells are lit.
-    float air = 0.016 + 0.16 * sq(sq(mist)) + 0.24 * bell(h / 0.033) + 0.052 * bell(h / 0.109);
+    // The two rails' own glow, in the air in front of the grid. It lies over
+    // lit and unlit LEDs alike, whatever the columns do, so that a lit LED is
+    // the brighter of the two in every row, the one on the rail included.
+    float air = 0.016 + 0.16 * sq(sq(mist)) + 0.22 * bell(h / 0.020) + 0.052 * bell(h / 0.109);
     float tint = smoothstep(-0.6, 0.6, q.x);
     vec2 backing = vec2(1.0 - tint, tint) * (air * plate * surround * old);
 
@@ -407,7 +419,7 @@ vec3 meter(vec2 q, float gain){
     float off = M_OFF * face * (1.0 - fill) * step(row, meterRoom(col) - 0.5) * (sheen + 0.13 * (surface - 0.5));
     float shadow = 0.65 * bell(cell.x * 2.0) * (1.0 - smoothstep(-1.0, 0.75, pos - height));
     return vec3(base * (1.0 - led) * (1.0 - shadow * plate),
-                mix(backing + glow, color * brightness, led) + color * off);
+                backing + mix(glow, color * brightness, led) + color * off);
 }
 
 // The ring hides these pixels from the world and bloom. The compositor

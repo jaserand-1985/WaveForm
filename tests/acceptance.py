@@ -845,7 +845,8 @@ def test_channel_look():
     # part ("thin needles of light"). On a dark badge all the light in the disc is the meter's, so both are measured:
     # at full level every column is lit as far as it fits under the badge's ring, each column is lit from the bottom
     # up with at most one LED coming on at its top, and nothing is lit outside those LEDs but their own small glow.
-    PITCH, STEP, ROWS, COLS, LED = 0.0615, 0.0302, 18, 11, (0.350, 0.400)       # the shader's M_* constants
+    # 27 columns, as many bars as the print has (the owner, of 23: "add a few more bars ... you are missing some").
+    PITCH, STEP, ROWS, COLS, LED = 0.0615, 0.0302, 18, 13, (0.350, 0.400)       # the shader's M_* constants
     RAIL, FIRST, RING = (0.127, 0.165), 0.006, 0.89
     W, H = 1920, 1080
     dark = Image.new("RGB", (512, 512))
@@ -864,7 +865,7 @@ def test_channel_look():
             spr = C.dress(red, v4, "emblem", gl.cover_px(H, glass), disc=str(Path(d) / "dark.png"), memo={})[1]
         assert spr.info["badge_light"] == 2
         big.set_cover(spr)
-        bands, mids = np.arange(128) / 127.0, 0.085 + 0.073 * np.arange(COLS + 1)
+        bands, mids = np.arange(128) / 127.0, 0.085 + 0.803 * np.arange(COLS + 1) / COLS
 
         def shot(levels):
             """The frame with each column's band at its level, flat in time: the brightest channel, 0..255."""
@@ -891,10 +892,10 @@ def test_channel_look():
 
         cells = [(lower, col, row) for lower in (0, 1) for col in range(-COLS, COLS + 1) for row in range(room(col))
                  if not (lower and col in (4, 5) and row < 3)]   # the wordmark's tail passes in front of these
-        assert min(room(c) for c in range(COLS + 1)) >= 10 and room(0) == ROWS
-        for lower, col, row in cells:                       # full: every LED a column has is lit, at any height
-            if row >= 2:                                    # (the two rows on the rail stand in its own glow)
-                assert on[box(col, row, lower)].min() > 30, f"at full level column {col} is dark in row {row}"
+        assert [room(c) for c in range(COLS + 1)] == [ROWS] * 9 + [16, 14, 12, 9, 5]
+        for lower, col, row in cells:                       # full: every LED a column has is lit, at any height, and
+            least = 30 if row >= 2 else 12                  # brighter than unlit even on the rail, in the rail's glow
+            assert on[box(col, row, lower)].min() > least, f"at full level column {col} is dark in row {row}"
         yy, xx = np.mgrid[0:H, 0:W]
         disc = np.hypot(xx + 0.5 - W / 2, yy + 0.5 - H / 2) < 0.93 * R
         rng = np.random.default_rng(7)
@@ -925,6 +926,59 @@ def test_channel_look():
     finally:
         gl.HOUSE["cover_haze"] = haze
         big.close()
+
+
+def test_clock():
+    """A look's own clock (gl.clock, scene meta "clock"): never backwards, at the paces it was given, the same at
+    every frame rate, and its last 4.27 s as the shaders get them (u_clock_ago, for common.glsl clock_age). Default
+    v4's wings travel on one (the owner, 2026-12-14: "the slow wing flow in calm parts like v1 does"): in a calm
+    passage they move a fifth as fast as in a drop, where they move as they did."""
+    pace = gl.scene_meta("default_v4")["clock"]
+    calm, loud = pace[0] + pace[1] * gl.FLOW_SLOWEST, pace[2]
+    assert 0.1 < calm < 0.25 * loud, f"in a calm passage the wings go at {calm:.2f}, in a drop at {loud:.2f}"
+    took = {}
+    for fps in (30, 60):
+        f = A.analyze_pcm(A.synth_song(), fps)
+        w = gl.clock(f, pace)
+        assert np.allclose(gl.clock(f), f.s["flow"]), "a look without a clock of its own is on the musical clock"
+        assert np.all(np.diff(w) > 0), "a clock never stands still or runs backwards"
+        step, drop = np.diff(w) * fps, f.s["drop"][1:]
+        out = step[drop < 0.01]
+        assert calm - 1e-6 <= out.min() and out.max() <= pace[0] + pace[1] * 1.6 + 1e-6, (out.min(), out.max())
+        assert abs(step[drop > 0.999] - loud).max() < 0.01, "inside a drop the clock runs at the drop's pace"
+        took[fps] = w[25 * fps] - w[5 * fps]
+        every = 8 * fps // 60                                # frames between two readings of u_clock_ago
+        for i in (0, 5, 10 * fps, 21 * fps, len(w) - 1):
+            ago = gl.clock_ago(w, i, fps, calm)
+            assert len(ago) == gl.CLOCK_AGO and ago[0] == 0 and np.all(np.diff(ago) > 0), ago
+            for k in (1, 7, 32):
+                j = i - k * every                            # before the song the clock ran at its slowest
+                want = w[i] - w[j] if j >= 0 else w[i] - w[0] + calm * -j / fps
+                assert abs(ago[k] - want) < 1e-9, (fps, i, k, ago[k], want)
+    assert abs(took[30] - took[60]) < 0.02, f"the clock reads the same at every frame rate: {took}"
+
+    # The wings are on it, and only the wings: the same frame with the look's clock a quarter of a second further on
+    # is the same picture but for them. (So their pace is the clock's: slow in a calm passage, as above.)
+    f = A.analyze_pcm(A.synth_song(), 30)
+    eng = gl.Engine(640, 360, samples=1)
+    try:
+        glass, ring = eng.load("default_v4"), eng.load("circle_none")
+        assert glass.prog.get("u_clock", None) is not None and glass.prog.get("u_clock_ago", None) is not None
+        read = eng._clock
+
+        def shot(ahead):
+            eng._clock = lambda f, i, sc: (lambda now, step, ago: (now + ahead, step, ago))(*read(f, i, sc))
+            img = eng.frame(f, 30 * 30, glass, pal=gl.palettes()["static"], seed=0.5, circle=ring)
+            return np.frombuffer(img, np.uint8).reshape(360, 640, 3).astype(float).max(axis=2)
+
+        change = np.abs(shot(0.25) - shot(0.0))
+        yy, xx = np.mgrid[0:360, 0:640]
+        x, y = np.abs(xx + 0.5 - 320) / 180, np.abs(yy + 0.5 - 180) / 180
+        wings, middle = (x > 0.8) & (x < 1.5) & (y < 0.6), np.hypot(x, y) < 0.42
+        assert change[wings].mean() > 1.0, f"the wings should move with the look's clock: {change[wings].mean():.2f}"
+        assert change[middle].max() <= 2.0, f"the badge and the fins round it are not on that clock: {change[middle].max():.0f}"
+    finally:
+        eng.close()
 
 
 # ----------------------------------------------------------------------------- 6. pipeline
@@ -1036,7 +1090,7 @@ def test_sync():
 def main():
     tests = [("1 analysis", A.selftest), ("2 scenes", test_scenes), ("2b badge motion", test_badge_motion), ("3 looks", test_looks),
              ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection), ("5c timing", test_timing), ("5c2 drop score", test_scorer), ("5c3 approval", test_approval), ("5c4 kick weights", test_kick_weights), ("5d beat", test_beats), ("5e returns", test_returns), ("5f lifts", test_lifts),
-             ("5b channel look", test_channel_look), ("6 pipeline", test_pipeline), ("6b GPU encoding", test_gpu_encoding),
+             ("5b channel look", test_channel_look), ("5g a look's clock", test_clock), ("6 pipeline", test_pipeline), ("6b GPU encoding", test_gpu_encoding),
              ("7 a/v sync", test_sync)]
     bad = 0
     for name, fn in tests:

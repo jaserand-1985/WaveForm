@@ -32,6 +32,7 @@ and helper (`pal`, `palc`, `spec`, `specAt`, `wave`, `fbm`, `fbm3`, `tnoise`, `c
 | `mood` | `[energy, brightness]`, 0..1: where the picker places the scene (`docs/ART_DIRECTION.md` section 6). |
 | `disc`, `rings`, `ring_fx` | The album cover's disc and the ring around it: section 1b. |
 | `disc_light` | A channel scene can light its badge by writing RGB gain behind it (Default v4, section 1b). Off by default. |
+| `clock` | `[a, b, c]`: the look runs a clock of its own, `u_clock` (`gl.clock`). Its pace against real time is `a + b` x the musical clock's pace while the song is not in a drop (the musical clock, `u_flow`, runs 0.4 in a calm passage and 1.6 in the hardest), and `c` inside a drop, easing from one to the other as the drop comes and goes. For things that should drift while the music is calm and race in a drop. Only `default_v4` (`[0.094, 0.201, 1.0]`: its wings move a fifth as fast in a calm passage as in a drop; the owner: "the slow wing flow in calm parts like v1 does"). Without it `u_clock` is `u_flow`. |
 | `soft_rise` | Seconds over which a soft drop (a drop with no ring) comes in: the world's drop light (`u_drop`, `u_impact`, `u_big`) and the engine's flash, bloom, colour fringe and drop zoom swell in over that long, and a build-up lets go over it, where a drop lands in one frame (`gl.Engine.frame`). Main drops are untouched. Only `nebula` (0.175): the owner, of its soft drop's flash, "should be more soft/gradual", "only for nebula"; from drafts, 0.35 "too soft" (no flash left at all) "and a tiny bit more brightness", 0.1 "too quick". The fade is a main drop's, timed from the drop's start, so a longer rise also means a lower, shorter peak. |
 | `post` | Overrides for `gl.POST`: `bloom`, `threshold`, `exposure`, `vignette`, `ca`, `grain`, `sat`, `contrast`, `punch` (the house zoom-in on each kick, times this; `0` in a world whose camera flies, such as `cubes`, where it reads as the camera jolting forward on the beat; a drop's zoom stays unless `punch_impact` is `0` too, as in `singularity`, where any whole-scene zoom reads as camera shake). |
 
@@ -84,7 +85,7 @@ hides it). Green and blue add light in the badge's two ink colours, its left sid
 to the badge alone, after the grade, and fades them out at the rim. Mode 1 is the radial lighting of
 Glasswing (`default_v4`), for any badge. Mode 2 is for a badge with an equalizer printed above and below
 its wordmark (`cover._stacked_bars`; the StaticTrapeze badge): `meter` in `default_v4.glsl` hides the
-printed bars under a dark plate and draws them again as 23 columns of LEDs that the music plays. Each
+printed bars under a dark plate and draws them again as 27 columns of LEDs that the music plays. Each
 column reads one band and has one level across its whole width, and is as tall as that band is loud, up
 to 18 rows or to the badge's own ring. The rails, the pitch and the plate's outline are that badge's (the
 `M_` constants). `tests\acceptance.py` (5b) measures the fill on a dark badge: every column lit from the
@@ -117,7 +118,10 @@ takes about a second. Default output names contain the scene id, so parallel run
 2. **Every colour comes from the palette**: `pal(t)`, `palc(t)`, `C_BG C_LOW C_MID C_HI C_HOT`.
    White is allowed only for hot cores and stars. That is what makes every scene work with every cover's colours.
 3. **Nothing jitters.** Drive size and brightness with the smooth envelopes (`u_bass`, `u_mid`,
-   `u_high`, `u_level`), accents with the impulses (`u_kick`, `u_hit`), travel with `u_flow`.
+   `u_high`, `u_level`), accents with the impulses (`u_kick`, `u_hit`), travel with `u_flow`, or with the look's own
+   `u_clock` (meta `clock`). Something that travels and keeps the sound it set out with reads the spectrum's history
+   at `clock_age(back)`: the seconds since `u_clock` stood `back` behind, right however its pace has changed since
+   (`specSoft(f, clock_age(back) / 4.267, lod)`; the engine hands the clock's last 4.27 s over as `u_clock_ago`).
    Never multiply `u_time` by an audio value: the motion would jump backwards. A camera that flies forward on kicks
    uses `u_kick_push` (the badge's swell added up: real kicks only, each as heavy as it is, a quarter in a calm part),
    not `u_kick_acc`: a step on every bass onset reads as the camera jolting in a calm part (the owner, of Nebula and

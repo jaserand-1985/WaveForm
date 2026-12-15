@@ -443,6 +443,38 @@ def cover_px(h: int, *scenes) -> int:
     return max(8, int(np.ceil(r * h * 1.06)))
 
 
+CLOCK_AGO = 33                                             # u_clock_ago: a look's clock now and at 32 moments before, 8 history rows apart
+FLOW_SLOWEST = 0.4                                         # the musical clock's pace in a calm passage (analyze: 0.4 + 1.2 x energy)
+
+
+def clock(f: Features, pace=None) -> np.ndarray:
+    """A look's own clock at every frame (u_clock): what its travelling things move on. Without a pace (scene meta
+    "clock") it is the musical clock (u_flow). With pace [a, b, c] it runs at a + b x the musical clock's pace while
+    the song is not in a drop (that clock runs 0.4 in a calm passage, 1.6 in the hardest), and at c inside a drop,
+    easing from one to the other as the drop comes and goes. The pace is summed, never multiplied into the time: a
+    clock made that way cannot jump or run backwards when the music changes."""
+    flow = f.s["flow"].astype(np.float64)
+    if not pace:
+        return flow
+    a, b, c = (float(v) for v in pace)
+    rate = np.gradient(flow) * f.fps if len(flow) > 1 else np.full(len(flow), FLOW_SLOWEST)
+    k = _smooth(f.s["drop"].astype(np.float64))
+    return np.cumsum(((a + b * rate) * (1.0 - k) + c * k) / f.fps)
+
+
+def clock_ago(w: np.ndarray, i: int, fps: int, slowest: float) -> np.ndarray:
+    """How far the clock `w` (one value a frame) stood behind frame i's, at CLOCK_AGO moments: frame i's own and every
+    8 rows of the spectrum's history (2/15 s) before it, back through its 4.27 s. u_clock_ago: with it a shader finds
+    how long ago something that travels on the clock set out (common.glsl clock_age), and so the sound of that moment.
+    Before the song's first frame the clock ran at its slowest, as it does in silence."""
+    at = i - np.arange(CLOCK_AGO) * (HIST / (CLOCK_AGO - 1)) * fps / RATE       # those moments, in this video's frames
+    k = np.clip(at, 0.0, len(w) - 1.0)
+    lo = np.floor(k).astype(int)
+    hi = np.minimum(lo + 1, len(w) - 1)
+    then = w[lo] + (w[hi] - w[lo]) * (k - lo) + slowest * np.minimum(at, 0.0) / fps
+    return w[min(i, len(w) - 1)] - then
+
+
 def hex_to_linear(colors: list[str]) -> np.ndarray:
     """["#rrggbb", ...] -> [n, 3] float32 linear rgb, the form Engine.frame takes."""
     return (np.array([[int(h[i:i + 2], 16) for i in (1, 3, 5)] for h in colors], np.float32) / 255.0) ** 2.2
@@ -545,6 +577,7 @@ class Engine:
         self._kl = KICK_LIGHT                             # this frame's kick light: the world's, times [react] kick_light
         self._hitc = None                                 # (features, song, soft, hit_table) of the song being rendered
         self._push = self._badge = None                   # motion curves computed with the hit table
+        self._clocks = (None, {})                         # (features, {scene id: clock()}) of the song being rendered
         self._disc = dict(u_disc=(*DISC[:2], DISC[2]), u_disc0=DISC[2], u_fx=(0.6, 1.0, 1.0, 1.0), u_fx2=(1.0, 1.0, 0.0))
 
     def _target(self, w, h):
@@ -627,7 +660,8 @@ class Engine:
         self.wave.write(f.wave(i).tobytes())
         u = self.scalars(f, i)
         u.update(time=i / f.fps, dt=1.0 / f.fps, dur=f.duration, seed=seed,
-                 dflow=float(f.s["flow"][min(i + 1, f.n - 1)] - f.s["flow"][i]))
+                 dflow=float(f.s["flow"][min(i + 1, f.n - 1)] - f.s["flow"][i]),
+                 clock=lambda sc: self._clock(f, i, sc))
         # A world may bring a soft drop in gradually (meta "soft_rise", seconds): the drop's light in the world and the
         # engine's flash, bloom, colour fringe and drop zoom swell in over that long, and a build-up lets go over it,
         # where a drop lands in one frame. Nebula (the owner: its soft drop's flash "should be more soft/gradual", "only
@@ -691,6 +725,19 @@ class Engine:
         u["soft"] = self.soft
         return u
 
+    def _clock(self, f: Features, i: int, sc: Scene) -> tuple:
+        """Scene sc's own clock at frame i: (its reading, how far it moves in this frame, clock_ago). The clock of a
+        whole song is worked out once a scene."""
+        if self._clocks[0] is not f:
+            self._clocks = (f, {})
+        pace = sc.meta.get("clock")
+        w = self._clocks[1].get(sc.id)
+        if w is None:
+            w = self._clocks[1][sc.id] = clock(f, pace)
+        i = min(i, len(w) - 1)
+        slowest = float(pace[0]) + float(pace[1]) * FLOW_SLOWEST if pace else FLOW_SLOWEST
+        return float(w[i]), float(w[min(i + 1, len(w) - 1)] - w[i]), clock_ago(w, i, f.fps, slowest)
+
     @staticmethod
     def _disc_uniforms(a: Scene, b: Scene, mix: float, u: dict) -> dict:
         lerp = lambda x, y: (1.0 - mix) * x + mix * y
@@ -721,12 +768,17 @@ class Engine:
         if m is not None:
             m.write(np.ascontiguousarray(u["hits"][:m.array_length], np.float32).tobytes())
         _set(p, u_soft=u["soft"], u_kick=u["kick"] * self._kl)   # a kick's light, as much as this world shows of it
+        ago = p.get("u_clock_ago", None)            # only a scene that reads its own clock has them
+        now, step, behind = u["clock"](sc) if ago is not None or p.get("u_clock", None) is not None else (0.0, 0.0, None)
         c.enable(moderngl.BLEND)
         c.blend_func = moderngl.ONE, moderngl.ONE
         for s in range(n):                          # jittered in space AND time, averaged by additive blending
             off = ((s + 0.5) / n - 0.5) * self.shutter
             jit = (_halton(s + 1, 2) - 0.5, _halton(s + 1, 3) - 0.5) if n > 1 else (0.0, 0.0)
-            _set(p, u_time=u["time"] + off * u["dt"], u_flow=u["flow"] + off * u["dflow"], u_jitter=jit, u_weight=1.0 / n)
+            _set(p, u_time=u["time"] + off * u["dt"], u_flow=u["flow"] + off * u["dflow"], u_jitter=jit, u_weight=1.0 / n,
+                 u_clock=now + off * step)
+            if ago is not None:                     # behind this sub-sample's own moment, so its things join up with the frame's
+                ago.write(np.ascontiguousarray((behind + off * step)[:ago.array_length], np.float32).tobytes())
             sc.vao.render(moderngl.TRIANGLES, vertices=3)
         c.disable(moderngl.BLEND)
         return out
