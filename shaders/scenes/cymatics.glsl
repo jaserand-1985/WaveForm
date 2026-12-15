@@ -132,8 +132,8 @@ Sea sea(vec2 x, float lift, float drop, float R){
         // drops are as they were (an outro of quiet pads and bells froze: no bass, and its levels on the steep curve
         // came to a few pixels).
         float heardj = max(heard(BND[j], age, 1.8 + u_soft), 0.9 * loudness(age));
-        float own = max(pow(sat((heardj - 0.10) / 0.85), 1.35), 0.45 * smoothstep(0.05, 0.30, heardj));
-        own = max(own, 0.85 * thump(age)) + 0.9 * chime(age);       // a kick strikes every wavelength; a soft note rings on top
+        float own = max(pow(sat((heardj - 0.10) / 0.85), 1.35), 0.30 * smoothstep(0.05, 0.30, heardj));
+        own = max(own, 0.85 * thump(age)) + 1.25 * chime(age);      // a kick strikes every wavelength; a soft note rings on top
         float dir = pow(sat((heard(dirband, age, 2.4 + u_soft) - 0.15) / 0.80), 1.2);
         float damp = exp(-2.0 * NU * k * k * age);
         A.wave[j] = STEEP[j] / k * own * (0.60 + 0.40 * dir) * fall * damp * 0.62;

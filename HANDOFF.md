@@ -136,12 +136,16 @@ and the rest); the one accepted, Glasswing, is light round the badge. So this is
   frames 1/30 s apart outside the badge (`previews\cymatics_dev\motion.py`), draft 4 against now: outro 2.3, 2.3, 1.8
   against 4.0, 3.4, 2.4; intro 2.5 against 5.1; groove 6.9 against 8.8; drop 10.4 against 11.6 (draft 3's outro
   was 1.7 to 1.9).
-- Checks: see the commit.
-- Draft 5: Deep Territory, High, the equalizer playing, seed 0.37. **Waiting for their verdict** (they: "once that's
-  fixed i think I can accept it"). If they accept: the role stays `optin` (a channel look, as Glasswing); a release
-  only when they ask.
+- Draft 5: Deep Territory, High, the equalizer playing, seed 0.37. The owner: "calm parts need to be just a tad
+  lighter, not that much, outtro is better" (read as: a little less motion in the calm parts; the outro is right).
+- Round 6: the floor of motion for anything audible 0.45 to 0.30 (it is what moved the intro's pads), each soft note's
+  ring 0.9 to 1.25 (it is what moves the outro's bells). Motion: intro 5.1 to 4.3, outro 4.0, 3.4, 2.4 to 3.7, 3.3,
+  2.2, groove 8.8 to 8.4, drop 11.6 to 11.5.
+- Draft 6: Deep Territory, High, the equalizer playing, seed 0.37. **Waiting for their verdict** (they, on draft 4's
+  fix: "once that's fixed i think I can accept it"). If they accept: the role stays `optin` (a channel look, as
+  Glasswing); a release only when they ask.
 - Stills and scripts (git-ignored): `previews\cymatics_dev\` (`see.py`: stills with a badge, `EQ=1` plays its
-  equalizer; `covers.py`; `standard.py`, `high.py`: the drafts; `cymatics_round1.glsl` to `cymatics_round5.glsl`: the earlier drafts' shaders; `motion.py`: how much a look moves).
+  equalizer; `covers.py`; `standard.py`, `high.py`: the drafts; `cymatics_round1.glsl` to `cymatics_round6.glsl`: the earlier drafts' shaders; `motion.py`: how much a look moves).
 
 ## Dandelion, Opus 5.5's look (2026-12-15): rejected
 
