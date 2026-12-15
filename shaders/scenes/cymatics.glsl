@@ -1,7 +1,7 @@
 /* meta
 {"title": "Cymatics", "family": "channel", "roles": ["optin"], "energy": 2, "mood": [0.5, 0.5], "demo_palette": "static",
  "disc_art": "emblem", "disc_meter": true, "disc": [0.0, 0.0, 0.38], "rings": ["none"], "hit_soft": 0.5, "ring_soft": 0.7,
- "kick_light": 1.0, "ring_fx": {"shade": 0.0, "rays": 0.0, "dust": 0.0, "shock": 0.0, "rim": 0.0}, "clock": [0.12, 0.30, 0.80],
+ "kick_light": 1.0, "ring_fx": {"shade": 0.0, "rays": 0.0, "dust": 0.0, "shock": 0.0, "rim": 0.0}, "clock": [0.15, 0.32, 0.85], "ring_hold": 6.5,
  "post": {"bloom": 0.75, "threshold": 0.8, "vignette": 0.5}}
 */
 // cymatics -- the badge stands in a pool of clear water with the song's cover on its floor, under two lamps: a ring
@@ -37,9 +37,11 @@ vec3 tint(vec3 c, float angle){
 }
 
 const float R0 = 0.38;                      // the badge's resting radius (badge space: the frame is 2 high)
-// The water's law of waves, w^2 = G k + S k^3, on the look's clock: the slowest waves (0.08 long) go 0.5 a second
-// of clock, long swells and the finest ripples faster. NU: its viscosity (a 0.05 ripple dies within half a unit).
-const float G = 9.8, S = 1.59e-3, NU = 5.4e-5;
+// The water's law of waves, w^2 = G k + S k^3, on the look's clock: the slowest waves (0.08 long) go 0.75 a second
+// of clock, long swells and the finest ripples faster, so that in a drop a ring crosses the frame within the 4.27 s
+// of sound the engine remembers and keeps its own sound until it is off screen. NU: viscosity (a 0.05 ripple dies
+// within half a unit).
+const float G = 22.05, S = 3.58e-3, NU = 8.1e-5;
 // The optics: the eye 5 over the water; the floor 1.5 under it (refraction 1.333: a slope s moves what is seen and
 // lit there by 0.375 s); the ring lamp 0.26 over the water, mirrored at RING by still water; the overhead lamp.
 const float HC = 5.0, KF = 0.375, HL = 0.26, RING = 0.66, HS = 6.0, RS = 0.05;
@@ -52,7 +54,7 @@ const int NW = 6;
 const float LAM[NW] = float[NW](0.40, 0.27, 0.18, 0.12, 0.08, 0.052);
 const float BND[NW] = float[NW](0.06, 0.12, 0.22, 0.36, 0.52, 0.70);
 const float STEEP[NW] = float[NW](0.150, 0.125, 0.080, 0.045, 0.024, 0.014);
-const float DROPW[NW] = float[NW](0.20, 0.24, 0.22, 0.16, 0.10, 0.07);   // the drop's ring train, slope by wavelength
+const float DROPW[NW] = float[NW](0.20, 0.24, 0.22, 0.15, 0.07, 0.04);   // the drop's ring train, slope by wavelength
 
 // The spectrum at f (0 = bass .. 1 = treble) as a rounded line: NC broad bands joined by a cubic B-spline (Default v3's
 // way), mirrored past both ends so the figure crosses its two axes without a kink. Water turns every small wrinkle of
@@ -106,7 +108,7 @@ Sea sea(vec2 x, float lift, float drop){
     for (int m = 0; m < 3; ++m)
         A.fig[m] = M[m].w * pow(sat((specSoft(M[m].x, 0.05, 4.4) - 0.25) / 0.70), 1.6) * form;
     A.later = smoothstep(0.55, 0.65, progress());
-    A.shiver = 0.016 * pow(sat((specSoft(0.78, 0.0, 3.0) - 0.20) / 0.70), 1.3) * (0.3 + 0.7 * lift) * (1.0 - 0.5 * u_build);
+    A.shiver = 0.009 * pow(sat((specSoft(0.78, 0.0, 3.0) - 0.20) / 0.70), 1.3) * (0.3 + 0.7 * lift) * (1.0 - 0.5 * u_build);
     return A;
 }
 
@@ -157,11 +159,12 @@ vec2 slope(vec2 x, Sea A, float N, float clk, float drop){
     }
 
     // The drop: a ring train leaves the badge as from a stone thrown in. Each wavelength's group sets out at once and
-    // goes at its own group speed, its crests at their own phase speed, so the train spreads into rings of every size.
+    // goes at its own group speed, its crests at their own phase speed, so the train spreads into rings of every size,
+    // and runs on until the last of it has left the frame (meta "ring_hold": the engine keeps the drop's row 6.5 s).
     for (int i = 0; i < 2; ++i){
         vec4 hit = u_hits[i];
-        if (hit.y < 0.003 || hit.x > 3.2) continue;
-        float tc = 0.8 * hit.x;                                     // clock since the drop (its pace in a drop)
+        if (hit.y < 0.003 || hit.x > 6.5) continue;
+        float tc = 0.85 * hit.x;                                    // clock since the drop (its pace in a drop)
         for (int j = 0; j < NW; ++j){
             float k = TAU / LAM[j], w = omega(k), cg = (G + 3.0 * S * k * k) / (2.0 * w);
             float at = cg * tc, width = 0.035 + 0.30 * tc * abs(cg - w / k) + 0.06 * tc;
@@ -260,7 +263,7 @@ vec4 scene(vec2 p, vec2 uv){
 
     // The floor is seen through the surface (refraction moves it with the slope), lit by the lamp in the middle of the
     // pool, brighter in a drop; the cover keeps its own colours (a pale one held lower, or the pool turns to haze).
-    float spot = (0.30 + 0.70 * bell(r / 1.25)) * (1.0 + 0.22 * u_drop);
+    float spot = (0.50 + 0.50 * bell(r / 1.5)) * (1.0 + 0.22 * u_drop);       // out to the frame's edges: no ripple goes dark before it leaves
     float pale = smoothstep(0.14, 0.34, art_mean());
     vec3 art = floorArt(p + KF * g * scale, r) * (1.3 - 0.5 * pale);
     vec3 under = (art * mix(vec3(white), light, 0.35) + 0.020 * (0.6 + 0.4 * lift) * light) * spot;
@@ -280,8 +283,9 @@ vec4 scene(vec2 p, vec2 uv){
     // steep wall, where it would only stand beside the meniscus as blots.
     vec2 PS = x + rd.xy * tz * HS;
     float ds = length(PS), fs = fwidth(ds);
-    float glint = bell(ds / max(RS, 0.9 * fs)) * sq(RS / max(RS, 0.9 * fs)) * smoothstep(0.08, 0.22, r - R0);
-    vec3 over = F * (lamp + mix(C_HOT, side, 0.35) * 150.0 * glint);
+    // Far out only the steepest little ripples could turn the ray back that far: specks, so there they fade.
+    float glint = bell(ds / max(RS, 1.3 * fs)) * sq(RS / max(RS, 1.3 * fs)) * smoothstep(0.08, 0.22, r - R0) * (1.0 - smoothstep(0.95, 1.5, r));
+    vec3 over = F * (lamp + mix(C_HOT, side, 0.35) * 110.0 * glint);
 
     vec3 col = C_BG * 0.25 + (1.0 - F) * under + over;
     col += mix(fire, vec3(1.0), 0.45) * (2.6 * bell(bd / (0.0042 + 0.6 * px)) + 0.10 * glow(bd, 0.016));

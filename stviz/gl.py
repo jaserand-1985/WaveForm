@@ -372,12 +372,14 @@ def kick_push(tab: np.ndarray, f: Features, song: float = 1.0) -> np.ndarray:
     return (np.cumsum(zoom[:len(big)] * (0.25 + 0.75 * big)) / fps).astype(np.float32)
 
 
-def hits_at(tab: np.ndarray, i: int, fps: int) -> tuple[float, np.ndarray, float]:
+def hits_at(tab: np.ndarray, i: int, fps: int, hold: float = 0.0) -> tuple[float, np.ndarray, float]:
     """What the drum hits amount to at frame i: the kick impulse (u_kick), the rows of u_hits
     ([HITS, 4]: seconds since the hit, its ring's brightness, how soft, its size; newest first) and the
     camera's impulse (the same shape, from each hit's zoom: only kicks, as heavy as they are).
     A crisp hit's impulse jumps to its amp and decays in 0.18 s; a soft one swells over a tenth of
-    a second and takes twice as long to go."""
+    a second and takes twice as long to go.
+    hold: a world whose drop sends something further than a ring goes (meta "ring_hold", seconds: Cymatics' wave
+    train, which must leave the frame) keeps the newest drop's row that long, after the others. 0: as always."""
     rows = np.zeros((HITS, 4), np.float32)
     rows[:, 0] = 99.0
     k1 = int(np.searchsorted(tab[:, 0], i, side="right")) if len(tab) else 0
@@ -397,6 +399,13 @@ def hits_at(tab: np.ndarray, i: int, fps: int) -> tuple[float, np.ndarray, float
         if ring > 0.003 and n < HITS and age < 1.25 * size:
             rows[n] = (age, ring, sm, size)
             n += 1
+    if hold > 0.0 and n < HITS and k1:
+        newest = np.flatnonzero(tab[:k1, 2] > 0.003)              # the drop rows (no other row has a ring)
+        if len(newest):
+            fr, _amp, ring, sm, size = tab[newest[-1], :5]
+            age = (i - fr) / fps
+            if age < hold and not (rows[:n, 0] == np.float32(age)).any():
+                rows[n] = (age, ring, sm, size)
     return kick, rows, zoom
 
 
@@ -573,6 +582,7 @@ class Engine:
         self.soft = 0.0                                   # how smooth its hits are drawn (song_soft)
         self.hit_soft = 0.0                               # the world's own floor on that, for its hits only (meta "hit_soft")
         self.ring_soft = 0.0                              # and for the drop's ring alone (meta "ring_soft")
+        self.ring_hold = 0.0                              # how long the drop's row stays in u_hits (meta "ring_hold", hits_at)
         self.react = {}                                   # config.toml [react]: camera, kick_light, flash multipliers (1 when absent)
         self._kl = KICK_LIGHT                             # this frame's kick light: the world's, times [react] kick_light
         self._hitc = None                                 # (features, song, soft, hit_table) of the song being rendered
@@ -712,9 +722,9 @@ class Engine:
                 self._badge = badge_motion(f, table) if getattr(f, "hits", None) is not None else None
             c = self._hitc = (f, self.song, (hs, self.ring_soft), table)
         if getattr(f, "hits", None) is not None:
-            u["kick"], u["hits"], u["zoom"] = hits_at(c[3], i, f.fps)
+            u["kick"], u["hits"], u["zoom"] = hits_at(c[3], i, f.fps, self.ring_hold)
         else:                                               # an analysis from before the hits existed
-            u["hits"], u["zoom"] = hits_at(c[3], i, f.fps)[1], u["kick"]
+            u["hits"], u["zoom"] = hits_at(c[3], i, f.fps, self.ring_hold)[1], u["kick"]
         u["big"] = self.song * hit_gain(u["energy"], u["drop"])
         # the wind-up before a beat kick: in grooves and drops (energy 0.45 .. 0.65, or a drop), none in a calm part
         loud = max(float(_smooth((u["energy"] - 0.45) / 0.2)), float(_smooth((u["drop"] - 0.6) / 0.35)))

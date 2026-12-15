@@ -535,6 +535,12 @@ def test_timing():
             assert f.s["impact"][a] == 1.0, (pins, fps, a)
             _, rows, _ = gl.hits_at(tab, a, fps)
             assert rows[0, 0] == 0.0 and rows[0, 1] > 0, f"the ring starts on the impact's frame: {rows[0]}"
+        # A world's "ring_hold" keeps the newest drop's row past the ring's own life (2.25 s), once; without it, gone.
+        a, late = max(mains), max(mains) + 4 * fps
+        assert not (gl.hits_at(tab, late, fps)[1][:, 1] > 0).any(), "the drop's row is gone after its ring's life"
+        kept = gl.hits_at(tab, late, fps, hold=6.0)[1]
+        assert abs(kept[0, 0] - 4.0) < 1e-6 and kept[0, 1] > 0 and not (kept[1:, 1] > 0).any(), f"ring_hold keeps it: {kept[:2]}"
+        assert np.array_equal(gl.hits_at(tab, a, fps, hold=6.0)[1], gl.hits_at(tab, a, fps)[1]), "and adds nothing while the ring lives"
         hits = set(f.hits[:, 0].astype(int))
         for a, rows in born.items():
             if a not in hits:                                     # a ring of its own: light and ring only

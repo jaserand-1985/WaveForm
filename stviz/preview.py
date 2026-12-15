@@ -346,6 +346,7 @@ def dress(eng: Engine, song: Song, a, *worlds) -> None:
     eng.song, eng.soft = song_size(song)
     eng.hit_soft = float(worlds[0].meta.get("hit_soft", 0.0)) if worlds and worlds[0] is not None else 0.0
     eng.ring_soft = float(worlds[0].meta.get("ring_soft", 0.0)) if worlds and worlds[0] is not None else 0.0
+    eng.ring_hold = float(worlds[0].meta.get("ring_hold", 0.0)) if worlds and worlds[0] is not None else 0.0
     eng.react = cover.reacting(_cfg().get("react"), getattr(a, "tuning", None))   # Settings', or the song's own (stviz.api still)
     back, spr = pictures(song, a, eng.h, *worlds)
     _show(eng, back, None if a.no_disc else spr)

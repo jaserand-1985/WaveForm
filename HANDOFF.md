@@ -75,9 +75,29 @@ and the rest); the one accepted, Glasswing, is light round the badge. So this is
   - Checks: `qa` Deep Territory: flash 1.0, over, dark and fog 0, jump 2.4, drop/x 1.47; Break The Sky: flash 1.0,
     jump 3.7, drop/x 1.35; covers of Gold to Silver, Above the Clouds, Velvet Eclipse; acceptance ALL PASSED.
 - Draft 2: Deep Territory, High (1440p60, 4 samples), the channel badge with its equalizer playing (the song's own
-  colours' "equalizer"), seed 0.37. **Waiting for their verdict.**
+  colours' "equalizer"), seed 0.37. The owner: "ripples should continue until they are off screen especially during
+  drops... do another attention to detail pass please".
+- Round 3:
+  - Why they stopped: the engine handed the drop's row over only while its ring lives (2.25 s), so the slow groups of
+    the train vanished mid-screen; a kick's ring keeps its own sound only while it is younger than the spectrum's 4.27
+    s, and at the old speeds a groove's rings got about 0.9 out before they blurred into the long average; and the
+    lamp lit the edges a third as much as the middle.
+  - Engine: scene meta `ring_hold` (seconds, `gl.hits_at(..., hold)`, `Engine.ring_hold`, set by `pipeline` and
+    `preview.dress`): the newest main drop's row stays that long, after the others. Every other look leaves it at 0
+    and gets exactly what it did (acceptance checks the row's going, its keeping and that nothing is added while the
+    ring lives). Cymatics: 6.5 s, its train runs until it has left the frame.
+  - The water 1.5 times as fast (G and S times 2.25, viscosity with them) and its clock `[0.15, 0.32, 0.85]`: a ring
+    crosses the frame within the sound the engine remembers in a drop (to the corners) and gets 1.2 out in a groove.
+    The lamp lights the pool out to its edges (half as bright there as in the middle, was a third).
+  - Detail pass at full size: the overhead lamp's glints fade beyond 0.95 (far out only the steepest ripples could
+    give one: specks), are softer and dimmer; the treble's shimmer on the reflections is half what it was (it bent
+    the mirrored ring into a zigzag like lightning); the train's two shortest wavelengths are weaker (a hard thin arc
+    at its front).
+  - Checks: `qa` Deep Territory: flash 1.0, over, dark and fog 0, jump 3.4, drop/x 1.46; Break The Sky: flash 1.0,
+    jump 3.8, drop/x 1.34. Acceptance ALL PASSED, API OK.
+- Draft 3: Deep Territory, High, the equalizer playing, seed 0.37. **Waiting for their verdict.**
 - Stills and scripts (git-ignored): `previews\cymatics_dev\` (`see.py`: stills with a badge, `EQ=1` plays its
-  equalizer; `covers.py`; `standard.py`, `high.py`: the drafts; `cymatics_round1.glsl`: the first draft's shader).
+  equalizer; `covers.py`; `standard.py`, `high.py`: the drafts; `cymatics_round1.glsl`, `cymatics_round2.glsl`: the earlier drafts' shaders).
 
 ## Dandelion, Opus 5.5's look (2026-12-15): rejected
 

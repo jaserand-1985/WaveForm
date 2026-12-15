@@ -106,6 +106,7 @@ def _render(song: Path, out: Path, cfg: dict, f: Features, look, progress, gpu) 
         circle = eng.load(look.circle or "circle_none")            # the disc is always on
         eng.hit_soft = float(a.meta.get("hit_soft", 0.0))          # a world that wants its hits softer than the song's (emblem)
         eng.ring_soft = float(a.meta.get("ring_soft", 0.0))        # or only the drop's ring (eclipse, skyline)
+        eng.ring_hold = float(a.meta.get("ring_hold", 0.0))        # a drop's row kept longer (cymatics' wave train)
         # The look's colours: from the cover, the channel's own or a named palette, or the song's own (the app's Colors)
         own = cover.song_tuning(cfg, song.stem)
         eng.react = cover.reacting(cfg.get("react"), own)          # the owner's multipliers on the house reactions, or the song's own
