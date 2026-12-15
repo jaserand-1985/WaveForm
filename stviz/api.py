@@ -37,6 +37,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -734,11 +735,12 @@ def _drop_entry(x, seconds: float, last: float | None = None):
         t = float(str(x).lower().replace("soft", "").strip())
     except ValueError:
         raise ValueError(f'"{x}" is not a drop: a time in seconds, or "<seconds> soft"') from None
-    if not 0 < t < seconds:
-        raise ValueError(f"a drop at {t:.2f} s is outside the song (0 to {seconds:.1f} s)")
-    if last is not None and t > last + 5e-4:
+    ms = round(t * 1000) if math.isfinite(t) else 0               # kept to the millisecond, and judged so
+    if not 0 < ms or t >= seconds:
+        raise ValueError(f"a drop at {t:.3f} s is outside the song (0 to {seconds:.1f} s)")
+    if last is not None and ms > round(last * 1000):
         raise ValueError(f"a drop at {t:.3f} s is after the music ends: the last place a drop can start is {last:.3f} s")
-    t = round(t, 3)
+    t = ms / 1000
     return f"{_ms(t)} soft" if soft else t
 
 
@@ -778,8 +780,8 @@ def timeline(req: dict) -> int:
     peaks = [float(level[a:max(b, a + 1)].max()) for a, b in zip(edges[:-1], edges[1:])]
     top = max(max(peaks), 1e-6)
     hits = [[round(float(j) / f.fps, 3), round(float(s), 2)] for j, s, *_ in f.hits if s >= 0.6]
-    found = [{"t": round(x["t"], 3), "main": x["main"], "confidence": x["confidence"], **({"reason": x["reason"]} if x["reason"] else {})}
-             for x in f._part.get("found", [])]
+    found = [{"t": round(x["t"], 3), "main": x["main"], "confidence": x["confidence"], **({"reason": x["reason"]} if x["reason"] else {}),
+              "tick": x["tick"], "end": x["end"]} for x in f._part.get("found", [])]
     user = (_user().get("drops") or {}).get(song.stem)
     pinned = cfg.get("drops", {}).get(song.stem)
     say({"title": song.stem, "seconds": round(f.duration, 3), "last": analyze.last_start(f._heard),

@@ -551,12 +551,27 @@ def test_timing():
 
     # A mark after the music (the last 2 s of the video) is no drop; the api refuses it (analyze.last_start).
     last = A.last_start(h)
-    assert A.frame_of(last, 60) == h.n_out - 2 * 60 - 1
-    assert A.drop_part(h, [str(last)])["events"] and not A.drop_part(h, [str(last + 0.02)])["events"]
+    assert A.frame_of(last, 60) == h.n_out - 2 * 60 - 1 and A.frame_at(A.ms_of(last) + 1, 1000, 60) == h.n_out - 2 * 60
+    assert A.drop_part(h, [str(last)])["events"] and not A.drop_part(h, [f"{last + 0.001:.3f}"])["events"]
+    assert A.with_drops(h, ["0.001"], fps=30).events[0][0] == 0, "the very first tick takes a drop (the api takes it)"
+
+    # Exact moments (docs/AUDIO_TIMING_REVIEW.md 2): a drop is put on a video's frame from its own count. Tick 1805 is
+    # 30.0833 s, halfway between Draft's frames 902 and 903: the later one, though its millisecond (30.083) rounds down;
+    # 30.083 typed by hand is a moment before the tie: 902. A numeric still is the nearest frame, not a cut-off one.
+    part = {"drops": [(30.083, 40.0)], "rings": [30.083], "events": [(30.083, 40.0, True)], "exact": [(1805 * 50, 2400 * 50)]}
+    assert A.with_drops(h, part=part, fps=30).events == [(903, 1200, True)] and A.with_drops(h, part=part, fps=60).events == [(1805, 2400, True)]
+    assert A.with_drops(h, ["30.083"], fps=30).events[0][0] == 902 and A.with_drops(h, ["30.083"], fps=60).events[0][0] == 1805
+    assert [A.frame_at(q, 1000, 30) for q in (30083, 30084)] == [902, 903]
+    P = importlib.import_module("stviz.preview")
+    assert P._frame_index(A.with_drops(h, [], fps=60), "20.995") == 1260 and P._frame_index(A.with_drops(h, [], fps=30), "20.995") == 630
+    # every drum hit and onset on the frame its own count converts to, at every rate (a float32 count is a whole one)
+    for fps in (24, 25, 30, 50, 60):
+        g = A.with_drops(h, [], fps=fps)
+        want = (2 * np.rint(h.hits[: len(g.hits), 0]).astype(np.int64) * fps + A.FINE) // (2 * A.FINE)
+        assert np.array_equal(g.hits[:, 0].astype(np.int64), want), fps
 
     # Renders and pictures read one cached analysis: another quality or another list does not listen again, and a cache
     # that cannot be written costs only the analysis again.
-    P = importlib.import_module("stviz.preview")
     calls = []
     listen, cache = P.listen, P.CACHE
     P.listen = lambda *x: calls.append(1) or listen(*x)

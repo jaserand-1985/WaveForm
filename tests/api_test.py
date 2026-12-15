@@ -142,8 +142,9 @@ if True:
     h = A.listen(A.decode(str(ROOT / "songs" / "Api Song.wav")))     # the song as the engine reads it
     part = A.drop_part(h)
     assert [f["t"] for f in tl["found"]] == [round(t, 3) for t, _, _ in part["events"]], (tl["found"], part["events"])
-    for fps in (30, 60):
-        assert [a for a, _, _ in A.with_drops(h, part=part, fps=fps).events] == [A.frame_of(f["t"], fps) for f in tl["found"]]
+    for fps in (30, 60):                                             # each on its tick's own frame (a tie: the later one)
+        assert [a for a, _, _ in A.with_drops(h, part=part, fps=fps).events] == [A.frame_at(f["tick"], A.RATE, fps) for f in tl["found"]]
+    assert all(f["end"] > f["tick"] for f in tl["found"]), tl["found"]
     assert abs(tl["last"] - A.last_start(h)) < 1e-9 and tl["last"] < tl["seconds"] - 1.9, (tl["last"], tl["seconds"])
     code, out, err = call("drops", {"song": title, "drops": [30.5, "45 soft", 31.234]})
     print("drops:", code, out)
@@ -152,6 +153,10 @@ if True:
     assert json.loads(USER.read_text(encoding="utf-8"))["drops"][title] == [30.5, 31.234, "45.00 soft"], "settings dropped the drops"
     code, out, _ = call("drops", {"song": title, "drops": [99999]})
     assert code == 2 and "outside" in out[0]["message"], out
+    code, out, _ = call("drops", {"song": title, "drops": [0.0004]})                          # no millisecond at all: refused
+    assert code == 2 and "outside" in out[0]["message"], out
+    code, out, _ = call("drops", {"song": title, "drops": [0.001, "30.0834 soft"]})            # the first tick takes a drop
+    assert code == 0 and out[0]["pinned"] == [0.001, "30.083 soft"], out
     code, out, _ = call("drops", {"song": title, "drops": [round(tl["last"] + 0.5, 3)]})      # after the music: refused
     assert code == 2 and "after the music ends" in out[0]["message"], out
     code, out, _ = call("drops", {"song": title, "drops": [tl["last"]]})                      # its very end: kept

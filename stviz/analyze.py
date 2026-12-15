@@ -54,6 +54,29 @@ def frames_of(t: np.ndarray, fps: int) -> np.ndarray:
     return np.floor(np.asarray(t, np.float64) * fps + 0.5 + 1e-6).astype(np.int64)
 
 
+EXACT = math.lcm(RATE, 1000)   # a drop's start and end are kept as whole 1/EXACT s (drop_part "exact"): a tick and a millisecond both are
+
+
+def frame_at(q: int, rate: int, fps: int) -> int:
+    """The frame (at fps) of a moment that is a whole number q of 1/rate s: a drum hit's tick at FINE, a drop's or an
+    onset's at RATE, a time placed by hand in milliseconds (rate 1000). frame_of's rule (the nearest frame, a moment
+    halfway between two on the later one) in integers, so exactly: an event is put on a video's frame once, from its
+    own count, never through seconds or another rate's frames (docs/AUDIO_TIMING_REVIEW.md 2: a tie divided in
+    float32, or rounded to the millisecond first, went to the earlier frame)."""
+    return (2 * int(q) * fps + rate) // (2 * rate)
+
+
+def frames_at(q, rate: int, fps: int) -> np.ndarray:
+    """frame_at for many counts (a float array of whole counts, as Heard keeps its hits, is read as the counts it holds)."""
+    q = np.rint(np.asarray(q, np.float64)).astype(np.int64)
+    return (2 * q * fps + rate) // (2 * rate)
+
+
+def ms_of(t) -> int:
+    """A time placed by hand (seconds, as the settings hold it: at most three decimals) in whole milliseconds."""
+    return int(round(float(t) * 1000))
+
+
 @dataclass
 class Features:
     fps: int
@@ -77,7 +100,7 @@ class Features:
 
     def spec_slab(self, i: int) -> np.ndarray:
         """[HIST, N_BANDS] uint8. Row 0 = now, row k = k/60 s ago, read from the analysis' own rows whatever the fps."""
-        idx = frame_of(i / self.fps, RATE) - np.arange(HIST)
+        idx = frame_at(i, self.fps, RATE) - np.arange(HIST)
         slab = self.spec[np.clip(idx, 0, len(self.spec) - 1)]
         slab[idx < 0] = 0.0
         return (slab * 255.0 + 0.5).astype(np.uint8)
@@ -708,7 +731,7 @@ def _local_beats(hits, fps, t, w, centres, G) -> list:
 def picture_beats(h: Heard) -> Beats:
     """The beat of the picture's drum hits (gl.hit_table's), worked out on RATE's frames: the same for every video."""
     hits = h.hits.copy()
-    hits[:, 0] = frames_of(h.hits[:, 0] / FINE, RATE)
+    hits[:, 0] = frames_at(h.hits[:, 0], FINE, RATE)
     return beat_map(hits, RATE) if len(hits) else Beats(None)
 
 
@@ -798,7 +821,7 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace
     pins: config.toml [drops], the song's whole list. A number is a main drop, "113.0 soft" a soft one. Each starts at
     that very time (placed by ear, snapped in the editor or typed to the millisecond: a saved time is the truth, no hit
     near it is looked for), and runs to the end of the loud section it is in, or to the first breakdown, and always ends
-    before the next one. A pinned drop comes back as (start, end, main, its time in seconds).
+    before the next one. A pinned drop comes back as (start, end, main, its time in seconds, its start in whole 1/EXACT s).
     trace: a list to append what was weighed to (tools/drop_score.py --trace): each candidate hit with its numbers and
     why it was or was not an opening, each section's decisions, each drop with why it is main or soft.
     evidence: a dict to fill with each drop found's (start frame -> (confidence, reason)) (doubt): ("check", "Two
@@ -938,17 +961,17 @@ def _drops_from(secs, hits, pl, bs, sub, air, fps, pins=None, grid="auto", trace
         return b - j >= 6 * fps and m(j, min(j + 8 * fps, b)) - T >= -2.5 and F(j)["SUBa"] - F(j)["SUBb"] >= 5.0
 
     if pins is not None:                                         # [] (placed in the app): this song has no drops
-        want = sorted((float(str(x).lower().replace("soft", "").strip()), "soft" not in str(x).lower()) for x in pins)
+        want = sorted((ms_of(str(x).lower().replace("soft", "").strip()), "soft" not in str(x).lower()) for x in pins)
+        ticks = [frame_at(q, 1000, fps) for q, _ in want]        # each from its own milliseconds (a tie: the later tick)
         out = []
-        for k, (t, main) in enumerate(want):
-            a = frame_of(t, fps)
-            if not 0 < a < n - 2 * fps:
+        for k, ((q, main), a) in enumerate(zip(want, ticks)):
+            if not 0 <= a < n - 2 * fps:                         # (from the very first tick: what the api takes, the engine draws)
                 continue
             inside = next((sb for sa, sb in secs if sa - 4 * fps <= a < sb), None)
-            nxt = frame_of(want[k + 1][0], fps) if k + 1 < len(want) else n
+            nxt = ticks[k + 1] if k + 1 < len(want) else n
             b = min(inside if inside is not None else a + 60 * fps, nxt - fps, n)
             b = (breakdown(a, b) if b > a + 8 * fps else None) or b       # (a breakdown is looked for from 8 s in)
-            out.append((a, min(max(b, a + 4 * fps), max(nxt - fps // 4, a + fps), n), main, t))
+            out.append((a, min(max(b, a + 4 * fps), max(nxt - fps // 4, a + fps), n), main, q / 1000, q * (EXACT // 1000)))
         return out
 
     found, todo = [], [(a, b, "edge") for a, b in secs]          # found: (start, end, kind)
@@ -1393,7 +1416,7 @@ def _listened(pcm, trim, hop, mono, n, short_job, beat_job, lp_job) -> Heard:
     lp = lp_job.result()                                          # np.convolve(mono, np.ones(96, np.float32) / 96, "same")
     return Heard(
         n=n, n_out=n_out, spec=spec[:n_out].astype(np.float32), s=s,
-        hits=np.ascontiguousarray(beat[frames_of(beat[:, 0] / FINE, RATE) < n_out]), onsets=onsets[onsets[:, 0] < n_out],
+        hits=np.ascontiguousarray(beat[frames_at(beat[:, 0], FINE, RATE) < n_out]), onsets=onsets[onsets[:, 0] < n_out],
         secs=secs, drums=hits, curves=_drop_curves(pw, freqs),
         _pcm=np.pad(pcm, ((pad, pad + hop), (0, 0))), _lp=np.pad(lp, (pad, pad + hop)),
         _peak=float(np.percentile(np.abs(pcm), 99.9) * 1.1 + 1e-9),
@@ -1402,31 +1425,40 @@ def _listened(pcm, trim, hop, mono, n, short_job, beat_job, lp_job) -> Heard:
 
 def drop_part(h: Heard, drops_at=None, find_drops: bool = True, trace=None) -> dict:
     """The song's drops on what listen() heard: {"drops": [(start, end)], "rings": [start of each main drop], "events":
-    [(start, end, main)]}, in seconds. A drop the finder found starts at its tick, to the millisecond (what the editor
-    shows, and saves back when it is kept); a drop from the list at its own time (_drops_from). project() puts them on a
-    video's frames. drops_at and find_drops as analyze_pcm takes them; trace as _drops_from takes it."""
+    [(start, end, main)]} in seconds, to the millisecond (what the editor shows and saves), and "exact": [(start, end)]
+    each moment exactly, in whole 1/EXACT s: a drop the finder found starts on its tick, one from the list at its own
+    millisecond (_drops_from), and every end is a tick. project() puts each on a video's frame from "exact" (frame_at),
+    so a tick halfway between two of Draft's frames goes on the later one whatever its millisecond rounds to.
+    drops_at and find_drops as analyze_pcm takes them; trace as _drops_from takes it."""
     n_out = h.n_out
     evidence = {} if drops_at is None else None                  # how sure the finder is: of its own drops only
     found = _drops_from(h.secs, h.drums, *h.curves, RATE, pins=drops_at, trace=trace, evidence=evidence, spec=h.spec) if find_drops else []
-    events, sure = [], []
+    events, exact, sure = [], [], []
     for d in found:
         a, b, main = d[:3]
         if a >= n_out - 2 * RATE:                                # in the 2 s after the music: no drop (api: refused there)
             continue
+        b = min(b, n_out)
         start = d[3] if len(d) > 3 else round(a / RATE, 3)
-        events.append((float(start), float(round(min(b, n_out) / RATE, 3)), bool(main)))
+        events.append((float(start), float(round(b / RATE, 3)), bool(main)))
+        exact.append((int(d[4]) if len(d) > 4 else int(a) * (EXACT // RATE), int(b) * (EXACT // RATE)))
         if evidence is not None:
             confidence, reason = evidence.get(a, (None, None))
-            sure.append({"t": float(start), "main": bool(main), "confidence": confidence or "strong", "reason": reason})
-    part = {"drops": [(a, b) for a, b, _ in events], "rings": [a for a, _, main in events if main], "events": events}
+            sure.append({"t": float(start), "main": bool(main), "confidence": confidence or "strong", "reason": reason,
+                         "tick": int(a), "end": int(b)})
+    part = {"drops": [(a, b) for a, b, _ in events], "rings": [a for a, _, main in events if main], "events": events,
+            "exact": exact}                                      # each start and end exactly: whole 1/EXACT s (project)
     if evidence is not None:
-        part["found"] = sure                                     # [{"t", "main", "confidence": "strong" | "check", "reason"}]
+        part["found"] = sure                                     # [{"t", "main", "confidence": "strong" | "check", "reason", "tick", "end"}]
     return part
 
 
 def last_start(h: Heard) -> float:
-    """The latest moment a drop can start (seconds): drop_part keeps none in the last 2 s of what is rendered."""
-    return round((h.n_out - 2 * RATE - 1) / RATE, 3)
+    """The latest moment a drop can start (seconds, a whole millisecond): drop_part keeps none in the last 2 s of what
+    is rendered. The latest millisecond whose tick (frame_at) is still before them: what the api takes is what the
+    engine draws."""
+    last = h.n_out - 2 * RATE - 1
+    return ((2000 * (last + 1) - 1001) // (2 * RATE)) / 1000
 
 
 def with_drops(h: Heard, drops_at=None, find_drops: bool = True, part: dict | None = None, fps: int = RATE) -> Features:
@@ -1444,15 +1476,19 @@ def _sample(x: np.ndarray, fps: int, n: int) -> np.ndarray:
     return np.interp(pos, np.arange(len(x)), x).astype(np.float32)
 
 
-def events_on(events, fps: int, n: int) -> list:
+def events_on(events, fps: int, n: int, exact=None) -> list:
     """Drops in seconds [(start, end, main)] on a video's frames: [(start frame, end frame, main)], each start and end
-    on its nearest frame (frame_of). Two that land on one frame are one drop, main when either is."""
+    on its nearest frame: from its exact moment (drop_part's "exact", whole 1/EXACT s, frame_at) when it is given, else
+    from the seconds (frame_of). Two that land on one frame are one drop, main when either is."""
+    if exact is not None:
+        frames = [(frame_at(qa, EXACT, fps), frame_at(qb, EXACT, fps), bool(m)) for (qa, qb), (_, _, m) in zip(exact, events)]
+    else:
+        frames = [(frame_of(start, fps), frame_of(end, fps), bool(m)) for start, end, m in events]
     out = []
-    for start, end, main in sorted(events):
-        a = frame_of(start, fps)
+    for a, b, main in sorted(frames):
         if a >= n:
             continue
-        b = min(max(frame_of(end, fps), a + 1), n)
+        b = min(max(b, a + 1), n)
         if out and out[-1][0] == a:
             out[-1] = (a, max(out[-1][1], b), out[-1][2] or bool(main))
         else:
@@ -1492,19 +1528,19 @@ def project(h: Heard, part: dict, fps: int) -> Features:
     curves read at each frame's moment, every event (a drum hit, an onset, a drop and its end) put on its nearest frame
     once, and the envelopes built on those frames. The spectrum stays at RATE (spec_slab reads it in seconds)."""
     assert SR % fps == 0, "fps must divide 48000 (24, 25, 30, 50, 60)"
-    n = h.n_out if fps == RATE else max(1, frame_of(h.n_out / RATE, fps))
+    n = max(1, frame_at(h.n_out, RATE, fps))
     s = {k: _sample(h.s[k], fps, n) for k in CONTINUOUS}
-    kf = frames_of(h.hits[:, 0] / FINE, fps)
+    kf = frames_at(h.hits[:, 0], FINE, fps)
     hits = np.ascontiguousarray(h.hits[kf < n])
     kf = kf[kf < n]
     hits[:, 0] = kf
     ba = np.clip((hits[:, 1] - 0.40) / 0.50, 0.0, 1.0)
     ba = (ba * ba * (3.0 - 2.0 * ba)).astype(np.float32)          # what each is worth as a kick: gl.hit_table's ramp
-    hf = frames_of(h.onsets[:, 0] / RATE, fps)
+    hf = frames_at(h.onsets[:, 0], RATE, fps)
     hf, ha = hf[hf < n], h.onsets[hf < n, 1]
     s.update(kick=_impulse(n, kf, ba, fps, 0.18), hit=_impulse(n, hf, ha, fps, 0.12), kick_acc=_acc(n, kf, ba, fps),
              hit_acc=_acc(n, hf, ha, fps))
-    events = events_on(part["events"], fps, n)
+    events = events_on(part["events"], fps, n, part.get("exact"))
     s.update(_drop_scalars(events, fps, n))
     return Features(fps=fps, n=n, duration=n / fps, spec=h.spec, s={k: np.ascontiguousarray(s[k], np.float32) for k in SCALARS},
                     drops=list(part["drops"]), rings=list(part["rings"]), hits=hits, _pcm=h._pcm, _lp=h._lp, _peak=h._peak,
@@ -1613,7 +1649,24 @@ def selftest() -> None:
     assert f30.drops == f.drops and f30.rings == f.rings and f30.n == frame_of(h.n_out / RATE, 30), (f30.drops, f.drops)
     for (a, b, main), (s, e) in zip(f30.events, f30.drops):
         assert abs(a / 30 - s) <= 0.5 / 30 + 1e-9 and abs(b / 30 - e) <= 0.5 / 30 + 1e-9 and f30.s["impact"][a] == 1.0, (a, b, s, e)
-    assert np.array_equal(f30.hits[:, 0], frames_of(h.hits[:, 0] / FINE, 30)[: len(f30.hits)])
+    assert np.array_equal(f30.hits[:, 0], frames_at(h.hits[:, 0], FINE, 30)[: len(f30.hits)])
+    # Every event put on its frame once, from its own count in integers (docs/AUDIO_TIMING_REVIEW.md 2): a tie on the
+    # later frame, either side of it on the nearer, at every rate, also far into a song and on a float32 count.
+    oracle = lambda q, r, v: (2 * q * v + r) // (2 * r)                                          # noqa: E731
+    assert [frame_at(*x) for x in ((3842, FINE, 60), (4991, RATE, 30), (83183, 1000, 30), (64050, 1000, 60),
+                                   (64050, 1000, 30), (61733, 1000, 60))] == [961, 2496, 2495, 3843, 1922, 3704]
+    for v in (24, 25, 30, 50, 60):
+        for r in (FINE, RATE, 1000):
+            q = np.array([0, 1, 2, 3, 5, 7, 11, 12, 13, 4991, 24002, 57601, 10 ** 9, 10 ** 9 + 1], np.int64)
+            q = np.concatenate([q, (np.arange(1, 400) * r) // (2 * v)])          # moments on and either side of ties
+            want = np.array([oracle(int(x), r, v) for x in q])
+            assert np.array_equal(frames_at(q, r, v), want) and [frame_at(x, r, v) for x in q] == list(want), (r, v)
+            small = q < 2 ** 24
+            assert np.array_equal(frames_at(q[small].astype(np.float32), r, v), want[small]), (r, v)
+            ties = q[(2 * q * v) % (2 * r) == r]
+            assert len(ties) == 0 or np.all(frames_at(ties, r, v) * 2 * r == 2 * ties * v + r), (r, v)
+    assert frame_at(h.n_out, RATE, 30) == f30.n and frames_at(h.onsets[:, 0], RATE, 30).dtype == np.int64
+    assert ms_of("64.05") == 64050 and ms_of(83.183) == 83183 and ms_of(" 0.001") == 1
     assert all(np.array_equal(f30.s[k], f.s[k][::2][: f30.n]) for k in CONTINUOUS), "a 30 fps frame reads the 60 Hz curve at its moment"
     assert np.array_equal(f30.spec_slab(500), f.spec_slab(1000)), "the spectrum's history is in seconds"
     print("analyze selftest OK:", f"{len(peaks)} kicks, drop {f.drops[0]}, duration {f.duration:.2f}s")

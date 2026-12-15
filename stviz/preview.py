@@ -45,7 +45,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from . import config, cover
-from .analyze import Features, Heard, decode, drop_mix, drop_part, listen, with_drops
+from .analyze import Features, Heard, decode, drop_mix, drop_part, frame_at, listen, ms_of, with_drops
 from .cover import _art  # noqa: F401  (kept importable from here)
 from .encode import open_encoder
 from .gl import ROOT, Engine, cover_px, hex_to_linear, manifest, palettes, song_gain, song_soft
@@ -56,7 +56,7 @@ PREROLL = 150          # frames simulated before a still of a feedback scene
 REVIEW_OTHERS = "Before We Fall,Fragments of Forever,Unstoppable"
 COVER_SONGS = ("Aurora Pulse", "Aetheric Horizon", "Before We Fall", "Feather Light", "Fragments of Forever",
                "Gold to Silver", "Unstoppable", "Above the Clouds")
-_CACHE_V = 17           # bump when analyze.py changes what it computes (ui/src/cache.rs ANALYSIS_V follows it)
+_CACHE_V = 18           # bump when analyze.py changes what it computes (ui/src/cache.rs ANALYSIS_V follows it)
 
 
 def _cfg() -> dict:
@@ -133,7 +133,7 @@ def analysis(song: str, fps: int, drops_at, find: bool, trim: bool) -> Features:
     h = heard(song, trim)
     path = CACHE / "analysis" / f"drops-{_drops_key(song, drops_at, find, trim)}.pkl"
     part = _cached(path)
-    if not (isinstance(part, dict) and "events" in part):
+    if not (isinstance(part, dict) and "exact" in part):
         part = drop_part(h, drops_at, find)
         _keep(path, part)
     return with_drops(h, part=part, fps=fps)
@@ -257,8 +257,9 @@ def moments(f: Features) -> dict:
 
 
 def _frame_index(f: Features, at: str) -> int:
+    """A still's frame: one of moments(), or a time in seconds on its nearest frame (from its milliseconds, frame_at)."""
     m = moments(f)
-    return m[at] if at in m else min(f.n - 1, int(float(at) * f.fps))
+    return m[at] if at in m else max(0, min(f.n - 1, frame_at(ms_of(at), 1000, f.fps)))
 
 
 def _load(eng: Engine, sid: str):
