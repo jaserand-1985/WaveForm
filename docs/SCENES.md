@@ -33,7 +33,7 @@ and helper (`pal`, `palc`, `spec`, `specAt`, `wave`, `fbm`, `fbm3`, `tnoise`, `c
 | `disc`, `rings`, `ring_fx` | The album cover's disc and the ring around it: section 1b. |
 | `disc_light` | A channel scene can light its badge by writing RGB gain behind it (Glasswing, `default_v4`, section 1b). Off by default. |
 | `disc_meter` | A channel scene can play the badge's own equalizer (section 1b, "Lighting a badge"), and nothing else of the light: Emblem, Default v2 and v3. Off by default. |
-| `clock` | `[a, b, c]`: the look runs a clock of its own, `u_clock` (`gl.clock`). Its pace against real time is `a + b` x the musical clock's pace while the song is not in a drop (the musical clock, `u_flow`, runs 0.4 in a calm passage and 1.6 in the hardest), and `c` inside a drop, easing from one to the other as the drop comes and goes. For things that should drift while the music is calm and race in a drop. Only `default_v4` (`[0.094, 0.201, 1.0]`: its wings move a fifth as fast in a calm passage as in a drop; the owner: "the slow wing flow in calm parts like v1 does"). Without it `u_clock` is `u_flow`. |
+| `clock` | `[a, b, c]`: the look runs a clock of its own, `u_clock` (`gl.clock`). Its pace against real time is `a + b` x the musical clock's pace while the song is not in a drop (the musical clock, `u_flow`, runs 0.4 in a calm passage and 1.6 in the hardest), and `c` inside a drop, easing from one to the other as the drop comes and goes. For things that should drift while the music is calm and race in a drop. `default_v4` (`[0.094, 0.201, 1.0]`: its wings move a fifth as fast in a calm passage as in a drop; the owner: "the slow wing flow in calm parts like v1 does") and `dandelion` (`[0.03, 0.07, 0.48]`: when its seeds let go, a few in a calm passage and a stream in a drop). Without it `u_clock` is `u_flow`. |
 | `soft_rise` | Seconds over which a soft drop (a drop with no ring) comes in: the world's drop light (`u_drop`, `u_impact`, `u_big`) and the engine's flash, bloom, colour fringe and drop zoom swell in over that long, and a build-up lets go over it, where a drop lands in one frame (`gl.Engine.frame`). Main drops are untouched. Only `nebula` (0.175): the owner, of its soft drop's flash, "should be more soft/gradual", "only for nebula"; from drafts, 0.35 "too soft" (no flash left at all) "and a tiny bit more brightness", 0.1 "too quick". The fade is a main drop's, timed from the drop's start, so a longer rise also means a lower, shorter peak. |
 | `post` | Overrides for `gl.POST`: `bloom`, `threshold`, `exposure`, `vignette`, `ca`, `grain`, `sat`, `contrast`, `punch` (the house zoom-in on each kick, times this; `0` in a world whose camera flies, such as `cubes`, where it reads as the camera jolting forward on the beat; a drop's zoom stays unless `punch_impact` is `0` too, as in `singularity`, where any whole-scene zoom reads as camera shake). |
 
@@ -282,3 +282,12 @@ wedges from the cover to the frame's edge at seeds above 0.72: with sixteen fans
 came out a rounding past 1, and `pow(1.0 - x, 1.75)` of a number just below zero is a NaN, in every pixel at that
 angle. A seed sweep that counts pure black pixels (nothing in these looks is pure black) finds such a thing in a
 minute. Write `x * x` for a square: `pow(x, 2.0)` of a negative x is undefined, and only some GPUs forgive it.
+
+`dandelion` (2026-12-15, role `pick`): a dandelion clock of light round the cover; every seed is one band, its
+stalk's reach the band's level through a damped spring, and seeds let go and fly (the file's header has the design).
+Two of its techniques are worth reusing. Fine fibres (`fibre`, `pappus`): a fibre gives its own width's worth of
+light however wide it is drawn, and where fibres lie closer on screen than they are drawn wide (small, far, out of
+focus or moving fast) their mean is drawn instead, so nothing shimmers and a blurred object keeps its brightness. Things
+let go on the look's clock: each release is found from the clock (`clock_age`), and whether it happened is asked of
+the spectrum at that moment, never of anything that changes later (`u_drop`, `u_energy` now), or a thing in flight
+pops in or out when the music changes.

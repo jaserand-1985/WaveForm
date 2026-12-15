@@ -21,6 +21,42 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
+## Dandelion, Opus 5.5's look (2026-12-15; committed, not released: waiting for the owner's verdict on the draft)
+
+The owner asked Opus 5.5 (Max) for "a beautiful new music visualizer style option in waveform that shows off all your
+capabilities and attention to detail", "something we could have never imagined could have been made", and a
+standard-quality draft of Deep Territory to look at. (GPT 6.3 Astra had the same brief at the same time: `pelagia`.)
+
+- `shaders/scenes/dandelion.glsl`, role `pick`: a dandelion clock of light with the cover at its heart (the disc,
+  ring `none`). Its header has the design; in short:
+  - About 120 seeds in three sets (leaning away, in the picture's plane, leaning toward us), so the fluff is a ball.
+    A seed is a stalk with a parachute of 80 to 110 bristles on a shallow cup, each bristle its own length and lean,
+    drawn one by one where they lie apart and as their veil where they do not (`pappus()`): fine at 4K, smooth when
+    small, far, out of focus or moving fast.
+  - Every seed is one band (bass at the top, mirrored). Its stalk's reach is that band's level through a damped spring
+    (`spring()`: overshoots a starting note by a third and swings back), so the head's outline is the spectrum, with
+    weight; a kick jolts the whole head the same way. Parachutes open with their band; tips glint with the highs.
+  - Seeds let go on the look's clock (meta `clock` [0.03, 0.07, 0.48]: few in a calm passage, a stream in a drop),
+    a loud band's likelier, and a new one grows in the slot. In flight a seed slows, turns to hang under its
+    parachute, tumbles and drifts; one coming toward the camera grows and goes out of focus. A build draws the head in
+    and makes it shiver; the drop's gust blows about 45 % of the head across the frame and past the camera (a soft
+    drop 18 %) and it grows back in 1.6 s. The drop's one ring is a front of light through the fluff (`hit_rings`).
+  - A seed in flight is worked out from the moment it let go (`clock_age`), and whether a slot let go is asked of the
+    band it stood in then, so nothing pops when the pace changes and a slot is empty exactly while its seed flies.
+    Letting go is one motion: the seed in the air starts as the seed on the head was (size, bristles, opening,
+    brightness, the way it pointed) and becomes a flying one over half a second, and the bare stalk it leaves fades
+    in 0.4 s.
+  - Stage: `cover_stage` (dimmer for a pale cover), seeds of other heads adrift far off, a light behind the head with
+    shafts through the fluff. Colours: the cover's family turned toward violet for the low seeds and aqua for the high
+    (a warm cover toward rose and gold); a seed in flight carries a small glow of the cover's opposite colour. Clock:
+    one seed drifting once across the sky above the head.
+- Checks: `qa` on Deep Territory (flash 1.0, over 0, dark 0, fog 0, jump 3.7, drop/x 1.91; Glasswing on the same song
+  0.5, 4.2, 2.02), Break The Sky (flash 1.0, jump 4.2, drop/x 1.60) and Sea of Glass (flash 1.0, jump 5.1, drop/x
+  1.79); stills on eight covers of different colours; `check_scenes()` []; `tests\acceptance.py` ALL PASSED. At 1440p
+  20 to 29 ms a frame with 2 samples (Standard), 32 to 57 ms with 4 (High; the budget is 60).
+- Draft for the owner: Deep Territory, Standard, seed 0.37, the cover's colours; its sound in step with the track to
+  the millisecond at six points, decoded whole without an error.
+
 ## Audio timing (2026-12-14, `docs/AUDIO_TIMING_PLAN.md`; committed, not released: the owner, "dont' release, just commit")
 
 - Review corrections (`docs/AUDIO_TIMING_REVIEW.md`; the plan's "Corrections after review"; one commit each). The
