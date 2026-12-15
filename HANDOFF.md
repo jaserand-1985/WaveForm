@@ -23,13 +23,28 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 
 ## Audio timing (2026-12-14, `docs/AUDIO_TIMING_PLAN.md`; committed, not released: the owner, "dont' release, just commit")
 
+- Review corrections (`docs/AUDIO_TIMING_REVIEW.md`; the plan's "Corrections after review"; one commit each). The
+  benchmark scores the finder's own times once and each video's own frames, with an integer frame oracle, pins from
+  their milliseconds and the approval round trip (`tools\drop_score.py`; `tools\drop_rules.py` switches each finder rule
+  off in turn). Every event goes on its frame once from its own integer count (`analyze.frame_at`; `drop_part` keeps
+  each start and end exactly in "exact"). Keeping the finder's drops saves the snapshot of their ticks with the list
+  (`user.json [found_drops]`, `preview.kept_drops`, the editor's `Mark.kept`): They're right and Use what the finder
+  found change nothing in the picture (37 of 37 songs, 60 and 30 fps); an edit makes that drop the owner's and works
+  out the one before it again. Kick and badge decisions come from each hit's own 240 Hz tick and the 60 Hz bass: 0
+  differences between 60 and 30 fps on 37 songs; at Standard, against before, 209 of 6315 kicks' camera weights
+  changed (51 by 0.15 or more: the exact time near the 50 ms beat edge, and Beyond Gravity's and Skyward's stretches
+  with no clear beat now counted as on it), and the badge's kicks at 56.80 and 72.65 s on Unseen (Halloween Edition)
+  are still there. Scores: source and 60 fps 74 of 76 with the ring, 3 false; Draft 73 of 76 and 4 (Above the Clouds
+  140.73 lands 103 ms late on its frame grid); soft 12 of 15 of 24. Soft drops on fresh songs: not validated (needs
+  songs marked by ear first); no detector change made (the plan says why). `_CACHE_V` and `ANALYSIS_V` 19.
+
 - One analysis for every output: `analyze.listen` runs at `RATE` (60) whatever the quality; `drop_part` finds the drops
   on it (seconds: an automatic drop at its tick to the millisecond, a pinned one at its own time); `project` puts both
   on a video's frames (`frame_of`: nearest frame, halfway forward; envelopes built on the projected frames; spectrum
   history in seconds; mood measured on 60 fps, `Features.at`). `preview.heard` caches one listening per file and trim,
   `preview.analysis` the drops per list (renders too: `pipeline.prepare` passes the job's own settings; a cache that
   cannot be written only costs the analysis again). Cold 3.8 s, a warm change of quality or list 0.15 s (Deep Territory).
-  `_CACHE_V` 17, `ui/src/cache.rs` `ANALYSIS_V` follows it (a test checks).
+  `_CACHE_V` 19, `ui/src/cache.rs` `ANALYSIS_V` follows it (a test checks).
 - Exact placements: the 70 ms hit search in the pinned path is gone; the editor keeps its 120 ms snap (Alt, typing and
   nudges do not snap), saves to the millisecond (`64.05`, `"61.735 soft"`; old lists read and write back unchanged),
   and refuses a drop after `timeline` `last` (the last 2 s, where none is drawn; `api drops` refuses it too).

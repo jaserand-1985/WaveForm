@@ -1,6 +1,6 @@
 # WaveForm audio timing plan for Opus
 
-**Status** — Implemented 2026-12-14 (HANDOFF.md, "Audio timing"; results at the end). The measurements below were taken on the workspace based on `77264d8` (0.1.0.59), including the local badge work.
+**Status** — Implemented 2026-12-14 (HANDOFF.md, "Audio timing"; results at the end), then corrected after review ([AUDIO_TIMING_REVIEW.md](AUDIO_TIMING_REVIEW.md); "Corrections after review" at the end: the first results scored the finder's seconds at both rates, and Draft's own frames score one main drop lower). The measurements below were taken on the workspace based on `77264d8` (0.1.0.59), including the local badge work.
 
 **Goal** — A song has one musical timeline. The editor, stills, Draft, Standard, High and 4K agree on the events. A hand-placed drop stays where the user put it. A main drop starts one ring and its impact together. A soft drop has no ring. Automatic detections tell the user which moments deserve a listen.
 
@@ -116,7 +116,7 @@ Run the extended score tool on the same source files before and after each stage
 
 Same 37 tracks and frozen marks (`config.toml [drops]` overlaid with the installed app's `user.json`), combined labels:
 
-| | Before, 60 fps | Before, 30 fps | After, 60 and 30 fps |
+| | Before, 60 fps | Before, 30 fps | After, the finder's seconds (see the corrections) |
 |---|---:|---:|---:|
 | Main marks found as either type | 71/76 | 47/76 | 74/76 |
 | Main marks correctly given a ring | 70/76 | 45/76 | 74/76 |
@@ -204,3 +204,82 @@ ends at 101.633 s at both), Unwavering (50.53 ring on its impact, 39.37 soft, pi
 found: main 0:41.15, no ring at 0:54.87, 1:24.0 soft), Unseen (Halloween Edition) (as found: mains 48.02 and 108.00,
 soft 1:01.7, 1:09.43, 2:01.73, 2:10.30 and 2:24.87; pinned: the five soft returns on their own frames, 2:24.87 on
 8692 and 4346; the badge's kicks at 56.80 and 72.65 s at both rates). Remaining mistakes: HANDOFF.md, "Audio timing".
+
+## Corrections after review (2026-12-14, [AUDIO_TIMING_REVIEW.md](AUDIO_TIMING_REVIEW.md))
+
+Four fixes, each its own commit, measured with the corrected `tools\drop_score.py` (it scores the finder's own times
+once, "source", and each video's frames, "output"; the same frozen marks, 37 songs):
+
+| Automatic decisions, within ±100 ms | Source | Output, 60 fps | Output, 30 fps |
+|---|---:|---:|---:|
+| Main marks with a ring (from the ring rows) | 74/76 | 74/76 | 73/76 |
+| Rings without a main mark | 3 | 3 | 4 |
+| Soft marks right | 12/15 | 12/15 | 12/15 |
+| Soft predictions without a soft mark | 12 of 24 | 12 of 24 | 12 of 24 |
+| Starts and ends off their frame (integer oracle) | | 0 (was 0) | 0 (was 16 and 16) |
+
+The one Draft loss is Above the Clouds 140.73: the finder's tick 8449 (140.817 s) is halfway between Draft's frames
+4224 and 4225 and goes on the later one, 140.833 s, 103 ms after the mark: the frame grid, not the finder. The scorer
+names it as the only output-only miss.
+
+- 1, the benchmark: the source report once; per rate the drops read from `Features.events`, rings from
+  `gl.hit_table`'s ring rows, every start and end checked against `frame = (2 q fps + rate) // (2 rate)`; pinned lists
+  from their milliseconds with missing, duplicate, unexpected, wrong-kind and rejected marks counted apart (a missing
+  pin never shrinks the count), rings and impacts on each start frame, ends reported. Acceptance 5c2 puts each fault in
+  and sees it fail.
+- 2, exact time: `analyze.frame_at` converts each event once from its own count (drum ticks at 240, drop and onset
+  ticks at 60, hand-placed milliseconds at 1000); `drop_part` keeps each start and end exactly beside the seconds it
+  shows; beat-map input, numeric stills (61.733 s is frame 3704, was 3703) and the score tool use it. On 37 songs, 0
+  kick rows off the oracle at 60 and 30 fps (were 706 and 276), 0 Draft starts or ends (16, 23). A drop may start on
+  the first tick (the api took 0.001 s; the engine dropped it); `last_start` is the latest millisecond the engine draws.
+- 3, approval: the editor saves with the list the snapshot of the drops still the finder's (`user.json [found_drops]`:
+  file, rate, each one's time, start and end tick and the next one's tick; same write as the list, kept by a settings
+  save, part of the drop cache key and the stills' key). Such a drop starts on its tick and, while the drop after it is
+  still the same, ends where the finder ended it; any edit makes that drop the owner's and works out the one before it
+  again; a time typed at the millisecond the finder showed is the owner's. They're right and Use what the finder found
+  draw exactly what the finder's own analysis draws on 37 of 37 songs at 60 and at 30 fps (frames, drop, impact, build,
+  ring rows, scene mix, through the drop cache). Without the snapshot the same list would move 10 ends by over 0.5 s,
+  the review's ten (Before We Fall 88.533 -> 91.433, Unseen (Halloween Edition) 61.450 -> 60.700 and four more, Gold to
+  Silver, High Altitude twice, Skyward). Tested through the api in fresh processes with a cold cache, and in the editor
+  by its own buttons, keys and a drag.
+- 4, kick weights: on the beat or not, a kick under the bass, how heavy, a run, room for a wind-up and the badge's
+  softening and quieter copies are decided from each hit's own 240 Hz tick and the 60 Hz bass, then put on frames; an
+  unknown beat counts as on it everywhere. On 37 songs, 0 hits whose light, camera, snap or wind weight differs between
+  60 and 30 fps (Aetheria 14.4583 s was 0.626 against 0.318), and the badge's events are the same at both rates.
+- Headless QA after the four fixes (`preview qa --where 3`, 30 fps, from the committed tree with the owner's list on
+  Unseen (Halloween Edition)): Default v4 0.5, 0.5 and 1.0 flashes a second on Break The Sky, Sea of Glass and Unseen,
+  biggest jumps 5.2, 5.6 and 4.0; Nebula 1.0 on all three, jumps 10.7, 13.6 and 3.7; no time over 3, no dark frames,
+  fog 0.2 % at most: as before. One analysis across qualities: acceptance 5c.
+- 5, soft drops: not validated on fresh songs (none marked by ear yet; the 37 are regression material). `tools\drop_rules.py`
+  switches each optional rule off in turn (source report, the same marks):
+
+| Rule off | Main with ring | Rings without a main mark | Soft right, of predicted | What the rule adds (right / not in the lists) |
+|---|---:|---:|---:|---|
+| none (all on) | 74/76 | 3 | 12/15 of 24 | |
+| ARRIVAL_ONSET | 73 | 4 | 12 of 24 | Nova Horizon 2:20.08 main (2:20.52 without it) |
+| NEW_GAP (8 s) | 73 | 3 | 12 of 25 | Velvet Eclipse 1:19.73 main, not soft |
+| SOFT_RETURNS | 74 | 3 | 9 of 20 | 3 right (Beyond Gravity, Feather Light, Skyward 1:22) / The Infinite Inside 0:49.28 |
+| CHORUS_REPEAT | 73 | 4 | 12 of 23 | Weightless 0:41.15 main; 0:54.87 soft instead of a false ring |
+| RETURNS_INSIDE | 74 | 3 | 9 of 21 | Unseen (Halloween Edition) 1:09.43, 2:10.30 and, with LIFTS, 2:24.87 |
+| PRE_DARK (any pre-drop leads) | 74 | 4 | 11 of 23 | Weightless 1:24.00 soft, not a false ring |
+| PLATEAU_ARRIVAL | 73 | 4 | 11 of 24 | Before We Fall 1:06.48 main and 1:32.43 soft |
+| LIFTS | 74 | 3 | 9 of 17 | 3 right (Unseen 1:01.70, 2:01.73, 2:24.87) / 4: Gold to Silver 2:18.42, High Altitude 1:19.73 and 2:24.67, Skyward 0:54.48 |
+
+  Of the 12 soft predictions with no soft mark, LIFTS makes 4, SOFT_RETURNS and CHORUS_REPEAT one each, and the base
+  finder (pre-drops, step-ups, short returns) the other 6. Signed timing error of matched drops: mean +0.8 ms, median 0,
+  90 % within 3 ms.
+  - Confidence: flagged drops are wrong more often (12 of 33 against 3 of 68), but the flag does not separate soft
+    drops: 23 of the 24 are flagged (11 wrong) and the one strong soft drop is wrong; mains: 1 of 10 flagged and 2 of
+    67 strong wrong. Making flagged candidates suggestions without an automatic flash (the review's separate
+    experiment) would leave one automatic soft drop, a wrong one, and 0 of 15 right: not done.
+  - Lifts: the three right ones follow shallow dips (-6.1 to -6.7 dB in the 1.5 s before) and repeat no drop (0.2 to
+    0.4); the four not in the lists follow deeper dips (-9.7 to -27.7 dB) and one repeats a drop (Skyward 0:54.48,
+    0.9). Asking for a break or a repeated section would keep those four and lose the three; the one measure that
+    separates them (a shallow dip) is fitted to seven cases. No detector change: it waits for fresh marks.
+  - The three soft marks still missed: Unanswered 1:53.02 (on the beat, but no breath before it: read as the build-up of
+    the drop after it), Unstoppable 1:23.30 (an opening, 9.1 dB under the song's bright level, never made a section),
+    Where the Sky Breaks 2:13.77 (on the beat, no bass comes in).
+  - Fresh validation needs whole songs the finder was not tuned on, marked by ear (main, soft and no drop) before its
+    output on them is looked at, other masters of a song in one group; then `drop_score.py` and `drop_rules.py` on them,
+    reported apart from these 37.
+

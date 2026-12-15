@@ -7,6 +7,9 @@
 - A main drop's ring now starts on the very frame of its impact. Before, 14 of 76 started a frame or two early or late.
 - The drop finder finds more on its own: 74 of 76 main drops with their ring (was 70), four false rings fewer, and 12 of 15 soft drops (was 2). A chorus with little bass that repeats a drop now counts as a drop; the music coming back after a break inside a drop, or lifting inside it, is a soft drop; and a drop that comes straight out of near silence at full loudness is found. A drop it is not sure of has an amber mark on the Drops timeline. Select it to see why, for example two possible starts, or main and soft are close. Listen to those first.
 - A song whose tempo drifts or changes keeps its kicks on the beat. Steady songs are unchanged.
+- Keeping the finder's drops (They're right, or Use what the finder found) no longer changes the video. Each drop keeps the start and end the finder gave it until you move it or the drop after it. Before, keeping them could end a drop 3 s later (Before We Fall at 1:28.5) or 0.75 s earlier (five drops on Unseen (Halloween Edition)). After Use what the finder found, They're right is there whenever the finder's doubts show.
+- Draft and Standard now treat every kick the same way. Whether a kick is on the beat, how heavy it is, and how the badge moves with it are decided from the kick itself, not from the video's frames. On Draft, 26 kicks moved the camera about half as much as on Standard (Aetheria at 0:14.5).
+- A moment exactly halfway between two of a video's frames now always goes on the later one. About one kick in nine, and some drops and their ends on Draft, went on the earlier one.
 
 ## 0.1.0.59
 

@@ -51,8 +51,12 @@ delete.
 - While a render runs, edit no existing shader and add no scene whose file name does not start with `_`.
 - After changing `stviz/analyze.py`: bump `_CACHE_V` in `stviz/preview.py` and `ANALYSIS_V` in `ui/src/cache.rs`, run
   `python -m stviz.analyze --selftest` and `tools\drop_score.py` with the song folders (`--songs` twice; the songs folder
-  is empty here) and frozen marks (`--labels`): it must still say 74 of 76 main drops with the ring, 3 false rings or
-  fewer, 12 of 15 soft drops, 0 pinned drops off their frame (2026-12-14, `docs/AUDIO_TIMING_PLAN.md`), or better.
+  is empty here) and frozen marks (`--labels`), with `--compare` against the last run. It scores the finder's own times
+  once ("source") and each video's frames ("60 fps"/"30 fps", the output). Source and 60 fps must still say 74 of 76
+  main drops with the ring, 3 false rings or fewer, 12 of 15 soft drops; 30 fps 73 of 76 and 4 (Above the Clouds 140.73
+  lands 103 ms late on Draft's frame grid: its only output-only miss); projection 0 off the oracle at both rates;
+  pinned 91 marks, 37 of 37 songs clean; approval 37 of 37 the same (2026-12-14, `docs/AUDIO_TIMING_REVIEW.md`), or
+  better. `tools\drop_rules.py` shows what each optional finder rule adds or takes away.
 - After changing the engine or the runner: `tests\acceptance.py` and `tests\api_test.py`.
 - The desktop app is `ui\` (Rust, eframe/egui; docs/UI_PLAN.md). `.\build.ps1 -ExeOnly` builds `WaveForm.exe` into this
   folder; `.\build.ps1` also builds the installer. `cd ui; cargo test` for its tests; `cargo test -- --ignored`
