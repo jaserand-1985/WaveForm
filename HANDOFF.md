@@ -21,6 +21,42 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
+## Cymatics, Opus 5.5's look (2026-12-15, the day's second answer; role `optin`, committed, not released)
+
+The owner asked again for "a beautiful new music visualizer style option ... that shows off all your capabilities
+and attention to detail", "something we could have never imagined could have been made", with a Standard draft of
+Deep Territory. Every look rejected so far depicted a thing, creature or place (Fountain, Dandelion, Sanctum, Pelagia
+and the rest); the one accepted, Glasswing, is light round the badge. So this is a channel look (`"disc_art":
+"emblem"`) and nothing in it is a picture of anything: it is light.
+
+- `shaders/scenes/cymatics.glsl`: the badge stands in a shallow pool of clear liquid with the cover on its floor; the
+  music drives the badge, the badge drives the liquid, and the liquid gathers the lamp's light into caustics on the
+  floor. Everything that moves is one surface's slope field (`slopes()`); its Jacobian (finite differences, a pixel
+  either way) gives the light, 1 / |det J|, three times with a slightly stronger bend for a fringe each (dispersion,
+  in the look's colours). Caustics only move light about, so the frame's average hardly changes: no flashes.
+  - Equalizer: a mound round the badge, each direction as high as its band (15 bands joined by a B-spline, Default
+    v3's way, bass at the top); its fold is a bright line as far out as the band is loud.
+  - Rings: each direction carries its band out from the moment it left (`clock_age`); the bass sends long rings, the
+    mids short ones. Soft: no bright ring on every kick outside a drop (the owner's ring rule).
+  - Figure: standing N-fold waves (Faraday waves), N = 5..8 from the seed. The second half of the song has N + 2
+    (wrapped into 5..8), faded over between 0.55 and 0.65 of the song, so a later drop draws a figure of its own
+    (Deep Territory at seed 0.37: 6-fold, then 8-fold).
+  - Drop: the drop's ring (`hit_rings`) is one great ring of liquid; the figure crystallises behind it.
+  - Clock: a floating drop at 0.93 of the dial, once round from the top; its lens gives a bright point and a ring of
+    shadow, and it draws a Kelvin wake (two arms at 19.5 degrees).
+  - The cover keeps its own colours under the lamp (only the gathered light carries the look's); a pale cover is
+    held lower, or the pool turns to haze.
+  - Its own clock (`[0.12, 0.30, 0.80]`): caustics amplify every change in the waves, and at the musical clock's pace
+    a drop's lattice boiled. At 0.8 of real time it evolves.
+- Checks: `qa` Deep Territory: flash 1.0, over, dark and fog 0, jump 1.0, drop/x 1.33; Break The Sky: flash 1.0,
+  jump 1.7, drop/x 1.32; Above the Clouds: flash 1.0, drop/x 1.24. 16.5 ms a frame at 1440p with 4 samples.
+  `check_scenes()` []; `tests\acceptance.py` ALL PASSED. Stills at seeds 0.1, 0.37, 0.6 and 0.9 (5- to 8-fold) and on
+  the covers of Gold to Silver, Above the Clouds and Velvet Eclipse.
+- Not in the terminal runner's menu (it prints the four Defaults by hand); `--look cymatics` and the app find it.
+- Draft for the owner: Deep Territory, Standard, the channel badge, seed 0.37. **Waiting for their verdict.**
+- Stills and scripts (git-ignored): `previews\cymatics_dev\` (`see.py`: stills with a badge; `covers.py`;
+  `standard.py`: the draft).
+
 ## Dandelion, Opus 5.5's look (2026-12-15): rejected
 
 A dandelion clock of light round the cover: every seed a band on a spring, seeds let go and fly, a drop's gust
