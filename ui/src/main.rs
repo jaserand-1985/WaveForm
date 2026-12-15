@@ -1345,8 +1345,8 @@ mod screen {
                 visual("emblem", "Emblem", "default"),
                 visual("default_v2", "Default v2", "channel"),
                 visual("default_v3", "Default v3", "channel"),
-                visual("default_v4", "Glasswing", "channel"),
                 visual("ocean", "Ocean", "world"),
+                visual("default_v4", "Glasswing", "pick"),
             ],
             default: "emblem".into(),
             quality: "high".into(),
@@ -1421,23 +1421,29 @@ mod screen {
         }
     }
 
+    /// Glasswing is a look of its own, under Pick, not a version of Default (the owner, 2026-12-15); Default's versions
+    /// fit one row in the gallery and in Settings.
     #[test]
-    fn glasswing_fits_the_gallery_and_settings() {
+    fn glasswing_is_under_pick_not_default() {
         let mut s = Screen::sized(app(), Vec2::new(1180.0, 760.0));
+        s.click("Pick");
+        s.settle();
+        assert!(s.find("Glasswing (new)").is_some(), "Glasswing is under Pick");
         s.click("Default");
         s.settle();
-        assert_eq!(s.rect("Emblem (default)").top(), s.rect("Glasswing").top());
-        s.click("Glasswing");
-        assert_eq!(s.app.get_str(&["look", "default"], ""), "default_v4");
+        assert_eq!(s.rect("Emblem (default)").top(), s.rect("Default v3").top());
+        assert!(!s.named.iter().any(|(n, ..)| n.starts_with("Glasswing")), "Glasswing is not a version of Default");
+        s.click("Default v3");
+        assert_eq!(s.app.get_str(&["look", "default"], ""), "default_v3");
 
         s.app.settings_open = true;
         s.settle();
         // Settings is drawn last, above the gallery, which also has a tile named Emblem.
-        let tile = |name: &str| s.named.iter().rev().find(|(n, role, _)| n == name && *role == Role::RadioButton).expect("settings tile").2;
-        let first = tile("Emblem");
-        let last = tile("Glasswing");
+        let tile = |name: &str| s.named.iter().rev().find(|(n, role, _)| n == name && *role == Role::RadioButton).map(|t| t.2);
+        let (first, last) = (tile("Emblem").expect("settings tile"), tile("Default v3").expect("settings tile"));
         assert_eq!(first.top(), last.top());
-        assert!(last.right() < (first.left() + s.rect("Close").right()) / 2.0, "Glasswing overlaps the other settings column");
+        assert!(last.right() < (first.left() + s.rect("Close").right()) / 2.0, "Default's versions overlap the other settings column");
+        assert!(tile("Glasswing").is_none(), "Settings offers only Default's versions");
     }
 
     /// The song's own reactions in its Colors sheet: a slider takes a click where it is drawn and the song has its own

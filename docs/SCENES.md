@@ -24,7 +24,7 @@ and helper (`pal`, `palc`, `spec`, `specAt`, `wave`, `fbm`, `fbm3`, `tnoise`, `c
 |---|---|
 | `title` | Display name. |
 | `family` | `spectrum`, `space`, `nature`, `geometry`, `fluid`, `abstract`. The picker avoids pairing main and drop scenes of the same family. |
-| `roles` | `["main"]`, `["drop"]` or both. Drop scenes must read as *more* than a main scene. A new world starts as `["pick"]`: it is in the app's Pick gallery and can be asked for by name, but "Fits each song" never chooses it until the owner says it may and it becomes `["main"]`. Others: `test` (in testing: not in the app at all, not even Pick, and not rendered; `python -m stviz.preview` still draws it), `optin` (the channel looks), `legacy` (retired, shown last), `circle` (ring styles). |
+| `roles` | `["main"]`, `["drop"]` or both. Drop scenes must read as *more* than a main scene. A new world starts as `["pick"]`: it is in the app's Pick gallery and can be asked for by name, but "Fits each song" never chooses it until the owner says it may and it becomes `["main"]`. Others: `test` (in testing: not in the app at all, not even Pick, and not rendered; `python -m stviz.preview` still draws it), `optin` (Default's versions: Emblem, Default v2, Default v3; a look of the badge's own that is not one of them, such as Glasswing or Cymatics, is `pick`), `legacy` (retired, shown last), `circle` (ring styles). |
 | `energy` | 1 calm, 2 medium, 3 intense. A drop scene is never calmer than its main scene. |
 | `feedback` | `true` if the scene reads `u_prev`. It is then rendered with 1 sub-sample and keeps state. |
 | `demo_palette` | Palette the contact sheet uses for this scene. |

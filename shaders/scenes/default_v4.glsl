@@ -1,5 +1,5 @@
 /* meta
-{"title": "Glasswing", "family": "channel", "roles": ["optin"], "energy": 2, "mood": [0.5, 0.5], "demo_palette": "static",
+{"title": "Glasswing", "family": "channel", "roles": ["pick"], "energy": 2, "mood": [0.5, 0.5], "demo_palette": "static",
  "disc_art": "emblem", "disc_light": true, "disc": [0.0, 0.0, 0.38], "rings": ["none"], "hit_soft": 0.38, "ring_soft": 0.60, "kick_light": 1.0,
  "ring_fx": {"shade": 0.0, "rays": 0.0, "dust": 0.0, "shock": 0.32, "rim": 0.0}, "clock": [0.094, 0.201, 1.0],
  "post": {"bloom": 0.67, "threshold": 0.82, "vignette": 0.46, "grain": 0.63, "ca": 0.56, "punch": 0.55}}

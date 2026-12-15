@@ -41,19 +41,18 @@
 the middle (WaveForm's, or your own logo), the spectrum round it, the cover behind. **Pick** puts one look of your
 choice on every song you add. Each look shows on your own song before you render it.
 
-**Glasswing** (the fourth Default look) lights the badge with the music. Curved glass fins bend on the beat, with bass at the top
+**Glasswing**, under **Pick**, lights the badge with the music. Curved glass fins bend on the beat, with bass at the top
 and treble at the bottom. On drops, wings unfold on both sides. Each note travels out to the tips, trailing
-sparks. A small bead of light circles the badge once per song. Choose it under **Pick** for one batch or
-under **Default** to keep using it.
+sparks. A small bead of light circles the badge once per song.
 
-**Cymatics** (the fifth Default look) stands the badge in a pool of clear water with the song's cover on its floor.
+**Cymatics**, under **Pick**, stands the badge in a pool of clear water with the song's cover on its floor.
 Every kick strikes the water; bass sends long waves and treble short ones, each travelling out at its own speed until
 it leaves the picture. On drops a ring of waves races out and the water rings in a star-shaped pattern. Light through
 the waves draws bright lines on the floor, and a small warm light under the water circles the badge once per song.
 
 If your logo has an equalizer printed above and below its name, a song's **Colors** sheet has **Play its
-equalizer** beside its badge: its bars then light up with that song's music in every Default look. It is off until
-you switch it on for a song, and it only shows for such a logo.
+equalizer** beside its badge: its bars then light up with that song's music in the Default looks, Glasswing and
+Cymatics. It is off until you switch it on for a song, and it only shows for such a logo.
 
 **Colors…**, beside Drops and Lyrics in the Look column, gives a song its own colors, in every look it is made with.
 Start from the cover's colors, WaveForm's own or one of 16 palettes; turn them round the color wheel or make them

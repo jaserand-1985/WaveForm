@@ -60,7 +60,7 @@ polarising filters.
 - Stills and scripts (git-ignored): `previews\tension_dev\` (`see.py`, `covers.py`, `high.py`, the earlier versions as
   `tension_v*.glsl`).
 
-## Cymatics, Opus 5.5's look (2026-12-15, the day's second answer; role `optin`; accepted, released in 0.1.0.61)
+## Cymatics, Opus 5.5's look (2026-12-15, the day's second answer; accepted, released in 0.1.0.61; role `pick` since)
 
 The owner asked again for "a beautiful new music visualizer style option ... that shows off all your capabilities
 and attention to detail", "something we could have never imagined could have been made", with a Standard draft of
@@ -181,8 +181,9 @@ and the rest); the one accepted, Glasswing, is light round the badge. So this is
   ring 0.9 to 1.25 (it is what moves the outro's bells). Motion: intro 5.1 to 4.3, outro 4.0, 3.4, 2.4 to 3.7, 3.3,
   2.2, groove 8.8 to 8.4, drop 11.6 to 11.5.
 - Draft 6: Deep Territory, High, the equalizer playing, seed 0.37. The owner: "looks good release it". Accepted and
-  released in 0.1.0.61, role `optin` as Glasswing: a Default look under Default and Pick, which Fits each song never
-  chooses. In the app's Default row it sorts by id, so it shows second, after Emblem.
+  released in 0.1.0.61 as a Default look (role `optin`). The same day the owner: "Glasswing and Cymatics need to be
+  groups with the non default styles not default styles": both are role `pick` now, under Pick only, and Fits each
+  song never chooses them.
 - Stills and scripts (git-ignored): `previews\cymatics_dev\` (`see.py`: stills with a badge, `EQ=1` plays its
   equalizer; `covers.py`; `standard.py`, `high.py`: the drafts; `cymatics_round1.glsl` to `cymatics_round6.glsl`: the earlier drafts' shaders; `motion.py`: how much a look moves).
 
@@ -268,9 +269,10 @@ sessions: `%USERPROFILE%\.codex\sessions\2026\12\14`).
   `lib/common.glsl`; Emblem, Default v2 and v3 play it too (`disc_meter`); off, Glasswing lights every badge its own way
   (mode 1).
 
-- `shaders/scenes/default_v4.glsl`, role `optin` (`d4`; Look, Default or Pick): fins of curved glass round the badge
-  (the live spectrum, bass at the top), two wings of light that carry the last two seconds of sound outward and unfold
-  on a drop, and a bead of light round the badge as the song's clock. Round 1 (08d721d), the owner: "looks good."
+- `shaders/scenes/default_v4.glsl`, role `pick` (Look, Pick; a Default version until 2026-12-15): fins of curved
+  glass round the badge (the live spectrum, bass at the top), two wings of light that carry the last two seconds of
+  sound outward and unfold on a drop, and a bead of light round the badge as the song's clock. Round 1 (08d721d), the
+  owner: "looks good."
 - Round 2, the owner: the badge and its bars "uncanny like a screenshot, but moving"; the wing trails' "physics don't
   flow correctly"; the tracker's lens flare "a little much"; "let's make it look more alive". Codex: the badge is lit
   by the music (meta `"disc_light"`: the scene writes a light map in the pixels behind the disc and `composite.glsl`
@@ -730,10 +732,10 @@ reads the shaders and every scene's meta again for each song). A render that is 
 
 - **One world per song, built round the album cover.** A scene is one file, `shaders/scenes/<id>.glsl`, with its
   settings as JSON in a leading `/* meta {...} */`. Roles: `main` (picked for songs by mood), `drop`, `circle` (the
-  ring styles, `circle_*.glsl`), `optin` (the channel looks: `emblem` = "default", `default_v2`, `default_v3`;
-  their badge is WaveForm's `assets/badge.png` or the picture chosen in Settings (`[look] badge`); the owner's channel
-  badge is not in the repository: it is in the git-ignored `private\statictrapeze-badge.png`, for them to choose;
-  only when asked for), `legacy` (retired, kept, only by name: `ridgeline`). A name starting with `_` is hidden.
+  ring styles, `circle_*.glsl`), `optin` (Default's versions: `emblem` = "default", `default_v2`, `default_v3`;
+  their badge is WaveForm's `assets/badge.png` or the picture chosen in Settings (`[look] badge`); only when asked
+  for), `pick` (by hand only: new worlds, and looks of the badge's own such as Glasswing and Cymatics), `legacy`
+  (retired, kept, only by name: `ridgeline`). A name starting with `_` is hidden.
 - **Analysis** (`stviz/analyze.py`): per-frame levels, the spectrum history, the drum hits for the picture
   (`_hits`), the drops (`_drops_from`, on the beat grid; main ones get the ring, soft ones the flash only). All 38
   songs' drops are pinned in `config.toml [drops]` from the owner's ear; that list is also the answer key for the

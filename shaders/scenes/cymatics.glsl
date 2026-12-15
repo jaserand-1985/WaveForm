@@ -1,5 +1,5 @@
 /* meta
-{"title": "Cymatics", "family": "channel", "roles": ["optin"], "energy": 2, "mood": [0.5, 0.5], "demo_palette": "static",
+{"title": "Cymatics", "family": "channel", "roles": ["pick"], "energy": 2, "mood": [0.5, 0.5], "demo_palette": "static",
  "disc_art": "emblem", "disc_light": true, "disc": [0.0, 0.0, 0.38], "rings": ["none"], "hit_soft": 0.5, "ring_soft": 0.7,
  "kick_light": 1.0, "ring_fx": {"shade": 0.0, "rays": 0.0, "dust": 0.0, "shock": 0.0, "rim": 0.0}, "ring_hold": 6.5,
  "post": {"bloom": 0.75, "threshold": 0.8, "vignette": 0.5}}

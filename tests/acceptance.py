@@ -739,7 +739,9 @@ def test_channel_look():
     c, man = cfg(), gl.manifest()
     assert man["emblem"]["roles"] == ["optin"] and man["emblem"].get("disc_art") == "emblem", man.get("emblem")
     v4 = man["default_v4"]
-    assert v4["roles"] == ["optin"] and v4["disc_art"] == "emblem" and v4["rings"] == ["none"], v4
+    # Glasswing and Cymatics are looks of their own, under Pick, not versions of Default (the owner, 2026-12-15)
+    assert v4["roles"] == ["pick"] and man["cymatics"]["roles"] == ["pick"], (v4, man["cymatics"])
+    assert v4["disc_art"] == "emblem" and v4["rings"] == ["none"], v4
     assert v4["title"] == "Glasswing", v4["title"]                    # its name; its id stays default_v4
     for name in ("d4", "v4", "default4", "Default v4", "default_v4", "Glasswing", "glasswing"):
         assert L.resolve(name, c) == "default_v4", name
@@ -757,7 +759,7 @@ def test_channel_look():
 
     rng = random.Random(3)
     picks = {L.choose("x", True, c, {}, rng, mood=(rng.random(), rng.random())).main for _ in range(300)}
-    assert not {"emblem", "default_v4"} & picks and len(picks) >= 8, f"the channel look is never picked by itself: {picks}"
+    assert not {"emblem", "default_v4", "cymatics"} & picks and len(picks) >= 8, f"the channel look is never picked by itself: {picks}"
     pinned = next(iter(c["look"].get("pin", {})), "x")                 # asking beats a pin
     lk = L.choose(pinned, True, c, {}, rng, want="emblem")
     assert (lk.main, lk.circle, lk.palette) == ("emblem", "circle_none", c["look"].get("emblem_colors", "cover")), lk
