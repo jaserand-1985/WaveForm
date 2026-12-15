@@ -316,6 +316,8 @@ impl App {
                 self.drops.error = None;
                 if let Some(tl) = self.drops.timeline.as_mut() {
                     tl.pinned = answer.get("pinned").and_then(Value::as_array).cloned();
+                    // The finder's drops the list now keeps as found, as the engine saved them (none: every drop is the owner's).
+                    tl.kept = answer.get("kept").and_then(|v| serde_json::from_value(v.clone()).ok());
                     tl.source = answer.get("source").and_then(Value::as_str).map(str::to_string);
                     // "Forget my list": show what is in force now, and keep the forgotten list one Ctrl+Z away.
                     if tl.source.as_deref() != Some("app") && self.drops.dirty.is_none() {
@@ -1447,6 +1449,15 @@ mod tests {
         sheet.click(&mut app, "They're right");
         assert!(!app.drops.finder && app.drops.doubt_of(&app.drops.marks[0]).is_none());
         assert_eq!(app.drops.request().1.len(), 3);
+        // The engine's answer to a save says which drops it keeps as found: reopened from it, the same ticks.
+        let (list, kept) = app.drops.request();
+        app.drops_saved("A".into(), Ok(json!({"pinned": list, "kept": kept, "source": "app"})));
+        let tl = app.drops.timeline.clone().unwrap();
+        assert_eq!(tl.kept.as_ref().map(Vec::len), Some(3));
+        app.drops.set_timeline(tl);
+        assert_eq!(ticks(&app), all);
+        app.drops_saved("A".into(), Ok(json!({"pinned": app.drops.request().0, "kept": null, "source": "app"})));
+        assert!(app.drops.timeline.as_ref().unwrap().kept.is_none(), "a list saved with none kept");
         // A drop placed by hand at the finder's millisecond (83.183, Alt: exactly there) is the owner's: no ticks.
         app.drops.marks.remove(1);
         app.drops.add_at(83.183, true);
