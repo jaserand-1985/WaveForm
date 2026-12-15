@@ -374,7 +374,8 @@ def pictures(song: Song, a, h: int, *worlds, memo: dict | None = None):
     if meta.get("disc_art") == "emblem":                  # the channel look: the cover as backdrop, the emblem in the disc
         own = getattr(a, "tuning", None)
         name, cols = _pal_hex(song, worlds[0], a) if cover.recolored(own) else ("cover" if a.palette == "cover" else "emblem", None)
-        return cover.dress(song.art, meta, name, cover_px(h, *worlds), cols, tuned=cover.recolored(own), disc=(own or {}).get("badge"), memo=memo)
+        return cover.dress(song.art, meta, name, cover_px(h, *worlds), cols, tuned=cover.recolored(own), disc=(own or {}).get("badge"), memo=memo,
+                           equalizer=bool((own or {}).get("equalizer")))
     return cover.dress(song.art, meta, "cover", cover_px(h, *worlds), memo=memo)   # the cover's square enlarged, the cover in the disc
 
 

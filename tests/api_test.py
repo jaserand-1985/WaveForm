@@ -36,6 +36,8 @@ print("info: exit", code, "| api", i["api"], "| songs", len(i["songs"]), "| done
       "| quality", i["quality"], "| settings", i["settings"], "| problems", i["problems"])
 assert code == 0 and len(out) == 1 and i["songs"] and not i["problems"], err
 assert all(s["seconds"] > 0 for s in i["songs"]) and set(i["estimate"]) == set(i["qualities"]), i["estimate"]
+# A logo with an equalizer printed round its name can play it, song by song (the Colors sheet): WaveForm's badge has none.
+assert i["badge_has_equalizer"] is False, i["badge_has_equalizer"]
 code, out, err = call("render", {"songs": ["No Such Song"]})
 print("bad job: exit", code, out)
 assert code == 2 and out[0]["event"] == "error"
@@ -205,6 +207,13 @@ if True:
     assert code == 0 and out[0]["colors"] == {"from": "ember", "hue": 30.0, "vivid": 1.2, "stops": [None, None, "#ff0000", None, None]}, (out, err[-800:])
     call("settings", {"react": {"camera": 0.9}})
     assert json.loads(USER.read_text(encoding="utf-8"))["colors"][title]["from"] == "ember", "settings dropped the songs' own colours"
+    # The badge's equalizer is the song's own choice in the same table (off unless chosen; true or false).
+    code, out, err = call("colors", {"song": title, "set": {**own, "equalizer": True}})
+    assert code == 0 and out[0]["colors"]["equalizer"] is True, (out, err[-800:])
+    code, out, _ = call("colors", {"song": title, "set": {**own, "equalizer": "on"}})
+    assert code == 2, out
+    code, out, err = call("colors", {"song": title, "set": own})
+    assert code == 0 and "equalizer" not in out[0]["colors"], out
     code, out, _ = call("info")
     assert next(s for s in out[0]["songs"] if s["title"] == title)["colors"]["hue"] == 30.0, out[0]["songs"]
     with tempfile.TemporaryDirectory() as d:

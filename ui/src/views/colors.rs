@@ -464,6 +464,15 @@ impl App {
         };
         let mut picked: Option<Option<String>> = None;
         let mut choose_file = false;
+        // A logo with an equalizer printed above and below its name (Settings' logo, as the engine read it, or a picture
+        // chosen for this song) can have its bars play this song's music. Off unless turned on here: the layout is one
+        // badge's (the StaticTrapeze badge), and the engine plays it only for a badge that has the bars.
+        let bars = match badge.as_deref() {
+            None => info.badge_has_equalizer,
+            Some("cover") | Some("waveform") => false,
+            Some(_) => true,
+        };
+        let mut equalizer = self.colors.own.equalizer;
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("colors-badge").selected_text(&shown).width(200.0).show_ui(ui, |ui| {
                 let settings = self.get_str(&["look", "badge"], "");
@@ -482,7 +491,17 @@ impl App {
                     choose_file = true;
                 }
             });
+            if bars {
+                ui.add_space(12.0);
+                views::toggle(ui, &mut equalizer, "Play its equalizer")
+                    .on_hover_text("The bars printed above and below the logo's name light up with this song's music, in Emblem, Default v2, Default v3 and Glasswing");
+                ui.label(RichText::new(if equalizer { "Its bars play the music" } else { "Play its equalizer" }).color(TEXT));
+            }
         });
+        if equalizer != self.colors.own.equalizer {
+            self.colors.own.equalizer = equalizer;
+            self.colors.changed();
+        }
         if choose_file
             && let Some(file) = views::dialog(window).set_title("The picture in the middle").add_filter("Pictures", &["png", "jpg", "jpeg", "webp", "bmp"]).pick_file()
         {
@@ -592,6 +611,7 @@ mod tests {
             vivid: 1.4,
             stops: [Some("#ffffff".into()), None, None, None, None],
             badge: Some("cover".into()),
+            equalizer: false,
             react: [Some(0.5), None, Some(0.0)],
         };
         for _ in 0..3 {

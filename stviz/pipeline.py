@@ -112,7 +112,8 @@ def _render(song: Path, out: Path, cfg: dict, f: Features, look, progress, gpu) 
         name, colors = cover.look_colors(art, look.palette, own)
         shown = colors if cover.recolored(own) or name in ("cover", "emblem") else None    # a named palette's backdrop: as before
         back, disc = cover.dress(art, a.meta, name, cover_px(h, a, b), shown, str(cfg["look"].get("badge") or ""),
-                                 tuned=cover.recolored(own), disc=(own or {}).get("badge"))
+                                 tuned=cover.recolored(own), disc=(own or {}).get("badge"),
+                                 equalizer=bool((own or {}).get("equalizer")))
         eng.set_art(back)                                      # the cover's square, enlarged with firm edges (the channel look: its backdrop)
         eng.set_cover(disc)                                    # the cover in the disc (the channel look: the emblem)
         if mode != "off":

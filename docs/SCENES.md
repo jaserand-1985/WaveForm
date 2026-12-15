@@ -32,6 +32,7 @@ and helper (`pal`, `palc`, `spec`, `specAt`, `wave`, `fbm`, `fbm3`, `tnoise`, `c
 | `mood` | `[energy, brightness]`, 0..1: where the picker places the scene (`docs/ART_DIRECTION.md` section 6). |
 | `disc`, `rings`, `ring_fx` | The album cover's disc and the ring around it: section 1b. |
 | `disc_light` | A channel scene can light its badge by writing RGB gain behind it (Glasswing, `default_v4`, section 1b). Off by default. |
+| `disc_meter` | A channel scene can play the badge's own equalizer (section 1b, "Lighting a badge"), and nothing else of the light: Emblem, Default v2 and v3. Off by default. |
 | `clock` | `[a, b, c]`: the look runs a clock of its own, `u_clock` (`gl.clock`). Its pace against real time is `a + b` x the musical clock's pace while the song is not in a drop (the musical clock, `u_flow`, runs 0.4 in a calm passage and 1.6 in the hardest), and `c` inside a drop, easing from one to the other as the drop comes and goes. For things that should drift while the music is calm and race in a drop. Only `default_v4` (`[0.094, 0.201, 1.0]`: its wings move a fifth as fast in a calm passage as in a drop; the owner: "the slow wing flow in calm parts like v1 does"). Without it `u_clock` is `u_flow`. |
 | `soft_rise` | Seconds over which a soft drop (a drop with no ring) comes in: the world's drop light (`u_drop`, `u_impact`, `u_big`) and the engine's flash, bloom, colour fringe and drop zoom swell in over that long, and a build-up lets go over it, where a drop lands in one frame (`gl.Engine.frame`). Main drops are untouched. Only `nebula` (0.175): the owner, of its soft drop's flash, "should be more soft/gradual", "only for nebula"; from drafts, 0.35 "too soft" (no flash left at all) "and a tiny bit more brightness", 0.1 "too quick". The fade is a main drop's, timed from the drop's start, so a longer rise also means a lower, shorter peak. |
 | `post` | Overrides for `gl.POST`: `bloom`, `threshold`, `exposure`, `vignette`, `ca`, `grain`, `sat`, `contrast`, `punch` (the house zoom-in on each kick, times this; `0` in a world whose camera flies, such as `cubes`, where it reads as the camera jolting forward on the beat; a drop's zoom stays unless `punch_impact` is `0` too, as in `singularity`, where any whole-scene zoom reads as camera shake). |
@@ -91,6 +92,12 @@ to 18 rows or to the badge's own ring. The rails, the pitch and the plate's outl
 `M_` constants). `tests\acceptance.py` (5b) measures the fill on a dark badge: every column lit from the
 bottom up, and no light outside the lit LEDs but their small glow. With an album cover, no badge or no
 ring layer the mode is 0. Draw the usual dark disc there.
+Mode 2 is played only for a song whose own colours have it played (`user.json [colors]` "equalizer", the Colors
+sheet's "Play its equalizer"; off unless chosen, since the layout is one badge's), and then in every Default look: `meter`, its `M_` constants and
+helpers are in `lib/common.glsl`. Glasswing passes its own radial light as the gain; a scene with `"disc_meter": true`
+(Emblem, Default v2, v3) returns `vec4(meter(d / R, 1.0), 1.0)` under the disc when `u_badge_light` is 2 and draws as
+before otherwise. With the switch off Glasswing is mode 1 for every badge. `tests\acceptance.py` (5b) checks the switch
+and measures the fill in all four.
 
 Look-dev (`$env:PYTHONPATH = (Get-Location).Path` first). Every command shows world + ring +
 cover, colours from the song's cover:

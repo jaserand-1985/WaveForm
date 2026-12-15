@@ -1,6 +1,6 @@
 /* meta
 {"title": "Default v3", "family": "channel", "roles": ["optin"], "energy": 2, "mood": [0.5, 0.5], "demo_palette": "static",
- "disc_art": "emblem", "disc": [0.0, 0.0, 0.38], "rings": ["none"], "hit_soft": 0.75, "kick_light": 1.0,
+ "disc_art": "emblem", "disc_meter": true, "disc": [0.0, 0.0, 0.38], "rings": ["none"], "hit_soft": 0.75, "kick_light": 1.0,
  "ring_fx": {"shade": 0.0, "rays": 0.0, "dust": 0.0, "shock": 0.28, "rim": 0.0},
  "post": {"bloom": 0.72, "threshold": 0.85, "vignette": 0.65}}
 */
@@ -94,6 +94,7 @@ vec4 back(vec2 p, float lod){
 vec4 scene(vec2 p, vec2 uv){
     vec2 d = p - u_disc.xy;
     float r = length(d), R = u_disc.z, k = ring_k(), asp = u_res.x / u_res.y;
+    if(u_badge_light == 2 && r < R - 4.0 / u_res.y) return vec4(meter(d / R, 1.0), 1.0);   // the badge's own equalizer (common.glsl)
     float open = sat(0.20 + 0.80 * u_energy + 0.30 * u_drop);
 
     // ---- the backdrop: the cover, a little soft and dim, as in Default and Default v2. Loud passages open it up.

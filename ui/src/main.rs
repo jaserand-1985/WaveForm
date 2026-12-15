@@ -1486,6 +1486,36 @@ mod screen {
         assert!(s.clashes.is_empty(), "{:?}", s.clashes);
     }
 
+    /// The equalizer switch in a song's Colors sheet, beside the choice of its badge: only for a logo with one printed
+    /// round its name (Settings' logo as the engine read it, or a picture chosen for the song), never for its cover or
+    /// WaveForm's badge, off until it is switched on, the song's own, and inside the smallest window.
+    #[test]
+    fn the_badge_equalizer_switch_is_the_songs_own_and_only_for_such_a_logo() {
+        let size = Vec2::new(1180.0, 760.0); // the smallest window
+        let mut s = Screen::sized(app(), size);
+        s.app.open_colors();
+        s.settle();
+        let shown = |s: &Screen| s.named.iter().any(|(n, _, _)| n == "Play its equalizer");
+        assert!(!shown(&s), "WaveForm's badge has no equalizer to play");
+        s.app.info.as_mut().unwrap().badge_has_equalizer = true;
+        s.settle();
+        assert!(shown(&s), "Settings' logo has one");
+        let r = s.rect("Play its equalizer");
+        assert!(r.bottom() <= size.y - 16.0 && r.right() <= size.x - 16.0, "the switch at {r:?} is cut off in a {size:?} window");
+        assert!(!s.app.colors.own.equalizer && s.app.colors.own.to_value().is_none(), "off until it is chosen");
+        s.click("Play its equalizer");
+        assert!(s.app.colors.own.equalizer);
+        assert_eq!(s.app.colors.own.to_value(), Some(serde_json::json!({"equalizer": true})), "saved with the song's colours");
+        assert!(!s.app.colors.own.recolors(), "it changes no colour");
+        s.click("Play its equalizer");
+        assert!(!s.app.colors.own.equalizer);
+        for (badge, has) in [(Some("cover"), false), (Some("waveform"), false), (Some("C:\\logos\\mine.png"), true)] {
+            s.app.colors.own.badge = badge.map(str::to_string);
+            s.settle();
+            assert_eq!(shown(&s), has, "{badge:?}");
+        }
+    }
+
     /// Settings' sliders take a click where they are drawn, and a double-click puts one back at 100 %.
     #[test]
     fn the_settings_sliders_take_a_click() {

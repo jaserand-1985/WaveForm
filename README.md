@@ -46,6 +46,10 @@ and treble at the bottom. On drops, wings unfold on both sides. Each note travel
 sparks. A small bead of light circles the badge once per song. Choose it under **Pick** for one batch or
 under **Default** to keep using it.
 
+If your logo has an equalizer printed above and below its name, a song's **Colors** sheet has **Play its
+equalizer** beside its badge: its bars then light up with that song's music in every Default look. It is off until
+you switch it on for a song, and it only shows for such a logo.
+
 **Colors…**, beside Drops and Lyrics in the Look column, gives a song its own colors, in every look it is made with.
 Start from the cover's colors, WaveForm's own or one of 16 palettes; turn them round the color wheel or make them
 more or less vivid (how light each one is stays as the looks were made for); or pick any of the five by hand. The

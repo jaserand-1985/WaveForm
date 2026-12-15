@@ -25,6 +25,9 @@ pub struct Info {
     pub problems: Vec<String>,
     /// Free bytes on the videos folder's drive (0: not known).
     pub free_bytes: f64,
+    /// Settings' badge has an equalizer printed above and below its name (the engine's cover.has_equalizer): a song's
+    /// Colors sheet then offers to play it. False from an engine before 0.1.0.60.
+    pub badge_has_equalizer: bool,
 }
 
 #[derive(Deserialize, Default, Clone)]

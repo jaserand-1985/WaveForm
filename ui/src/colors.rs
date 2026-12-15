@@ -32,13 +32,16 @@ pub struct Own {
     /// What the Default looks have in their middle for this song, in place of Settings' badge: "cover", "waveform" or a
     /// picture's path. None: Settings'.
     pub badge: Option<String>,
+    /// The badge's printed equalizer plays this song's music in the Default looks (only a badge with the bars: the
+    /// engine's cover.has_equalizer). Off unless turned on here: the layout is one badge's.
+    pub equalizer: bool,
     /// How this song's picture reacts, in REACTIONS' order, 0..2 each, in place of Settings'. None: Settings'.
     pub react: [Option<f64>; 3],
 }
 
 impl Default for Own {
     fn default() -> Own {
-        Own { from: None, hue: 0.0, vivid: 1.0, stops: Default::default(), badge: None, react: [None; 3] }
+        Own { from: None, hue: 0.0, vivid: 1.0, stops: Default::default(), badge: None, equalizer: false, react: [None; 3] }
     }
 }
 
@@ -51,6 +54,7 @@ impl Own {
         own.hue = map.get("hue").and_then(Value::as_f64).unwrap_or(0.0).clamp(-180.0, 180.0);
         own.vivid = map.get("vivid").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.0, 2.0);
         own.badge = map.get("badge").and_then(Value::as_str).map(str::trim).filter(|b| !b.is_empty()).map(str::to_string);
+        own.equalizer = map.get("equalizer").and_then(Value::as_bool).unwrap_or(false);
         if let Some(list) = map.get("stops").and_then(Value::as_array) {
             for (slot, v) in own.stops.iter_mut().zip(list) {
                 *slot = v.as_str().filter(|s| parse_hex(s).is_some()).map(str::to_lowercase);
@@ -64,9 +68,9 @@ impl Own {
         own
     }
 
-    /// The song has colours of its own (or its own badge): not only its own reactions.
+    /// The song has colours of its own (or its own badge): not only its own reactions or its badge's equalizer.
     pub fn recolors(&self) -> bool {
-        Own { react: [None; 3], ..self.clone() } != Own::default()
+        Own { react: [None; 3], equalizer: false, ..self.clone() } != Own::default()
     }
 
     /// As the engine keeps it (what `tuning` gives back): only what changes something, None when nothing does.
@@ -88,6 +92,9 @@ impl Own {
         }
         if let Some(badge) = &self.badge {
             map.insert("badge".into(), json!(badge));
+        }
+        if self.equalizer {
+            map.insert("equalizer".into(), json!(true));
         }
         let react: Map<String, Value> = REACTIONS.iter().zip(self.react).filter_map(|((key, ..), v)| Some((key.to_string(), json!(round2(v?))))).collect();
         if !react.is_empty() {

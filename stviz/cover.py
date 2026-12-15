@@ -276,6 +276,15 @@ def _settings_badge() -> str:
         return ""
 
 
+def has_equalizer(badge: str | None = None) -> bool:
+    """The badge (a picture's path; "" WaveForm's; None Settings') has an equalizer printed above and below its
+    wordmark (_stacked_bars: the StaticTrapeze badge), so a song's Colors sheet can offer to play it."""
+    try:
+        return _stacked_bars(emblem(badge))
+    except (OSError, ValueError):
+        return False
+
+
 def emblem_palette() -> list[str]:
     """The channel's own five colours, at the house lightness and chroma like every palette: the
     emblem's violet as the primary, its cyan as the bright second and the hot accent, over its
@@ -415,7 +424,7 @@ def _meter_colors(mark: Image.Image) -> tuple:
 
 
 def dress(art: Image.Image, meta: dict, palette_name: str, px: int, pal_colors: list[str] | None = None, badge: str | None = None,
-          tuned: bool = False, disc: str | None = None, memo: dict | None = None):
+          tuned: bool = False, disc: str | None = None, memo: dict | None = None, equalizer: bool = False):
     """What a world gets of a song's cover: (the picture behind u_art, the disc's sprite `px` across).
     Every world but one: the cover's square, enlarged, and the cover in the disc. The channel look
     (meta "disc_art": "emblem"): the cover as backdrop() and the emblem in the disc, in the cover's
@@ -424,6 +433,11 @@ def dress(art: Image.Image, meta: dict, palette_name: str, px: int, pal_colors: 
     tuned: pal_colors are the song's own colours (look_colors()): the emblem takes them, whatever their source.
     disc: the song's own choice for the middle of the channel look (its tuning's "badge"): "cover" its cover, as it is;
     "waveform" WaveForm's badge; else a picture's path, in place of Settings' badge. None: Settings'.
+    equalizer: the badge's printed equalizer plays the music: the song's own choice (its tuning's "equalizer", the Colors
+    sheet; off unless chosen there: WaveForm is not only the owner's, and another badge with bars above and below its
+    name must not get the StaticTrapeze layout). With it, a look whose meta has "disc_light" (Glasswing) or "disc_meter" (the other Default looks) gets
+    the sprite's badge_light 2 for a badge with the printed bars (_stacked_bars), and its scene draws the meter (common.glsl)
+    under the disc; without it, or for another badge, Glasswing lights the badge its own way (1) and the others not at all.
     memo: a dict kept with this cover (art) by a caller that dresses several looks of one song (stviz.preview: the app's
     pictures): each picture is made once and handed out again, the same object, while the arguments that made it are the
     same. The backdrop and the recoloured badge take a second or more each. It keeps the MEMO_SIZE used last: each
@@ -456,17 +470,18 @@ def dress(art: Image.Image, meta: dict, palette_name: str, px: int, pal_colors: 
         key, make = ("badge", badge, own), lambda: emblem(badge) if own else recolor(emblem(badge), art)
     mark = kept(key, make)
     lit = bool(meta.get("disc_light"))
+    play = bool(meta.get("disc_light") or meta.get("disc_meter")) and bool(equalizer)
 
     def badge_sprite():
         img = sprite(mark, px, rim=0.0)
-        if lit and _stacked_bars(mark):
+        if play and _stacked_bars(mark):
             img.info["badge_light"] = 2
             img.info["meter_colors"] = _meter_colors(mark)
         elif lit:
             img.info["badge_light"] = 1
         return img
 
-    return back, kept(("sprite of", key, px, lit), badge_sprite)
+    return back, kept(("sprite of", key, px, lit, play), badge_sprite)
 
 
 # ------------------------------------------------------------------- a song's own colours
@@ -477,6 +492,8 @@ def dress(art: Image.Image, meta: dict, palette_name: str, px: int, pal_colors: 
 #   "stops": five "#rrggbb" or null, background to hot accent: a colour picked by hand, used as it is
 #   "badge": what the channel look (the Default looks) has in its middle for this song, in place of Settings' badge:
 #            "cover" the song's cover, "waveform" WaveForm's badge, or a picture's path (dress()'s disc)
+#   "equalizer": true: the badge's printed equalizer plays this song's music in the Default looks (dress()'s equalizer;
+#            only a badge with the bars, has_equalizer). Left out: off. The owner, 2026-12-14: under colours, off by default.
 #   "react": how this song's picture reacts, in place of Settings' (config [react]): {"camera", "kick_light", "flash"},
 #            each 0..2 times WaveForm's own (gl.HOUSE); one left out follows Settings (reacting()). Asked for with the
 #            sheet: "'How the picture reacts' settings should also be allowed per song under 'colors'" (2026-12-11).
@@ -491,9 +508,9 @@ def tuning(given) -> dict | None:
         return None
     if not isinstance(given, dict):
         raise ValueError("a song's colors must be a table")
-    unknown = sorted(set(given) - {"from", "hue", "vivid", "stops", "badge", "react"})
+    unknown = sorted(set(given) - {"from", "hue", "vivid", "stops", "badge", "equalizer", "react"})
     if unknown:
-        raise ValueError(f"a song's colors have no {unknown[0]!r}: from, hue, vivid, stops, badge or react")
+        raise ValueError(f"a song's colors have no {unknown[0]!r}: from, hue, vivid, stops, badge, equalizer or react")
     from .gl import palette_hex
     out: dict = {}
     src = given.get("from")
@@ -539,6 +556,11 @@ def tuning(given) -> dict | None:
             mine[key] = round(float(v), 2)                    # kept even at 1: it is this song's, whatever Settings say
         if mine:
             out["react"] = mine
+    eq = given.get("equalizer", False)
+    if not isinstance(eq, bool):
+        raise ValueError('"equalizer" must be true or false')
+    if eq:
+        out["equalizer"] = True
     return out or None
 
 
@@ -547,8 +569,8 @@ REACTIONS = ("camera", "kick_light", "flash")
 
 
 def recolored(t: dict | None) -> bool:
-    """The song's own colours change its colours (not only its badge or how it reacts)."""
-    return bool(t and set(t) - {"badge", "react"})
+    """The song's own colours change its colours (not only its badge, its equalizer or how it reacts)."""
+    return bool(t and set(t) - {"badge", "equalizer", "react"})
 
 
 def reacting(settings: dict | None, t: dict | None) -> dict:

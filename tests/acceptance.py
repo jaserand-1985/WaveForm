@@ -805,7 +805,8 @@ def test_channel_look():
     assert px[80:100, 150:170].mean() > 12, f"the emblem must be in the disc: {px[80:100, 150:170].mean():.1f}"
     assert 1.0 < px.mean() < 200.0, f"frame is black or blown out (mean {px.mean():.1f})"
 
-    # The v4 badge is lit in place, never through the cover or another Default.
+    # The v4 badge is lit in place, never through the cover. A badge's printed equalizer plays the music in every
+    # Default look, and only for a song whose colours have it play (the Colors sheet: off unless chosen; others use the app).
     # Use two banks of synthetic LEDs so this also runs without a custom logo.
     from PIL import ImageDraw
     mark = Image.new("RGB", (512, 512), (146, 146, 146))
@@ -818,14 +819,29 @@ def test_channel_look():
         path = Path(d) / "meter.png"
         mark.save(path)
 
-        def middle(meta, disc):
-            return C.dress(red, meta, "emblem", 100, disc=disc, memo=memo)[1]
+        def middle(meta, disc, equalizer=True):
+            return C.dress(red, meta, "emblem", 100, disc=disc, memo=memo, equalizer=equalizer)[1]
 
         meter = middle(v4, str(path))
         assert meter.info["badge_light"] == 2
+        assert middle(v4, str(path), equalizer=False).info["badge_light"] == 1, "not chosen: Glasswing's own light only"
         assert middle(v4, "waveform").info["badge_light"] == 1
         assert "badge_light" not in middle(v4, "cover").info
-        assert "badge_light" not in middle(sc.meta, str(path)).info
+        for other in ("emblem", "default_v2", "default_v3"):
+            m = gl.scene_meta(other)
+            assert m.get("disc_meter") and middle(m, str(path)).info["badge_light"] == 2, other
+            assert "badge_light" not in middle(m, str(path), equalizer=False).info, other
+            assert "badge_light" not in middle(m, "waveform").info, other
+        assert "badge_light" not in middle(gl.scene_meta("ocean"), str(path)).info, "a world shows the cover there"
+        assert C.has_equalizer(str(path)) and not C.has_equalizer("")
+        assert gl.scene_meta("ocean").get("disc_meter") is None
+        assert C.tuning({"equalizer": True}) == {"equalizer": True} and C.tuning({"equalizer": False}) is None
+        assert not C.recolored({"equalizer": True, "badge": "cover"}), "playing the equalizer changes no colour"
+        try:
+            C.tuning({"equalizer": "yes"})
+            raise AssertionError("a song's equalizer is true or false")
+        except ValueError:
+            pass
     eng.set_cover(meter)
     glass = eng.load("default_v4")
 
@@ -860,11 +876,14 @@ def test_channel_look():
     big.react = {"camera": 0.0}                             # no zoom on the kick: the grid stands where the disc is
     haze, gl.HOUSE["cover_haze"] = gl.HOUSE["cover_haze"], 0.0   # the picture's bloom over the badge is not the meter's
     try:
-        glass, ring = big.load("default_v4"), big.load("circle_none")
+      ring = big.load("circle_none")
+      for sid in ("default_v4", "emblem", "default_v2", "default_v3"):     # every Default look plays the same meter
+        glass = big.load(sid)
         with tempfile.TemporaryDirectory() as d:
             dark.save(Path(d) / "dark.png")
-            spr = C.dress(red, v4, "emblem", gl.cover_px(H, glass), disc=str(Path(d) / "dark.png"), memo={})[1]
-        assert spr.info["badge_light"] == 2
+            spr = C.dress(red, gl.scene_meta(sid), "emblem", gl.cover_px(H, glass), disc=str(Path(d) / "dark.png"), memo={},
+                          equalizer=True)[1]
+        assert spr.info["badge_light"] == 2, sid
         big.set_cover(spr)
         bands, mids = np.arange(128) / 127.0, 0.085 + 0.803 * np.arange(COLS + 1) / COLS
 
@@ -896,7 +915,7 @@ def test_channel_look():
         assert [room(c) for c in range(COLS + 1)] == [ROWS] * 9 + [16, 14, 12, 9, 5]
         for lower, col, row in cells:                       # full: every LED a column has is lit, at any height, and
             least = 30 if row >= 2 else 12                  # brighter than unlit even on the rail, in the rail's glow
-            assert on[box(col, row, lower)].min() > least, f"at full level column {col} is dark in row {row}"
+            assert on[box(col, row, lower)].min() > least, f"{sid}: at full level column {col} is dark in row {row}"
         yy, xx = np.mgrid[0:H, 0:W]
         disc = np.hypot(xx + 0.5 - W / 2, yy + 0.5 - H / 2) < 0.93 * R
         rng = np.random.default_rng(7)
@@ -921,7 +940,7 @@ def test_channel_look():
             for col in range(-COLS + 1, COLS):              # a bar's count never depends on its neighbours'
                 assert "".join(tops[0, col]) == "".join(tops[0, -col]), f"columns {col} and {-col} differ"
             stray = np.where(disc & ~lit, img, 0.0)
-            assert stray.max() <= 3.0, f"light outside the lit LEDs and their glow: {stray.max():.0f} of 255 at " \
+            assert stray.max() <= 3.0, f"{sid}: light outside the lit LEDs and their glow: {stray.max():.0f} of 255 at " \
                                        f"{np.unravel_index(stray.argmax(), stray.shape)}"
         assert sum(len("".join(v).rstrip("0")) for v in tops.values()) > 100, "the last spectrum lit hardly anything"
     finally:

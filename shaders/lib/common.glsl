@@ -368,3 +368,129 @@ vec4 circle_finish(vec3 col, float cov, vec2 q, float R){
     float shade = sat(u_fx.x) * smoothstep(R * 2.1, R * 1.05, r);
     return vec4(col, max(max(cov, shade), disc));
 }
+
+// ---------------------------------------------------------------- the badge's own equalizer
+// For the Default looks' badge with an equalizer printed above and below its wordmark (cover._stacked_bars: the
+// StaticTrapeze badge), when the song's own colours have it play the music (the Colors sheet; off unless chosen):
+// u_badge_light is 2 and a scene with "disc_light" or "disc_meter" returns meter(q, gain) as the pixels under the
+// disc (docs/SCENES.md, "Lighting a badge"). Glasswing (default_v4) passes its own radial light as the gain; the
+// other Default looks pass 1, the badge as printed.
+float meterSq(float x){ return x * x; }
+float meterBell(float x){ return exp(-x * x); }
+
+// The badge's own equalizer: 27 columns of LEDs above the wordmark and
+// their reflection below it, bass in the middle. Dimensions are in the
+// badge's space (its radius is 1); the row pitch is the printed one.
+// tests/acceptance.py (5b) measures the fill with these numbers.
+const float M_PITCH = 0.0615, M_STEP = 0.0302, M_ROWS = 18.0, M_COLS = 13.0;
+const vec2  M_RAIL = vec2(0.127, 0.165);       // where the bars stand: above the wordmark, below it
+const float M_FIRST = 0.006;                   // the first row's distance from its rail
+const float M_RING = 0.89;                     // how near the badge's own ring a bar may come
+const vec2  M_LED = vec2(0.350, 0.400);        // half a LED, in cells
+const vec2  M_SPILL = vec2(0.0075, 0.16);      // a lit bar's glow on the plate: reach, strength
+const float M_OFF = 0.05;                      // an unlit LED's own faint face
+
+// The rows of a column that fit under the ring, counted in the reflection
+// (it starts lower), so both banks are the same and stay a mirror.
+float meterRoom(float col){
+    float xo = (col + M_LED.x) * M_PITCH;
+    return min(M_ROWS, floor((sqrt(M_RING * M_RING - xo * xo) - M_RAIL.y - M_FIRST) / M_STEP));
+}
+
+// How many rows of a column are lit, and how far the top one has come on.
+// One value for the whole column: every pixel of a column asks for the same
+// band at the same moment, so no part of it can show a neighbour's level.
+// The spectrum already rises at once and falls over 0.14 s (analyze.py).
+float meterHeight(float col, float lower){
+    float f = 0.085 + 0.803 * col / M_COLS;
+    float lag = 0.017 * lower + 0.004 * col * M_PITCH;
+    float live = specSoft(f, lag, 1.62 + u_soft);
+    float trail = specSoft(f, lag + 0.026, 2.31 + u_soft);
+    float level = sat((mix(live, trail, 0.30) - 0.18) / 0.79);
+    // Every column has the same scale: a bar's height is its band's level,
+    // whatever the print showed there. The outer columns, which would reach
+    // the ring first, start on that scale and ease into the rows they have:
+    // always rising with the level, full at full level, never past their room.
+    float room = meterRoom(col);
+    return room * (1.0 - pow(1.0 - pow(level, 1.75), M_ROWS / room));
+}
+
+// The red channel retains the original badge. Green and blue add light
+// in the badge's two ink colours. The backplate covers the old print even
+// with every LED off, without changing the wordmark or the outer artwork.
+vec3 meter(vec2 q, float gain){
+    float lower = step(q.y, 0.0);
+    float x = abs(q.x), y = abs(q.y);
+    float rail = mix(M_RAIL.x, M_RAIL.y, lower);
+    float h = y - rail;
+    float plate = smoothstep(0.0, 0.012, h);
+    // The wordmark descends into its reflection. Keep this stroke in front.
+    if(lower > 0.5){
+        float stem = max(0.279 - 0.31 * h - q.x, q.x - 0.343 + 1.06 * h);
+        plate *= smoothstep(0.0, 0.009, stem);
+    }
+    float surround = 1.0 - smoothstep(0.81, 0.966, x);
+    float mist = fbm3(vec3(q * 11.0, 1.1 + 0.09 * u_flow));
+    float printEdge = 0.244 + 0.39 * (1.0 - smoothstep(0.0, 0.78, x)) + 0.12 * lower;
+    float old = 1.0 - smoothstep(printEdge, printEdge + 0.08 + 0.15 * mist, y);
+    // Keep contrast even when a tall column crosses a bright patch of art.
+    float shade = (1.0 - smoothstep(0.68, 0.87, x)) * (1.0 - smoothstep(0.65, 0.79, y));
+    float base = mix(0.94, gain, smoothstep(0.0, 0.035, h));
+    base *= (1.0 - plate * old * surround) * (1.0 - plate * shade * (0.15 + 0.25 * u_energy));
+    // The two rails' own glow, in the air in front of the grid. It lies over
+    // lit and unlit LEDs alike, whatever the columns do, so that a lit LED is
+    // the brighter of the two in every row, the one on the rail included.
+    float air = 0.016 + 0.16 * meterSq(meterSq(mist)) + 0.22 * meterBell(h / 0.020) + 0.052 * meterBell(h / 0.109);
+    float tint = smoothstep(-0.6, 0.6, q.x);
+    vec2 backing = vec2(1.0 - tint, tint) * (air * plate * surround * old);
+
+    // Both banks share one regular grid. A pixel belongs to one column and
+    // one row of it; the cell's rectangle is antialiased, never the level.
+    float col = floor(x / M_PITCH + 0.5);
+    float pos = (h - M_FIRST) / M_STEP;
+    float row = floor(pos);
+    if(col > M_COLS + 1.0 || pos < -1.0 || pos >= M_ROWS + 1.0) return vec3(base, backing);
+    vec2 cell = vec2(x / M_PITCH - col, fract(pos) - 0.5);
+    bool mine = col <= M_COLS;
+    float height = mine ? meterHeight(col, lower) : 0.0;
+    float hue = smoothstep(-0.32, 0.56, sign(q.x) * col * M_PITCH + 0.20 * lower);
+    hue = mix(hue, 0.85, 0.42 * (1.0 - smoothstep(0.0, 5.0, row)));
+    vec2 color = vec2(1.0 - hue, hue);
+    float dim = mix(1.0, 0.50 + 0.43 * smoothstep(0.0, 5.0, row), lower);
+
+    // A little light spills from a lit bar onto the plate beside and above
+    // it, from this column and the nearer neighbour. It falls to nothing
+    // within the gap, so a dark column between two bright ones stays dark.
+    float next = col + (cell.x >= 0.0 ? 1.0 : -1.0);
+    float beside = next <= M_COLS ? meterHeight(next, lower) : 0.0;
+    vec2 away = vec2(max(0.0, abs(cell.x) - M_LED.x) * M_PITCH, max(0.0, max(pos - height, -pos)) * M_STEP);
+    vec2 awayNext = vec2((1.0 - abs(cell.x) - M_LED.x) * M_PITCH, max(0.0, max(pos - beside, -pos)) * M_STEP);
+    float spill = smoothstep(0.0, 1.0, height) * meterBell(length(away) / M_SPILL.x)
+                + smoothstep(0.0, 1.0, beside) * meterBell(length(awayNext) / M_SPILL.x);
+    vec2 glow = color * (M_SPILL.y * dim * spill * plate * surround);
+    if(!mine || row < 0.0 || row >= M_ROWS) return vec3(base, backing + glow);
+
+    // Rows under the level are lit, rows over it are dark, and the one
+    // the level stands in comes on as a whole, so a bar grows smoothly.
+    float fill = smoothstep(0.0, 1.0, height - row);
+    float px = 2.0 / (u_res.y * u_disc.z);
+    vec2 edge = (M_LED - abs(cell)) * vec2(M_PITCH, M_STEP);
+    vec2 coverage = sat(edge / px + 0.5);
+    // In a small picture a row is a pixel or two. Draw the column whole
+    // there, at the rows' average, in place of rows the pixels cannot hold.
+    float rowsShow = 1.0 - smoothstep(0.15, 0.40, px / M_STEP);
+    coverage.y = mix(2.0 * M_LED.y, coverage.y, rowsShow);
+    float face = coverage.x * coverage.y * plate;
+    float led = face * fill;
+    float top = meterBell((height - row - 1.0) * 0.88);
+    float brightness = (0.58 + 0.48 * smoothstep(0.0, 7.5, row) + 0.27 * top) * dim;
+    // The bevel and highlight belong to the face, inside the same fill mask.
+    float sheen = 0.84 + 0.14 * meterBell(cell.x * 3.0) + 0.16 * mix(0.35, meterBell((cell.y - 0.25) * 5.0), rowsShow);
+    float surface = tnoise(vec3(q * 72.0, 2.1));
+    brightness *= sheen + 0.13 * (surface - 0.5);
+    // A cell that is off is still there: dark glass, in every row a bar can reach.
+    float off = M_OFF * face * (1.0 - fill) * step(row, meterRoom(col) - 0.5) * (sheen + 0.13 * (surface - 0.5));
+    float shadow = 0.65 * meterBell(cell.x * 2.0) * (1.0 - smoothstep(-1.0, 0.75, pos - height));
+    return vec3(base * (1.0 - led) * (1.0 - shadow * plate),
+                backing + mix(glow, color * brightness, led) + color * off);
+}

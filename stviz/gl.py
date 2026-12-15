@@ -692,7 +692,9 @@ class Engine:
         # An opaque ring hides the scene under the badge. Each world can
         # use that space for its own light map, even through a crossfade.
         lit = tr is not None and self.badge_light != 0
-        u["disc_light"] = tuple(float(lit and bool(s.meta.get("disc_light"))) for s in (sa, sb))
+        # (a Default look with "disc_meter" uses it only for the badge's own equalizer: cover.dress, common.glsl meter)
+        u["disc_light"] = tuple(float(lit and bool(s.meta.get("disc_light") or (self.badge_light == 2 and s.meta.get("disc_meter"))))
+                                for s in (sa, sb))
         return self._finish(ta or tb, tb or ta, mix, P, u, fade, overlay, i, tr, vis_use)
 
     def scalars(self, f: Features, i: int) -> dict:

@@ -1,6 +1,6 @@
 /* meta
 {"title": "Default v2", "family": "channel", "roles": ["optin"], "energy": 2, "mood": [0.5, 0.5], "demo_palette": "static",
- "disc_art": "emblem", "disc": [0.0, 0.0, 0.38], "rings": ["spikes"], "hit_soft": 0.75, "kick_light": 1.0,
+ "disc_art": "emblem", "disc_meter": true, "disc": [0.0, 0.0, 0.38], "rings": ["spikes"], "hit_soft": 0.75, "kick_light": 1.0,
  "ring_fx": {"shade": 0.0, "rays": 0.7, "dust": 0.35, "shock": 0.3, "rim": 0.6},
  "post": {"bloom": 0.65, "threshold": 0.9, "vignette": 0.65}}
 */
@@ -30,6 +30,7 @@ vec4 back(vec2 p, float lod){
 vec4 scene(vec2 p, vec2 uv){
     vec2 d = p - u_disc.xy;
     float r = length(d), R = u_disc.z;
+    if(u_badge_light == 2 && r < R - 4.0 / u_res.y) return vec4(meter(d / R, 1.0), 1.0);   // the badge's own equalizer (common.glsl)
 
     // ---- the cover, out of focus and dim. Loud passages open it up; a quiet one leaves a ghost.
     float open = sat(0.20 + 0.80 * u_energy + 0.30 * u_drop);

@@ -295,8 +295,15 @@ def info() -> int:
         free = 0
     say({"api": API, "root": str(gl.ROOT), "songs_dir": str(songs_dir or ""), "output_dir": str(out_dir), "songs": rows,
          "visuals": visuals, "default": default, "quality": cfg["video"]["quality"], "qualities": cfg["quality"],
-         "estimate": estimate, "settings": _settings(cfg), "problems": problems, "free_bytes": free})
+         "estimate": estimate, "settings": _settings(cfg), "problems": problems, "free_bytes": free,
+         "badge_has_equalizer": _badge_has_equalizer(cfg)})
     return 0
+
+
+def _badge_has_equalizer(cfg: dict) -> bool:
+    """Settings' badge has an equalizer printed round its name (cover.has_equalizer): Settings then offers to play it."""
+    from . import cover
+    return cover.has_equalizer(str(cfg["look"].get("badge") or ""))
 
 
 def render(job: dict) -> int:
