@@ -36,7 +36,11 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Its drafts were on Hold My Ground. Committed on the owner's word that it is done (2026-12-15).
 
 
-## Voltage (2026-12-15; I to IV by Opus 5.5, V and the start of VI by Codex, VI finished by Fable 5.2; role `pick`; VI waiting for the owner)
+## Voltage (2026-12-15; I to IV by Opus 5.5, V and the start of VI by Codex, VI finished by Fable 5.2; role `pick`; VI done, released in 0.1.0.62)
+
+The owner on VI: "voltage is done. Almost, make cover art 15% more visible make a release". `cover_back` returns 1.15
+times its light; measured in frames (three cached covers, three moments, outside the badge): the cover adds 18 % more
+light on average, 16 to 22 % by moment.
 
 **Voltage VI.** The owner on V: "Plasma arcs look better, but feel like they aren't realistic enough, like too much like a
 kids plasma ball rather than a high voltage tesla coil complete arc", "more detail, better electricity physics/detail",

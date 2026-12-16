@@ -627,7 +627,8 @@ vec3 cover_back(vec2 p, float r){
     float m = smoothstep(0.0, 0.52, e.x) * smoothstep(0.0, 0.44, e.y);
     vec3 pic = art_soft(c * 0.5 / extent + 0.5, 3.0 + 1.0 * (1.0 - smoothstep(0.44, 1.2, r)));
     pic = art_cap(pic * art_gain(0.009), 0.041);
-    return mix(vec3(luma(pic)), pic, 0.85) * smoothstep(0.0, 1.0, m);
+    // 1.15: the owner, 2026-12-15: "make cover art 15% more visible"
+    return 1.15 * mix(vec3(luma(pic)), pic, 0.85) * smoothstep(0.0, 1.0, m);
 }
 
 // Where an arc lands: the wire it stands on, and the mesh round it, lit.
