@@ -323,14 +323,18 @@ impl App {
             }
             ui.add_space(14.0);
             // No switch: a song always has colours, its own or each look's, and reacts as Settings say or its own way.
+            // "Colors…" until it also held the cover's size and the vignette (2026-12-15).
             let own = crate::colors::Own::from_value(song.colors.as_ref());
-            let (recolored, reacts) = (own.recolors(), own.react.iter().any(Option::is_some));
-            let label = egui::RichText::new("Colors…").color(if recolored || reacts { theme::CYAN } else { theme::TEXT });
-            let tip = match (recolored, reacts) {
-                (true, true) => "This song has its own colors and reacts its own way, in every look it is made with: change them",
-                (true, false) => "This song has its own colors, in every look it is made with: change them",
-                (false, true) => "This song reacts its own way (camera, kick brightness or drop flash), in every look: change it",
-                (false, false) => "This song's colors (from its cover, the channel's or a palette, turned, more or less vivid, or picked by hand) and how its picture reacts",
+            let (recolored, reacts, frames) = (own.recolors(), own.react.iter().any(Option::is_some), own.frames());
+            let label = egui::RichText::new("Appearance…").color(if recolored || reacts || frames { theme::CYAN } else { theme::TEXT });
+            let tip = if recolored || reacts || frames {
+                let mine: Vec<&str> = [(recolored, "colors"), (frames, "cover size or vignette"), (reacts, "way of reacting")]
+                    .into_iter()
+                    .filter_map(|(on, what)| on.then_some(what))
+                    .collect();
+                format!("This song has its own {}, in every look it is made with: change them", mine.join(", "))
+            } else {
+                "This song's colors, what is in its middle, how much of its cover shows, its vignette and how its picture reacts".to_string()
             };
             if ui.add(egui::Button::new(label)).on_hover_text(tip).clicked() {
                 self.open_colors();

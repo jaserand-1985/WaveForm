@@ -109,9 +109,14 @@ def scene_meta(scene_id: str) -> dict:
     src = (SH / "scenes" / f"{scene_id}.glsl").read_text(encoding="utf-8")
     m = re.search(r"/\*\s*meta\s*(.*?)\*/", src, re.S)
     try:
-        return {"id": scene_id, **(json.loads(m.group(1)) if m else {})}
+        meta = {"id": scene_id, **(json.loads(m.group(1)) if m else {})}
     except json.JSONDecodeError as e:
         raise ValueError(f"{scene_id}: its meta comment is not valid JSON ({e})") from None
+    # "backdrop": the look spreads the cover across the frame behind it, so a song's own "fit" changes it (cover.framing):
+    # a channel look's backdrop picture, or a world that draws the cover with cover_stage or reads u_cover_fit. Worked
+    # out here, so a new look needs no word of it.
+    meta.setdefault("backdrop", meta.get("disc_art") == "emblem" or "cover_stage(" in src or "u_cover_fit" in src)
+    return meta
 
 
 _SKIPPED: set = set()
@@ -631,6 +636,8 @@ class Engine:
         self.ring_soft = 0.0                              # and for the drop's ring alone (meta "ring_soft")
         self.ring_hold = 0.0                              # how long the drop's row stays in u_hits (meta "ring_hold", hits_at)
         self.react = {}                                   # config.toml [react]: camera, kick_light, flash multipliers (1 when absent)
+        self.cover_fit = 0.0                              # the song's own "fit" (cover.framing): u_cover_fit, how much of the cover cover_stage shows
+        self.vignette = 1.0                               # the song's own "vignette": the look's vignette times this (u_vignette_k)
         self._kl = KICK_LIGHT                             # this frame's kick light: the world's, times [react] kick_light
         self._hitc = None                                 # (features, song, soft, hit_table) of the song being rendered
         self._push = self._badge = None                   # motion curves computed with the hit table
@@ -818,7 +825,7 @@ class Engine:
         for unit, t in enumerate((self.spec, self.wave, prev, self.art, self.noise, ring if ring is not None else self.black)):
             t.use(unit)
         _set(p, u_res=(self.w, self.h), u_dt=u["dt"], u_dur=u["dur"], u_seed=u["seed"], u_has_art=self.has_art, u_big=u["big"],
-             u_kick_push=u.get("kick_push", 0.0), u_badge_light=self.badge_light if ring is not None else 0,
+             u_kick_push=u.get("kick_push", 0.0), u_badge_light=self.badge_light if ring is not None else 0, u_cover_fit=self.cover_fit,
              **self._disc, **{"u_" + k: u[k] for k in SCALARS if k != "flow"})
         m = p.get("u_pal", None)
         if m is not None:
@@ -882,7 +889,7 @@ class Engine:
              u_disc=self._disc["u_disc"], u_cover_k=self.cover_k, u_vis_use=vis_use, u_cover_haze=H["cover_haze"],
              u_bloom_k=P["bloom"] * (1 + H["bloom_kick"] * kl * kick * (0.2 + 0.8 * big) + H["bloom_impact"] * fl * imp),
              u_exposure=P["exposure"] * (1 - H["build_dim"] * build),
-             u_vignette=P["vignette"] + H["build_vignette"] * build,
+             u_vignette=P["vignette"] + H["build_vignette"] * build, u_vignette_k=self.vignette,
              u_ca=P["ca"] * (H["ca"] + H["ca_kick"] * kl * kick * big + H["ca_impact"] * fl * imp),
              u_grain=P["grain"] * H["grain"],
              u_sat=P["sat"] * (1 - H["build_desat"] * build),

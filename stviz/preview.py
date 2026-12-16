@@ -348,6 +348,7 @@ def dress(eng: Engine, song: Song, a, *worlds) -> None:
     eng.ring_soft = float(worlds[0].meta.get("ring_soft", 0.0)) if worlds and worlds[0] is not None else 0.0
     eng.ring_hold = float(worlds[0].meta.get("ring_hold", 0.0)) if worlds and worlds[0] is not None else 0.0
     eng.react = cover.reacting(_cfg().get("react"), getattr(a, "tuning", None))   # Settings', or the song's own (stviz.api still)
+    eng.cover_fit, eng.vignette = cover.framing(getattr(a, "tuning", None))       # how much of its cover shows, its vignette
     back, spr = pictures(song, a, eng.h, *worlds)
     _show(eng, back, None if a.no_disc else spr)
 
@@ -376,7 +377,7 @@ def pictures(song: Song, a, h: int, *worlds, memo: dict | None = None):
         own = getattr(a, "tuning", None)
         name, cols = _pal_hex(song, worlds[0], a) if cover.recolored(own) else ("cover" if a.palette == "cover" else "emblem", None)
         return cover.dress(song.art, meta, name, cover_px(h, *worlds), cols, tuned=cover.recolored(own), disc=(own or {}).get("badge"), memo=memo,
-                           equalizer=bool((own or {}).get("equalizer")))
+                           equalizer=bool((own or {}).get("equalizer")), fit=cover.framing(own)[0])
     return cover.dress(song.art, meta, "cover", cover_px(h, *worlds), memo=memo,   # the cover's square enlarged, the cover in the disc
                        disc=(getattr(a, "tuning", None) or {}).get("badge"))       # or the badge the song picked
 

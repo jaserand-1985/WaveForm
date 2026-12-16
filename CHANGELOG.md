@@ -3,8 +3,9 @@
 ## 0.1.0.62
 
 - Glasswing and Cymatics are looks of their own under Pick, with the other looks, no longer versions of Default. Default is Emblem, Default v2 or Default v3, as before they came. Fits each song still never chooses them.
-- A logo picked for a song in its Colors sheet (WaveForm's badge or a picture of your own) is now in the middle of every look, the other looks included, in place of the cover. A song left as in Settings keeps its cover in the middle of those looks, as before.
+- A logo picked for a song in its Appearance sheet (WaveForm's badge or a picture of your own) is now in the middle of every look, the other looks included, in place of the cover. A song left as in Settings keeps its cover in the middle of those looks, as before.
 - Look: Magnetar, under Pick. The badge sits inside a twisted magnetic field: six sheets of glowing dust wind round it, threaded with streams of light. A filament for every pitch rises from the badge's rim with the music and throws sparks on each new note, and the notes then travel on round the field. The field turns slowly in quiet passages, draws in while a drop builds and opens out when it lands, sending a shell of sparks racing out from the badge. A small light circles the badge once a song, and your logo's equalizer plays here too when it is on.
+- Colors… is now Appearance…, and it can also show more of a song's cover. Under The cover behind, Size goes from Fill (the cover fills the picture and its top and bottom are cut, as before) to Whole (all of a square cover, its sides dark and its edges fading into them), or anywhere between, in the looks that spread the cover behind them: the Default looks, Glasswing, Cymatics, Voltage and Magnetar. Vignette makes the picture's edges darker or lighter than the look has them (100 % is the look's own). Both are the song's own, like its colors; Reset… gives them back.
 
 ## 0.1.0.61
 

@@ -1338,7 +1338,7 @@ mod screen {
     fn app() -> App {
         let mut app = App::for_test();
         let q = |width, height, fps, samples| model::Quality { width, height, fps, samples };
-        let visual = |id: &str, title: &str, kind: &str| model::Visual { id: id.into(), title: title.into(), kind: kind.into(), emblem: id == "emblem", ..Default::default() };
+        let visual = |id: &str, title: &str, kind: &str| model::Visual { id: id.into(), title: title.into(), kind: kind.into(), emblem: id == "emblem", backdrop: id == "emblem", ..Default::default() };
         app.info = Some(Info {
             songs: vec![model::Song { title: "A Song".into(), file: "C:\\music\\A Song.flac".into(), seconds: 180.0, lyrics: Some("timed".into()), lyrics_on: true, ..Default::default() }],
             visuals: vec![
@@ -1378,7 +1378,7 @@ mod screen {
             check(&mut s, &format!("the Look column in {mode:?}"));
         }
         s.app.open_colors();
-        check(&mut s, "the Colors sheet, reading the song's colors");
+        check(&mut s, "the Appearance sheet, reading the song's colors");
         let five = |c: &str| vec![c.to_string(); 5];
         s.app.colors.start = Some(model::Palettes {
             cover: five("#334455"),
@@ -1389,7 +1389,8 @@ mod screen {
         });
         s.app.colors.own.stops[1] = Some("#ff0000".into());
         s.app.colors.own.react = [Some(0.5), None, Some(1.5)];
-        check(&mut s, "the Colors sheet, with colors and reactions of the song's own");
+        (s.app.colors.own.fit, s.app.colors.own.vignette) = (0.5, 1.4);
+        check(&mut s, "the Appearance sheet, with colors, reactions, a cover size and a vignette of the song's own");
         s.app.close_colors();
         s.app.open_drops();
         check(&mut s, "the Drops sheet");

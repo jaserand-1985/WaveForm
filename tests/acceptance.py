@@ -1022,6 +1022,60 @@ def test_clock():
         eng.close()
 
 
+def test_cover_fit():
+    """A song's own cover fit and vignette (the Appearance sheet; the owner, 2026-12-15: "most art is square and tops and
+    bottoms get cut off a lot"). Fit 0 and vignette 1 are the looks as they were made, to the bit. Fit 1 shows the whole
+    cover with dark sides, in the channel looks' backdrop and in a world's cover_stage alike. The vignette darkens the
+    picture's edges more or less, and never its middle."""
+    from types import SimpleNamespace
+    from PIL import Image
+    C, preview = importlib.import_module("stviz.cover"), importlib.import_module("stviz.preview")
+    t = C.tuning({"fit": 0.5, "vignette": 1.4, "hue": 0})
+    assert t == {"fit": 0.5, "vignette": 1.4} and not C.recolored(t) and C.framing(t) == (0.5, 1.4), t
+    assert C.tuning({"fit": 0, "vignette": 1}) is None and C.framing(None) == (0.0, 1.0), "as made: nothing of its own"
+    for bad in ({"fit": 1.5}, {"vignette": -0.1}, {"fit": True}):
+        try:
+            C.tuning(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"{bad} was taken")
+    sq = Image.new("RGB", (900, 900), (200, 60, 30))
+    cols = C.palette(sq)
+    assert np.array_equal(np.asarray(C.backdrop(sq, cols, 0.25)), np.asarray(C.backdrop(sq, cols, 0.25, fit=0.0)))
+    whole = np.asarray(C.backdrop(sq, cols, 0.25, fit=1.0), float)
+    assert whole.shape == (1080, 1920, 3) and whole[:, :420].max() == 0 and whole[:, -420:].max() == 0, "dark at its sides"
+    assert whole[0, 960].sum() > 100 and whole[-1, 960].sum() > 100, "the whole of it, top to bottom"
+    assert whole[540, 425].sum() < 0.5 * whole[540, 960].sum(), "its edges dissolve into the dark"
+    # the channel looks get it through preview.pictures, as the app's pictures are made
+    em = SimpleNamespace(meta=gl.scene_meta("emblem"), disc=gl.disc_spec(gl.scene_meta("emblem"))[0])
+    back = preview.pictures(SimpleNamespace(art=sq), SimpleNamespace(tuning={"fit": 1.0}, palette="cover"), 180, em, memo={})[0]
+    assert np.array_equal(np.asarray(back), whole.astype(np.uint8)), "the song's fit in the backdrop"
+    assert gl.scene_meta("emblem")["backdrop"] and gl.scene_meta("crystal")["backdrop"] and not gl.scene_meta("ocean")["backdrop"]
+
+    f = A.analyze_pcm(A.synth_song(), 30)
+    pal = gl.palettes()["static"]
+    eng = gl.Engine(480, 270, samples=1)
+    try:
+        eng.set_art(sq)
+        scene, i = eng.load("crystal"), 21 * f.fps
+
+        def draw(fit=0.0, vignette=1.0):
+            eng.cover_fit, eng.vignette = fit, vignette
+            out = np.frombuffer(eng.frame(f, i, scene, pal=pal, seed=0.37), np.uint8).reshape(270, 480, 3).astype(float)
+            return np.frombuffer(scene.tex[0].read(), np.float16).reshape(270, 480, 4).astype(float), out
+
+        (w0, o0), (w1, _) = draw(), draw(fit=1.0)
+        assert np.array_equal(draw()[0], w0), "the same frame twice"
+        strip = (slice(120, 150), slice(80, 100))                       # outside the whole cover, inside the frame's border
+        assert w0[strip][..., 0].mean() - w1[strip][..., 0].mean() > 0.003, "cover_stage keeps the cover off its sides"
+        corner, middle = (slice(0, 24), slice(0, 24)), (slice(130, 140), slice(235, 245))
+        dark, none = draw(vignette=2.0)[1], draw(vignette=0.0)[1]
+        assert none[corner].mean() > o0[corner].mean() + 2 and dark[corner].mean() < o0[corner].mean() - 2, "the vignette"
+        assert abs(dark[middle].mean() - o0[middle].mean()) < 1.5 and abs(none[middle].mean() - o0[middle].mean()) < 1.5, "the middle"
+    finally:
+        eng.close()
+
+
 def test_particles():
     """A second draw adds light in the same coordinate system. It cannot
     touch the badge or visibility, or depend on which frame we drew last."""
@@ -1163,7 +1217,7 @@ def test_sync():
 def main():
     tests = [("1 analysis", A.selftest), ("2 scenes", test_scenes), ("2b badge motion", test_badge_motion), ("3 looks", test_looks),
              ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection), ("5c timing", test_timing), ("5c2 drop score", test_scorer), ("5c3 approval", test_approval), ("5c4 kick weights", test_kick_weights), ("5d beat", test_beats), ("5e returns", test_returns), ("5f lifts", test_lifts),
-             ("5b channel look", test_channel_look), ("5g a look's clock", test_clock), ("5h particles", test_particles),
+             ("5b channel look", test_channel_look), ("5g a look's clock", test_clock), ("5h particles", test_particles), ("5i cover fit", test_cover_fit),
              ("6 pipeline", test_pipeline), ("6b GPU encoding", test_gpu_encoding),
              ("7 a/v sync", test_sync)]
     bad = 0

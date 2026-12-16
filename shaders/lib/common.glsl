@@ -54,6 +54,8 @@ uniform sampler2D u_art;               // the album cover's centre square (sRGB)
 uniform float     u_has_art;           // 0 when no art was supplied
 uniform sampler3D u_noise;             // 64^3 random rgba, tiling
 uniform sampler2D u_ring;              // worlds only: this frame's ring layer (rgb light, a cover); use ring_light()
+uniform float u_cover_fit;             // the song's own: how much of the cover a look that spreads it behind shows, 0 it fills the
+                                       // frame's width (as the looks were made) .. 1 the whole cover (cover.framing); cover_stage reads it
 
 uniform vec3  u_disc;                  // xy: disc centre in p units. z: its radius this frame (swells with bass and kick)
 uniform float u_disc0;                 // its resting radius (meta "disc")
@@ -229,7 +231,8 @@ vec3 art_cap(vec3 c, float cap){
 }
 
 // The cover behind a look, as the Default looks show theirs (the owner, 2026-12-11: "every visual needs the cover art
-// in some way"): the cover's square across the frame's width at 0.95 (its middle band shows), a little soft, its edges
+// in some way"): the cover's square across the frame's width at 0.95 (its middle band shows; with a song's own fit,
+// u_cover_fit, more of it, up to the whole cover across the frame's height, dark at its sides), a little soft, its edges
 // dissolving into the dark over a wide border; never at rest (a slow breath of size and a sway); as bright as the song
 // is loud; held dim whatever the cover (art_gain, art_cap); darker in the pool the figure stands in, from r0 to r1 round
 // the disc. level: its average brightness (linear): the Defaults' is about 0.022, a figure of fine lines wants less.
@@ -241,7 +244,8 @@ vec3 cover_stage(vec2 p, float level, float soft, float r0, float r1){
     float z = 0.95 * (1.0 + 0.010 * sin(u_time * 0.045 + TAU * u_seed) + 0.012 * u_energy + 0.004 * u_bass);
     vec2 sway = 0.008 * vec2(sin(u_time * 0.031 + 4.0 * u_seed), cos(u_time * 0.023 + 9.0 * u_seed));
     vec2 c = (p - sway) / z;                                     // the frame's edges at |c.x| = asp, |c.y| = 1
-    vec2 e = vec2(asp, 1.0) - abs(c);
+    float s = mix(asp, 1.0, u_cover_fit);                        // the cover's half side: the frame's half width .. its half height
+    vec2 e = vec2(s, 1.0) - abs(c);                              // its sides dissolve where they are, as the frame's edges do
     float m = smoothstep(0.0, 0.52, e.x) * smoothstep(0.0, 0.44, e.y);
     m = m * m * (3.0 - 2.0 * m);
     float pool = smoothstep(r0, r1, length(p - u_disc.xy));
@@ -249,7 +253,7 @@ vec3 cover_stage(vec2 p, float level, float soft, float r0, float r1){
     // (an eclipse's moon, a horizon) never draws a hard line round the figure
     float near = 1.0 - smoothstep(r0, 1.3 * r1, length(p - u_disc.xy));
     float lod = soft + 0.3 * (1.0 - open) + 3.0 * near;
-    vec3 bg = art_cap(art_soft(c / (2.0 * asp) + 0.5, lod) * art_gain(level), 5.5 * level);
+    vec3 bg = art_cap(art_soft(c / (2.0 * s) + 0.5, lod) * art_gain(level), 5.5 * level);
     bg = mix(vec3(luma(bg)), bg, 0.85);                          // a touch of its colour given up: it is the backdrop
     bg = mix(bg, luma(bg) * u_pal[3] / max(luma(u_pal[3]), 0.02), 0.25);   // and pulled a quarter toward the look's colours, as the Defaults' is (a white corona goes pale, not grey)
     bg *= (0.60 + 0.60 * open) * (1.0 + 0.22 * u_drop) * (1.0 + 0.06 * u_kick * u_big) * (1.0 - 0.25 * u_build) * m;   // a drop lights the world too

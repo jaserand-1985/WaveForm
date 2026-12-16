@@ -37,11 +37,16 @@ pub struct Own {
     pub equalizer: bool,
     /// How this song's picture reacts, in REACTIONS' order, 0..2 each, in place of Settings'. None: Settings'.
     pub react: [Option<f64>; 3],
+    /// How much of the cover the looks that spread it behind them show, 0..1: 0 it fills the frame (its top and bottom
+    /// cut, as the looks were made), 1 the whole cover, dark at its sides.
+    pub fit: f64,
+    /// The look's own vignette times this, 0..2.
+    pub vignette: f64,
 }
 
 impl Default for Own {
     fn default() -> Own {
-        Own { from: None, hue: 0.0, vivid: 1.0, stops: Default::default(), badge: None, equalizer: false, react: [None; 3] }
+        Own { from: None, hue: 0.0, vivid: 1.0, stops: Default::default(), badge: None, equalizer: false, react: [None; 3], fit: 0.0, vignette: 1.0 }
     }
 }
 
@@ -55,6 +60,8 @@ impl Own {
         own.vivid = map.get("vivid").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.0, 2.0);
         own.badge = map.get("badge").and_then(Value::as_str).map(str::trim).filter(|b| !b.is_empty()).map(str::to_string);
         own.equalizer = map.get("equalizer").and_then(Value::as_bool).unwrap_or(false);
+        own.fit = map.get("fit").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 1.0);
+        own.vignette = map.get("vignette").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.0, 2.0);
         if let Some(list) = map.get("stops").and_then(Value::as_array) {
             for (slot, v) in own.stops.iter_mut().zip(list) {
                 *slot = v.as_str().filter(|s| parse_hex(s).is_some()).map(str::to_lowercase);
@@ -68,9 +75,15 @@ impl Own {
         own
     }
 
-    /// The song has colours of its own (or its own badge): not only its own reactions or its badge's equalizer.
+    /// The song has colours of its own (or its own badge): not only its own reactions, its badge's equalizer, or its
+    /// cover's fit and vignette.
     pub fn recolors(&self) -> bool {
-        Own { react: [None; 3], equalizer: false, ..self.clone() } != Own::default()
+        Own { react: [None; 3], equalizer: false, fit: 0.0, vignette: 1.0, ..self.clone() } != Own::default()
+    }
+
+    /// The song's cover fills the picture its own way, or its vignette is its own.
+    pub fn frames(&self) -> bool {
+        round3(self.fit) != 0.0 || round3(self.vignette) != 1.0
     }
 
     /// As the engine keeps it (what `tuning` gives back): only what changes something, None when nothing does.
@@ -99,6 +112,14 @@ impl Own {
         let react: Map<String, Value> = REACTIONS.iter().zip(self.react).filter_map(|((key, ..), v)| Some((key.to_string(), json!(round2(v?))))).collect();
         if !react.is_empty() {
             map.insert("react".into(), Value::Object(react));
+        }
+        let fit = round3(self.fit);
+        if fit != 0.0 {
+            map.insert("fit".into(), json!(fit));
+        }
+        let vignette = round3(self.vignette);
+        if vignette != 1.0 {
+            map.insert("vignette".into(), json!(vignette));
         }
         (!map.is_empty()).then_some(Value::Object(map))
     }
@@ -241,5 +262,18 @@ mod tests {
         assert_eq!(Own::key(only_camera.to_value().as_ref()), Own::key(Some(&json!({"react": {"camera": 1.5}}))));
         assert_eq!(Own::from_value(Some(&json!({"react": {"camera": 9}}))).react[0], Some(2.0), "past the end: as far as it goes");
         assert!(Own { hue: 10.0, react: [Some(0.5), None, None], ..Own::default() }.recolors());
+    }
+
+    /// A song's own cover fit and vignette, as `stviz.cover.tuning` keeps them: only what changes something, and they are
+    /// no colours of its own.
+    #[test]
+    fn a_song_keeps_its_own_fit_and_vignette_as_the_engine_does() {
+        let engine = json!({"fit": 0.5, "vignette": 1.25});
+        let own = Own::from_value(Some(&engine));
+        assert_eq!((own.fit, own.vignette), (0.5, 1.25));
+        assert_eq!(own.to_value(), Some(engine));
+        assert!(!own.recolors() && own.frames(), "the cover's fit alone is no colours of its own");
+        assert_eq!(Own::key(Some(&json!({"fit": 0, "vignette": 1}))), "", "as the looks were made: nothing of its own");
+        assert_eq!(Own::from_value(Some(&json!({"fit": 3, "vignette": -1}))).to_value(), Some(json!({"fit": 1.0, "vignette": 0.0})));
     }
 }

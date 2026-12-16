@@ -203,7 +203,7 @@ impl App {
         Self::section(
             ui,
             "How the picture reacts",
-            "100 % is as WaveForm makes it. Double-click a slider for 100 %. A song can have its own (Colors… in the Look column).",
+            "100 % is as WaveForm makes it. Double-click a slider for 100 %. A song can have its own (Appearance… in the Look column).",
             |ui| {
                 for (key, label, help) in REACTIONS {
                     self.percent_slider(ui, label, help, &["react", key]);

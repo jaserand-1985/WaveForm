@@ -11,6 +11,7 @@ uniform vec3  u_meter_left, u_meter_right; // sampled from the recoloured badge
 uniform vec2  u_res;
 uniform float u_mix;
 uniform float u_bloom_k, u_exposure, u_vignette, u_ca, u_grain, u_sat, u_contrast;
+uniform float u_vignette_k;                       // the song's own (cover.framing): the vignette's darkening to this power, 1 as the look has it
 uniform float u_fade;        // 0 = black .. 1
 uniform float u_flash;       // drop impact flash
 uniform float u_punch;       // zoom-in on kicks, fraction of the frame
@@ -150,7 +151,8 @@ void main(){
     c = c * u_exposure * (1.0 + 1.5 * u_flash) + 0.08 * u_flash;
 
     float vg = smoothstep(1.15, 0.25, length(d * vec2(u_res.x / u_res.y, 1.0)));
-    c *= mix(1.0, vg, u_vignette);
+    float vk = mix(1.0, vg, u_vignette);
+    c *= u_vignette_k == 1.0 ? vk : pow(max(vk, 0.0), u_vignette_k);   // 0 none, 2 its darkening squared: deeper, never past black
 
     c = pow(tonemap(c), vec3(1.0 / 2.2));
     c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, u_sat);

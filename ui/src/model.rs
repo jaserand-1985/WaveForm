@@ -145,6 +145,8 @@ pub struct Visual {
     pub kind: String,
     /// A channel look (the emblem in its disc): its colours are the cover's or the channel's, as Settings say.
     pub emblem: bool,
+    /// The look spreads the song's cover behind it: a song's own cover fit (the Appearance sheet) shows in it.
+    pub backdrop: bool,
     /// The ring styles round the cover this look can have (its scene's "rings"), the first the one its pictures show
     /// unless one is chosen for it (Settings' look.rings, the Look column's Ring row).
     pub rings: Vec<String>,

@@ -36,7 +36,7 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Its drafts were on Hold My Ground. Committed on the owner's word that it is done (2026-12-15).
 
 
-## Voltage, Opus 5.5's look (2026-12-15, the answer after Tension; role `pick`; round 2's draft waiting for the owner)
+## Voltage, Opus 5.5's look (2026-12-15, the answer after Tension; role `pick`; round 3's draft waiting for the owner)
 
 The owner on Tension's draft: "progress tracker is too visible. try a different style", "rainbow effects are a little
 much", "the style seems pretty minimal, just a 'simple' ring", "rejected. try something else. this should be a
@@ -95,9 +95,56 @@ visual/audio cinematic experience". High draft of One More Day again.
   2.0, jump 5.9, drop/x 1.51. 14.6 ms a frame at 1440p with 4 samples. Stills on the six covers above: white-violet
   discharge on each, the cover's colours behind it.
 - Drafts of round 2: "Voltage II" (One More Day, High, the equalizer playing, seed 0.37), then "Voltage III", the
-  same with quiet notes throwing visible sparks (II's first 35 seconds were nearly empty). III is the one to watch.
+  same with quiet notes throwing visible sparks (II's first 35 seconds were nearly empty).
+- The owner on III: "electricity speed can be lowered slightly", "Kicks should probably have quick 'big' arcs", "on
+  average it should be pretty small arcs since beats and kicks and drops have all the 'energy' for this style, but the
+  floor/calm parts can be the near same as current", "by nature electricity is 'peaky'", "when an arc is long enough,
+  long enough to touch the edges of the screen, it should be more 'plasma like' and slow, like how a real tesla coil
+  behaves with a faraday cage", "strikes and plasma arcs should have realistic lighting that affects the badge too, as
+  that lighting should be the 'light' source in this style", "we are almost there!"; then "should be more color
+  matching. just slightly", "the tracker should be a little 'sparky' around the badge border, not out in the
+  background", "the slow dissipating bolts are good, but only for background purposes, not the 'main' arcs and
+  bolts". Asked, they chose: a spark lives 1-2 frames, keeps its path and grows outward; a kick's arc goes half to
+  three quarters of the way to the edge by how hard it hits, gone in about 0.2 s; arcs reach the edge and turn to
+  plasma whenever the music is loud enough (not only in drops); the badge dimmed and lit by the arcs, its equalizer
+  still glowing on its own.
+- Round 3 (the shader's header has it):
+  - Streamers: each of the 14 lives one or two frames (62 % a pair: 72 % of its length, then all of it on the same
+    path; its second frame reads the spectrum a frame back, so the shape holds), about 0.7 new sparks a slot a frame
+    instead of 1. As long as 0.38-0.44 times the square root of its band's power whatever the volume, plus up to 0.48
+    the moment its band rises (`riseAt`: the band now against 0.09 s before): small on average, peaky. Shorter while a
+    kick's arc or plasma carries the charge.
+  - Kicks: one arc (two in a big moment: `u_big` over 0.4, or a drop) toward where the music was loudest as the kick
+    hit, 0.5 + 0.25 x hardness of the way from the rim to the frame's edge (`toEdge`); hardness is the low end's rise
+    at the kick's moment, with `u_big`. Gone by 0.24 s of the kick's age as `u_kick` gives it (-0.18 ln u_kick, as in
+    round 2): a weaker kick reads as older, so its arc is dimmer and shorter-lived. A calm part's at a quarter
+    (`kickW`). Four arcs on a drop's first hit (`u_impact`), gone in 0.3 s.
+  - Plasma: `Pz` = smoothstep(0.58, 0.86, max(u_energy, 0.92 u_drop)). Up to three arcs (Pz past 0, 0.40, 0.75), each
+    from its own third of the rim to a point on the frame's edge. Short of it, a long streamer reaching (a new one
+    every two frames); connected, `plasmaArc`: the strike's jagged path kept, writhing slowly (three drifting waves
+    pinned at both ends), bowed upward by its heat, hot knots drifting along it, a thick core and a wide sheath, a hot
+    spot where it roots and a splash of short sparks where it lands. A new path when `u_kick_acc` x 0.05 passes a
+    whole number: every several seconds of drumming, on a hit (x 0.7 re-routed on nearly every hit of a drop).
+  - Far off: a kick sometimes (20-70 % by `u_big`) lights a soft-cored bolt far behind, which fades with `u_kick`
+    as round 2's bolts did. The main arcs are the quick ones.
+  - Light: `lineLight`, the light of a straight source on a surface h behind it (1 under a long source, (h/d)^2 far
+    off, cos-weighted). Every spark, arc and plasma channel is a source. The backdrop (h 0.22, the far bolts 0.10)
+    is the cover times 0.30 + 1.3 E, and the air glows with E. The badge (h 0.10) gets the light map's gain 0.50 +
+    1.2 E / (1 + 0.45 E): dimmed where nothing fires, its rim brightest where a spark roots; with the equalizer,
+    `meter(q, 1)`'s print gain is multiplied by it and its LEDs are left alone.
+  - The glows read a spark's sideways offset rather than the slope-corrected distance: that one steps at every kink
+    and drew combs in the plasma's wide glow.
+  - Colours: the physical white-violet with a little of the cover's palette (cores 10 %, glows 28 %, halo 32 %, the
+    light on the backdrop 35 %).
+  - Clock: a hot spot just outside the rim crawling once round from the top, four small sparks hugging the rim off it,
+    new every two frames. The ball of lightning out in the frame is gone.
+- Checks (round 3): `qa` One More Day: flash 1.0, over, dark and fog 0, jump 8.1, drop/x 2.74; Break The Sky: flash
+  1.5, jump 8.1, drop/x 2.14. 12.3 ms a frame at 1440p with 4 samples (round 2: 12.6). `check_scenes()` [],
+  `tests\acceptance.py` passed. Stills on the six covers above: the arcs light each backdrop in its own colours.
+- Draft of round 3: "Voltage IV" (One More Day, High, the equalizer playing, seed 0.37).
 - Stills and scripts (git-ignored): `previews\voltage_dev\` (`see.py`, `covers.py`, `high.py`; round 1 as
-  `voltage_round1.glsl`, its steps as `voltage_v*.glsl`, round 2's steps as `voltage_r2*.glsl`).
+  `voltage_round1.glsl`, its steps as `voltage_v*.glsl`, round 2 as `voltage_round2.glsl` and its steps as
+  `voltage_r2*.glsl`, round 3 as `voltage_round3.glsl`).
 
 ## Tension, Opus 5.5's look (2026-12-15, the day's third answer): rejected, removed
 
@@ -353,6 +400,14 @@ sessions: `%USERPROFILE%\.codex\sessions\2026\12\14`).
   2026-12-15 (the owner: "Songs that pick it"): in a world's disc, or where a `"cover": "world"` scene paints the cover
   (`u_art`, `cover.dress`). A song left "As in Settings" keeps its cover in the worlds; the badge's equalizer never
   plays there. The app's still key has `cover.py`'s time, so stills made before a change to it are made again.
+- The sheet is "Appearance" since 2026-12-15 (button `Appearance…`; user.json keeps `colors`): it gained "The cover
+  behind" (the owner: "most art is square and tops and bottoms get cut off a lot ... stretch to fit like current, and
+  crop to fit (black bars on sides), and options in between, with vignetting"). The song's tuning has `fit` (0..1:
+  Fill, as the looks were made, to Whole) and `vignette` (0..2 times the look's own; `cover.framing`). Fit is baked
+  into the channel looks' backdrop (`cover.backdrop`, edges inside the frame fading over `FEATHER` of its height), so
+  the seven looks round a badge need no shader change; `cover_stage` (only the test worlds use it) reads it as
+  `u_cover_fit`. The vignette is `pow(vignette, k)` in `post/composite.glsl` (`u_vignette_k`). Scene meta gets
+  `"backdrop"` worked out (`gl.scene_meta`), and the sheet says when the look shown has no cover behind it.
 
 - `shaders/scenes/default_v4.glsl`, role `pick` (Look, Pick; a Default version until 2026-12-15): fins of curved
   glass round the badge (the live spectrum, bass at the top), two wings of light that carry the last two seconds of

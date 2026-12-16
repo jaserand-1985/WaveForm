@@ -1,8 +1,9 @@
-//! Colors: one song's own colours, in every look it is made with (user.json `colors`, `stviz.api colors`). They start
-//! from the cover's colours, the channel's or one of the 16 palettes, and can be turned round the colour wheel, made
-//! more or less vivid, and picked by hand, each of the five. Saved as they change; the picture follows once they settle.
-//! Also what the Default looks have in their middle for the song, and how its picture reacts (Settings' three
-//! reactions, its own in their place).
+//! Appearance ("Colors" until 2026-12-15, when it gained the cover's fit): one song's own colours, in every look it is
+//! made with (user.json `colors`, `stviz.api colors`). They start from the cover's colours, the channel's or one of the
+//! 16 palettes, and can be turned round the colour wheel, made more or less vivid, and picked by hand, each of the five.
+//! Saved as they change; the picture follows once they settle. Also what the song has in its middle, how its picture
+//! reacts (Settings' three reactions, its own in their place), how much of its cover the looks that spread it behind
+//! them show, and their vignette.
 
 use std::time::{Duration, Instant};
 
@@ -197,7 +198,7 @@ impl App {
         let own_now = self.colors.own != Own::default();
         let recolored = self.colors.own.recolors();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Colors").font(theme::semibold(theme::HEADING)).color(TEXT));
+            ui.label(RichText::new("Appearance").font(theme::semibold(theme::HEADING)).color(TEXT));
             ui.add_space(12.0);
             let current = self.colors.song.clone().unwrap_or_default();
             let index = titles.iter().position(|t| *t == current);
@@ -227,7 +228,9 @@ impl App {
                 // Two steps: colours picked by hand are not lost to one stray click.
                 let label = if self.colors.reset_asked { "Back to the look's?" } else { "Reset…" };
                 let reset = ui.add_enabled_ui(own_now, |ui| views::button(ui, label)).inner;
-                let reset = reset.on_hover_text("Forget this song's own colors and reactions: each look takes its own colors again, and Settings' reactions");
+                let reset = reset.on_hover_text(
+                    "Forget all this song's own settings here: each look takes its own colors, cover size and vignette again, and Settings' reactions",
+                );
                 if reset.clicked() {
                     if self.colors.reset_asked {
                         self.colors.own = Own::default();
@@ -297,7 +300,11 @@ impl App {
             ui.add_space(24.0);
             ui.vertical(|ui| {
                 ui.set_width(controls_w);
-                egui::ScrollArea::vertical().id_salt("colors-controls").auto_shrink([false, false]).show(ui, |ui| self.colors_controls(ui, &info, &look));
+                egui::ScrollArea::vertical().id_salt("colors-controls").auto_shrink([false, false]).show(ui, |ui| {
+                    self.colors_controls(ui, &info, &look);
+                    ui.add_space(16.0);
+                    self.cover_controls(ui, &info, &look);
+                });
             });
         });
     }
@@ -410,6 +417,54 @@ impl App {
 
     }
 
+    /// How much of the cover the looks that spread it behind them show, and the look's vignette (the owner, 2026-12-15:
+    /// "most art is square and tops and bottoms get cut off a lot"): from filling the frame, as the looks were made, to
+    /// the whole cover, its sides dark and its edges dissolving into them.
+    fn cover_controls(&mut self, ui: &mut egui::Ui, info: &Info, look: &str) {
+        heading(ui, "The cover behind");
+        let mut fit = self.colors.own.fit;
+        ui.horizontal(|ui| {
+            row_name(ui, "Size");
+            ui.label(RichText::new("Fill").font(theme::small()).color(QUIET));
+            ui.spacing_mut().slider_width = 130.0;
+            let slider = ui.add(egui::Slider::new(&mut fit, 0.0..=1.0).step_by(0.05).show_value(false));
+            slider.widget_info(|| egui::WidgetInfo::slider(true, fit, "Cover size"));
+            let twice = slider.hovered() && ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary));
+            slider.on_hover_text("Fill: the cover fills the picture, its top and bottom cut, as the looks were made. Whole: all of the cover, its sides dark. Double-click: fill.");
+            ui.label(RichText::new("Whole").font(theme::small()).color(QUIET));
+            if twice {
+                fit = 0.0;
+            }
+        });
+        if fit != self.colors.own.fit {
+            self.colors.own.fit = fit;
+            self.colors.changed();
+        }
+        let mut vignette = self.colors.own.vignette;
+        ui.horizontal(|ui| {
+            row_name(ui, "Vignette");
+            let help = "How dark the picture's edges are: 100 % as the look has them, 0 % not darker at all. Double-click: 100 %.";
+            if views::percent_slider(ui, "Vignette", help, &mut vignette, 1.0, 150.0).1 {
+                vignette = 1.0;
+            }
+        });
+        if vignette != self.colors.own.vignette {
+            self.colors.own.vignette = vignette;
+            self.colors.changed();
+        }
+        let note = if !info.visuals.iter().any(|v| v.id == look && v.backdrop) {
+            "This look does not spread the cover behind it: the size shows in the looks that do."
+        } else if fit <= 0.0 {
+            "The cover fills the picture: its top and bottom are cut."
+        } else if fit >= 1.0 {
+            "The whole cover, its sides dark."
+        } else {
+            "More of the cover, its sides dark."
+        };
+        let those: Vec<&str> = info.visuals.iter().filter(|v| v.backdrop).map(|v| v.title.as_str()).collect();
+        views::quiet(ui, note).on_hover_text(format!("The looks that spread the cover behind them: {}", those.join(", ")));
+    }
+
     /// How this song's picture reacts, in place of Settings' ("'How the picture reacts' settings should also be allowed
     /// per song under 'colors'", 2026-12-11): Settings' three sliders, each as Settings have it until it is moved, then
     /// this song's own; "Use Settings'" (or a double-click on the slider) gives it back to Settings.
@@ -494,7 +549,7 @@ impl App {
             if bars {
                 ui.add_space(12.0);
                 views::toggle(ui, &mut equalizer, "Play its equalizer")
-                    .on_hover_text("The bars printed above and below the logo's name light up with this song's music, in Emblem, Default v2, Default v3 and Glasswing");
+                    .on_hover_text("The bars printed above and below the logo's name light up with this song's music, in the looks made round a logo");
                 ui.label(RichText::new(if equalizer { "Its bars play the music" } else { "Play its equalizer" }).color(TEXT));
             }
         });
@@ -531,6 +586,11 @@ impl App {
 fn heading(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).font(theme::semibold(theme::BODY)).color(TEXT));
     ui.add_space(2.0);
+}
+
+/// A row's name, in a column as wide as Hue's and Vividness's, so the sliders line up.
+fn row_name(ui: &mut egui::Ui, text: &str) {
+    ui.allocate_ui_with_layout(Vec2::new(90.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| ui.label(RichText::new(text).color(TEXT)));
 }
 
 fn capitalized(name: &str) -> String {
@@ -613,6 +673,8 @@ mod tests {
             badge: Some("cover".into()),
             equalizer: false,
             react: [Some(0.5), None, Some(0.0)],
+            fit: 0.6,
+            vignette: 1.5,
         };
         for _ in 0..3 {
             frame(&mut app, &ctx);

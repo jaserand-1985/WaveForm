@@ -220,6 +220,10 @@ main drop's real age so it travels independently of the field. Choose it through
   inside loops, not the hash noise.
 - Feedback scenes: state = what you return. Scale every decay and injection by `u_dt`.
   Sample `u_prev` with `uv`.
+- The cover behind a look follows the song's own Size (the Appearance sheet, `cover.framing`): a channel look
+  (`"disc_art": "emblem"`) gets it in `u_art`, its backdrop, so map the frame onto `u_art` 0..1 as the Default looks
+  do; a world that spreads the cover across the frame uses `cover_stage` or reads `u_cover_fit` (0 fill .. 1 the
+  whole cover). Either way meta `"backdrop"` is worked out, and the app's sheet lists the look.
 - Budget: at most 60 ms per frame at 2560x1440 with 4 sub-samples, ring and cover included
   (`preview bench`). On the RX 9070 XT with the GPU to itself (round 2): most scenes 8 to 16 ms,
   ocean 22, aurora and clouds 30, blob 38, nebula 47.

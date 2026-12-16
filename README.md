@@ -55,18 +55,22 @@ streams of light. A filament for every pitch rises from the badge's rim with the
 which then travel on round the field. The field draws in while a drop builds and opens out when it lands, sending a
 shell of sparks racing out. A small light circles the badge once per song.
 
-If your logo has an equalizer printed above and below its name, a song's **Colors** sheet has **Play its
+If your logo has an equalizer printed above and below its name, a song's **Appearance** sheet has **Play its
 equalizer** beside its badge: its bars then light up with that song's music in the Default looks, Glasswing,
 Cymatics and Magnetar. It is off until you switch it on for a song, and it only shows for such a logo.
 
-**Colors…**, beside Drops and Lyrics in the Look column, gives a song its own colors, in every look it is made with.
+**Appearance…**, beside Drops and Lyrics in the Look column, gives a song its own colors, in every look it is made with.
 Start from the cover's colors, WaveForm's own or one of 16 palettes; turn them round the color wheel or make them
 more or less vivid (how light each one is stays as the looks were made for); or pick any of the five by hand. The
 picture beside them follows as you change them. The same sheet chooses what is in the middle for that song: as in
 Settings (your logo in the looks made round a logo, the cover in the others), or in every look the song's cover,
 WaveForm's badge or a picture of your own. It also chooses how its picture reacts: camera movement, kick brightness
 and drop flash of its own, in place of Settings' (each slider is as in Settings until you move it; **Use Settings'**
-or a double-click gives it back). **Reset…** gives the song back to each look's own colors and to Settings' reactions.
+or a double-click gives it back). Under **The cover behind**, the looks that spread the cover behind them (the Default
+looks, Glasswing, Cymatics, Voltage and Magnetar) can show more of it: **Size** goes from **Fill** (the cover fills the
+picture and its top and bottom are cut, as the looks were made) to **Whole** (all of a square cover, its sides dark,
+its edges fading into them). **Vignette** makes the picture's edges darker or lighter than the look has them.
+**Reset…** gives the song back to each look's own colors, size and vignette, and to Settings' reactions.
 
 ## Get started
 

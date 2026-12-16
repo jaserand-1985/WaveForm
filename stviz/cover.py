@@ -342,7 +342,7 @@ def recolor(img: Image.Image, like: Image.Image, hv: tuple | None = None) -> Ima
     return Image.fromarray(_by_rows(rows, np.asarray(img.convert("RGB"))), "RGB")
 
 
-def backdrop(img: Image.Image, colors: list[str], strength: float, size=(1920, 1080)) -> Image.Image:
+def backdrop(img: Image.Image, colors: list[str], strength: float, size=(1920, 1080), fit: float = 0.0) -> Image.Image:
     """The cover as the backdrop of the channel look, 16:9: the whole of a wide cover, the middle
     band of a square one (it fills the frame's width), with its colours pulled toward the look's
     palette (strength 0..1: how far each colour's hue and chroma go to those of the palette stop of
@@ -350,11 +350,18 @@ def backdrop(img: Image.Image, colors: list[str], strength: float, size=(1920, 1
     every cover into the emblem's colours, so the two never clash.
     It is the picture itself, at full sharpness: how soft it is shown is the world's business. (A
     first version took the lettering out with a median and showed the rest far out of focus; the
-    owner: "the background cover art is super blurry, make it less blurry".)"""
+    owner: "the background cover art is super blurry, make it less blurry".)
+    fit: the song's own (tuning()'s "fit"): 0 as above; 1 the whole cover, black at its sides (a square one) or above
+    and below it (one wider than the frame); between, part of each. Its edges inside the frame dissolve into the black."""
     img = img.convert("RGB")
-    k = max(size[0] / img.width, size[1] / img.height)
-    img = img.resize((max(size[0], round(img.width * k)), max(size[1], round(img.height * k))), Image.Resampling.LANCZOS)
-    x, y = (img.width - size[0]) // 2, (img.height - size[1]) // 2
+    fill, whole = max(size[0] / img.width, size[1] / img.height), min(size[0] / img.width, size[1] / img.height)
+    if fit > 0.0:
+        k = fill + fit * (whole - fill)
+        img = img.resize((max(1, round(img.width * k)), max(1, round(img.height * k))), Image.Resampling.LANCZOS)
+    else:
+        img = img.resize((max(size[0], round(img.width * fill)), max(size[1], round(img.height * fill))), Image.Resampling.LANCZOS)
+    cw, ch = min(img.width, size[0]), min(img.height, size[1])         # what of it is in the frame
+    x, y = (img.width - cw) // 2, (img.height - ch) // 2
     stops = oklab((np.array([[int(h[i:i + 2], 16) for i in (1, 3, 5)] for h in colors], np.float64) / 255) ** 2.2)
 
     def rows(px: np.ndarray) -> np.ndarray:
@@ -365,7 +372,27 @@ def backdrop(img: Image.Image, colors: list[str], strength: float, size=(1920, 1
         C, H = np.hypot(lab[..., 1], lab[..., 2]), np.arctan2(lab[..., 2], lab[..., 1])
         C *= 1.0 - 0.4 * strength                                   # a palette stop is more vivid than a backdrop should be
         return (_in_gamut(L, C, H) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8)
-    return Image.fromarray(_by_rows(rows, np.asarray(img.crop((x, y, x + size[0], y + size[1])))), "RGB")
+    px = _by_rows(rows, np.asarray(img.crop((x, y, x + cw, y + ch))))
+    if (cw, ch) == tuple(size):
+        return Image.fromarray(px, "RGB")
+
+    def edge(n: int, inset: float) -> np.ndarray:
+        """Weights along one side of it: 1, falling to 0 at an edge that is inside the frame, over as much of the frame
+        as lies outside it there, at most FEATHER of the frame's height (the Default looks' own border at the frame's
+        edges is about as wide)."""
+        if inset < 1.0:
+            return np.ones(n, np.float32)
+        d = np.minimum(np.arange(n), np.arange(n)[::-1]) + 0.5
+        t = np.clip(d / min(inset, FEATHER * size[1]), 0.0, 1.0).astype(np.float32)
+        return t * t * (3.0 - 2.0 * t)
+    m = edge(ch, (size[1] - ch) / 2)[:, None, None] * edge(cw, (size[0] - cw) / 2)[None, :, None]
+    out = np.zeros((size[1], size[0], 3), np.uint8)
+    X, Y = (size[0] - cw) // 2, (size[1] - ch) // 2
+    out[Y:Y + ch, X:X + cw] = (px * m + 0.5).astype(np.uint8)
+    return Image.fromarray(out, "RGB")
+
+
+FEATHER = 0.26          # how far into a cover the edge of it that lies inside the frame dissolves (backdrop), of the frame's height
 
 
 def _by_rows(fn, px: np.ndarray) -> np.ndarray:
@@ -424,7 +451,7 @@ def _meter_colors(mark: Image.Image) -> tuple:
 
 
 def dress(art: Image.Image, meta: dict, palette_name: str, px: int, pal_colors: list[str] | None = None, badge: str | None = None,
-          tuned: bool = False, disc: str | None = None, memo: dict | None = None, equalizer: bool = False):
+          tuned: bool = False, disc: str | None = None, memo: dict | None = None, equalizer: bool = False, fit: float = 0.0):
     """What a world gets of a song's cover: (the picture behind u_art, the disc's sprite `px` across).
     Every world but one: the cover's square, enlarged, and the cover in the disc. The channel look
     (meta "disc_art": "emblem"): the cover as backdrop() and the emblem in the disc, in the cover's
@@ -443,7 +470,9 @@ def dress(art: Image.Image, meta: dict, palette_name: str, px: int, pal_colors: 
     memo: a dict kept with this cover (art) by a caller that dresses several looks of one song (stviz.preview: the app's
     pictures): each picture is made once and handed out again, the same object, while the arguments that made it are the
     same. The backdrop and the recoloured badge take a second or more each. It keeps the MEMO_SIZE used last: each
-    colour tried in the app's Colors sheet makes another backdrop (6 MB)."""
+    colour tried in the app's Colors sheet makes another backdrop (6 MB).
+    fit: how much of the cover the channel look's backdrop shows (backdrop(); the song's own, tuning()'s "fit"). A world
+    gets it as u_cover_fit instead (gl.Engine.cover_fit): its picture here is the cover's square whatever it is."""
     memo = {} if memo is None else memo
 
     def kept(key, make):
@@ -466,7 +495,8 @@ def dress(art: Image.Image, meta: dict, palette_name: str, px: int, pal_colors: 
         return big, kept(("sprite of", key, px, False, False), lambda: sprite(mark, px, rim=0.0))
     own = palette_name != "cover"
     cols = tuple(pal_colors) if pal_colors else None
-    back = kept(("backdrop", own, cols), lambda: backdrop(art, pal_colors or (emblem_palette() if own else palette(art)), 0.75 if own else 0.25))
+    back = kept(("backdrop", own, cols, fit), lambda: backdrop(art, pal_colors or (emblem_palette() if own else palette(art)), 0.75 if own else 0.25,
+                                                               fit=fit))
     if disc == "cover":
         return back, kept(("sprite", px), lambda: sprite(art, px))
     if disc is not None:
@@ -506,6 +536,11 @@ def dress(art: Image.Image, meta: dict, palette_name: str, px: int, pal_colors: 
 #   "react": how this song's picture reacts, in place of Settings' (config [react]): {"camera", "kick_light", "flash"},
 #            each 0..2 times WaveForm's own (gl.HOUSE); one left out follows Settings (reacting()). Asked for with the
 #            sheet: "'How the picture reacts' settings should also be allowed per song under 'colors'" (2026-12-11).
+#   "fit":   0..1: how much of the cover a look that spreads it across the picture shows (meta "backdrop": the channel
+#            looks' backdrop(), the worlds' cover_stage): 0 it fills the frame, its top and bottom cut, as the looks were
+#            made; 1 the whole cover, black at its sides; between, part of each. The owner, 2026-12-15: "most art is
+#            square and tops and bottoms get cut off a lot".
+#   "vignette": 0..2: the look's own vignette times this (gl.Engine.vignette): 0 none, 1 as the look has it.
 # Turning and vividness keep each colour's lightness, so the flash and fog the looks were tested with hold; a colour
 # picked by hand may be brighter (the render measures every video's flashes all the same). ui/src/colors.rs shows the
 # same arithmetic in the app's swatches; tests/api_test.py and colors.rs's tests check the same examples.
@@ -517,9 +552,9 @@ def tuning(given) -> dict | None:
         return None
     if not isinstance(given, dict):
         raise ValueError("a song's colors must be a table")
-    unknown = sorted(set(given) - {"from", "hue", "vivid", "stops", "badge", "equalizer", "react"})
+    unknown = sorted(set(given) - {"from", "hue", "vivid", "stops", "badge", "equalizer", "react", "fit", "vignette"})
     if unknown:
-        raise ValueError(f"a song's colors have no {unknown[0]!r}: from, hue, vivid, stops, badge, equalizer or react")
+        raise ValueError(f"a song's colors have no {unknown[0]!r}: from, hue, vivid, stops, badge, equalizer, react, fit or vignette")
     from .gl import palette_hex
     out: dict = {}
     src = given.get("from")
@@ -528,7 +563,7 @@ def tuning(given) -> dict | None:
         if not isinstance(src, str) or (src not in ("cover", "emblem") and src not in names):
             raise ValueError(f'colors from "{src}": cover, emblem or one of {", ".join(names)}')
         out["from"] = src
-    for key, lo, hi, same in (("hue", -180.0, 180.0, 0.0), ("vivid", 0.0, 2.0, 1.0)):
+    for key, lo, hi, same in (("hue", -180.0, 180.0, 0.0), ("vivid", 0.0, 2.0, 1.0), ("fit", 0.0, 1.0, 0.0), ("vignette", 0.0, 2.0, 1.0)):
         v = given.get(key, same)
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
             raise ValueError(f'"{key}" must be a number from {lo:g} to {hi:g}')
@@ -578,8 +613,15 @@ REACTIONS = ("camera", "kick_light", "flash")
 
 
 def recolored(t: dict | None) -> bool:
-    """The song's own colours change its colours (not only its badge, its equalizer or how it reacts)."""
-    return bool(t and set(t) - {"badge", "equalizer", "react"})
+    """The song's own colours change its colours (not only its badge, its equalizer, how it reacts or its cover's fit
+    and vignette)."""
+    return bool(t and set(t) - {"badge", "equalizer", "react", "fit", "vignette"})
+
+
+def framing(t: dict | None) -> tuple[float, float]:
+    """(fit, vignette) of a song's own colours (t, tuning()): how much of its cover a look spreads behind it shows, and
+    the look's vignette times what. (0, 1) as the looks were made."""
+    return float((t or {}).get("fit", 0.0)), float((t or {}).get("vignette", 1.0))
 
 
 def reacting(settings: dict | None, t: dict | None) -> dict:

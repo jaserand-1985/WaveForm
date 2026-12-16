@@ -254,7 +254,8 @@ def info() -> int:
         kind = ("default" if vid == default else "channel" if "optin" in roles else "legacy" if "legacy" in roles
                 else "world" if "main" in roles else "pick")             # pick: new, not chosen by "Fits each song" yet
         visuals.append({"id": vid, "title": m.get("title", vid), "kind": kind, "family": m.get("family", ""),
-                        "rings": gl.disc_spec(m)[1], "energy": m.get("energy", 2), "emblem": m.get("disc_art") == "emblem"})
+                        "rings": gl.disc_spec(m)[1], "energy": m.get("energy", 2), "emblem": m.get("disc_art") == "emblem",
+                        "backdrop": bool(m.get("backdrop"))})                # spreads the cover behind it: a song's own fit shows
     order = {"default": 0, "channel": 1, "world": 2, "pick": 3, "legacy": 4}
     visuals.sort(key=lambda v: (order[v["kind"]], v["id"]))
     rows = []
