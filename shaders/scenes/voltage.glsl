@@ -1,73 +1,110 @@
 /* meta
 {"title": "Voltage", "family": "channel", "roles": ["pick"], "energy": 2, "mood": [0.62, 0.42], "demo_palette": "static",
  "disc_art": "emblem", "disc_light": true, "disc": [0.0, 0.0, 0.36], "rings": ["none"], "ring_soft": 0.6,
- "kick_light": 1.0, "ring_fx": {"shade": 0.0, "rays": 0.0, "dust": 0.0, "shock": 0.0, "rim": 0.0}, "ring_hold": 60.0,
- "post": {"bloom": 0.8, "threshold": 0.85, "vignette": 0.55}}
+ "kick_light": 1.0, "ring_fx": {"shade": 0.0, "rays": 0.0, "dust": 0.0, "shock": 0.0, "rim": 0.0},
+ "post": {"bloom": 0.85, "threshold": 0.9, "vignette": 0.55}}
 */
-// voltage -- the badge is charged, and the music is its discharge. The StaticTrapeze badge already wears a crown of
-// lightning in its print; here that charge leaves it.
-//   - Calm: a few long filaments of plasma, as in a plasma lamp, wander slowly out from the rim (their pace is the
-//     musical clock's). Each stands in its band's direction (bass at the top, the same both sides) and reaches as far
-//     as that band is loud, so their tips draw the spectrum's outline; a kick lights them and throws them a little
-//     further. A louder passage brings more of them, quicker, branching.
-//   - The build: they are drawn back into the rim, the charge gathers there as a white corona, and it crackles.
-//   - The drop: it discharges. Lightning, jagged and branching, strikes out to the frame's edges, one or two great
-//     channels among lesser ones, a new set each drop; their cores flicker on every kick while their glow holds (a
-//     wide light that flickers is a strobe). Sparks are thrown off on the kicks and fall as they cool; one soft swell
-//     of light, the drop's shock, runs out through the air.
-//   - The air: a dark haze, lit where the discharge is; far off in it the storm flickers now and then, more often when
-//     the music is loud. Behind it all, the cover, dim and soft.
-//   - The clock: a small ball of lightning, drifting once round from the top, never quite still.
-// Colours: the cover's own (the cores white-hot), so a blue cover gives blue lightning and a gold one gold.
+// voltage -- the badge is the top load of a singing Tesla coil, and the song plays it. Modelled on real discharges:
+//   - Shape: every spark is a channel of straight pieces with kinks at every scale, the angle about the same at each
+//     (the tortuosity of sparks and lightning), forking as it goes; each branch leaves at an angle and bends back to
+//     follow the field outward, carries a share of the current, and the current thins toward every tip. White-hot
+//     cores, the blue-violet glow of air that is breaking down round them.
+//   - Time: a coil fires again and again, and every firing throws a new set of sparks; a camera catches one set a
+//     frame, so the picture crackles frame to frame as real footage does. Nothing in a spark is smoothed over time.
+//   - The music: a spark stands where its band's direction is (bass at the top, the same both sides) and is as long
+//     as the square root of that band's power, as a Tesla coil's spark grows with its power; longer sparks carry more
+//     current; highs bring more of them; silence leaves only the corona. Each frame's sparks are as strong as the
+//     music's own waveform is in that frame's 43 ms against the moments round it.
+//   - Kicks fire a bolt toward where the music is loudest; in a drop it is lightning to the frame's edges, the same
+//     channel through its return stroke and the strokes after it (the flicker in the thin core, the glow following
+//     the kick smoothly: a wide light that flickers is a strobe), a new channel each kick, five at the drop's first.
+//     While a bolt carries the charge the streamers shrink.
+//   - A build pushes more power in: longer streamers, the corona on the rim swelling white-violet.
+//   - The air glows softly round the coil with what it is doing (smoothed); the cover hangs dim and soft behind.
+//   - The clock: a small ball of lightning drifting once round from the top, never quite still.
 
 #define PX (2.0 / u_res.y)
 float sq(float x){ return x * x; }
-float bell(float x){ return exp(-x * x); }
 float wrapPi(float a){ return a - TAU * floor((a + PI) / TAU); }
 
-// smooth 1D noise, -1..1, and a jagged one (straight pieces between random points, as lightning goes)
-float n1(float x){ float i = floor(x), f = x - i; return mix(hash11(i), hash11(i + 1.0), f * f * (3.0 - 2.0 * f)) * 2.0 - 1.0; }
-float nj(float x){ float i = floor(x), f = x - i; return mix(hash11(i), hash11(i + 1.0), f) * 2.0 - 1.0; }
-
+// ---- the music
 float shaped(float v){ return pow(sat((v - 0.10) / 0.85), 1.3); }
-float bandF(float th){ return 0.05 + 0.72 * min(abs(th), PI) / PI; }
+float bandF(float th){ return 0.05 + 0.72 * min(abs(th), PI) / PI; }          // bass at the top, the same both sides
 float levelAt(float th, float lod){ return shaped(specSoft(bandF(th), 0.0, lod + u_soft)); }
-float thump(float age){
-    float a = min(age, 4.1) / 4.267;
-    return sat((specSoft(0.07, a, 1.0) - specSoft(0.07, a + 0.09 / 4.267, 1.0)) * 3.2);
-}
 float loudness(float age){
     float a = min(age, 4.2) / 4.267;
     return (specSoft(0.15, a, 4.0) + specSoft(0.45, a, 4.0) + specSoft(0.75, a, 4.0)) / 3.0;
 }
 
-// ---- a filament's way out from the rim: u is how far out (screen units), the result its sideways wander
-float wanderSmooth(float u, float id, float t){
-    float a = smoothstep(0.0, 0.22, u);
-    return a * (0.070 * n1(u * 2.3 + 97.0 * id + 0.13 * t) + 0.026 * n1(u * 5.9 + 53.0 * id - 0.31 * t)
-              + 0.009 * n1(u * 14.0 + 31.0 * id + 0.80 * t));
+// ---- the shape of a discharge
+// A random function of straight pieces between random values at the integers, -1..1, and its slope; 0 at x = 0.
+vec2 pl(float x, float seed){
+    float i = floor(x), f = x - i;
+    float a = i == 0.0 ? 0.5 : hash11(i + seed), b = hash11(i + 1.0 + seed);
+    return vec2(mix(a, b, f) * 2.0 - 1.0, 2.0 * (b - a));
 }
-float wanderJag(float u, float id, float t){
-    float a = smoothstep(0.0, 0.08, u);
-    return a * (0.090 * nj(u * 3.1 + 97.0 * id + 0.05 * t) + 0.038 * nj(u * 8.3 + 53.0 * id + 0.11 * t)
-              + 0.016 * nj(u * 21.0 + 31.0 * id) + 0.006 * nj(u * 57.0 + 17.0 * id));
+// The sideways wander of a discharge u along its way (u >= 0), and its slope: straight pieces with kinks at every
+// scale, about the same angle at each (the tortuosity of real sparks and lightning). scale: the size of its largest
+// kinks against a long spark's.
+vec2 kinks(float u, float seed, int oct, float scale){
+    vec2 s = vec2(0.0);
+    float F = 2.6 / scale, A = 0.13 * scale;
+    for (int k = 0; k < 5; k++){
+        if (k >= oct) break;
+        vec2 n = pl(u * F, seed + 1009.0 * float(k));
+        s += A * vec2(n.x, n.y * F);
+        F *= 2.75; A *= 0.364;
+    }
+    return s;
 }
-float wander(float u, float id, float t, int kind){ return kind == 0 ? wanderSmooth(u, id, t) : wanderJag(u, id, t); }
 
-// A filament leaves the rim at angle th0 and wanders (kind 0: smooth, as plasma; 1: jagged, as lightning). lat: the
-// pixel's sideways offset from the straight line out. Returns the distance to it; slope: its slope there.
-float filDist(float lat, float u, float id, float t, int kind, float extra, float extraSlope){
-    const float e = 0.004;
-    float w0 = wander(u, id, t, kind) + extra;
-    float slope = (wander(u + e, id, t, kind) - wander(u - e, id, t, kind)) / (2.0 * e) + extraSlope;
-    return abs(lat - w0) / sqrt(1.0 + slope * slope);
+// a lit channel at distance d with current I: a white-hot core, a tight glow and a wide one. The glows are times
+// g_glow: a lightning stroke's flicker is in its thin core, its glow follows the kick smoothly (a wide light that
+// flickers is a strobe).
+float g_glow = 1.0;
+void addLight(inout vec3 acc, float d, float I){
+    float wc = max(0.6 * PX, 0.0013 * sqrt(I));
+    acc.x += I * exp(-sq(d / wc));
+    acc.y += I * g_glow * 0.0055 * 0.0055 / (d * d + 0.0055 * 0.0055);
+    acc.z += I * g_glow * 0.03 * 0.03 / (d * d + 0.03 * 0.03) * smoothstep(0.16, 0.08, d);
 }
 
-// the light of one filament at distance d: a hot core and two glows (inner, outer); each fades to nothing before the
-// distance where the loops stop looking (no seams)
-vec3 filLight(float d, float wc, float wi, float wo, float cut){
-    float f = smoothstep(cut, 0.6 * cut, d);
-    return vec3(exp(-sq(d / wc)), wi * wi / (d * d + wi * wi), wo * wo / (d * d + wo * wo) * f) * vec3(1.0, f, 1.0);
+// One discharge leaving the rim at angle th0, tilted (tb: the tangent of its angle off straight out), L long, carrying
+// current I; the pixel is u out from the rim and lat round from th0's line. It forks: nb branches, each leaving at an
+// angle and bending back toward the field (straight out), carrying a share of the current; the current thins toward
+// every tip.
+void discharge(inout vec3 acc, float u, float lat, float L, float I, float tb, float seed, float scale, int oct, int nb){
+    if (u < -0.03 || u > L + 0.10) return;
+    float uc = clamp(u, 0.0, L);
+    vec2 k = kinks(uc, seed, oct, scale);
+    float w = tb * uc + k.x, sl = tb + k.y;
+    float d = abs(lat - w) / sqrt(1.0 + sl * sl);
+    d = length(vec2(d, max(u - L, 0.0) + max(-u, 0.0)));
+    float a = uc / L;
+    float Ia = I * (1.0 - 0.8 * pow(a, 1.4));
+    addLight(acc, d, Ia);
+    for (int b = 0; b < 7; b++){
+        if (b >= nb) break;
+        float fb = float(b);
+        float bs = seed + 37.0 * (fb + 1.0);
+        float ub = L * (0.10 + 0.82 * hash11(bs + 3.0));
+        float s = u - ub;
+        float lb = (L - ub) * (0.25 + 0.6 * hash11(bs + 5.0)) + 0.012;
+        if (s < -0.02 || s > lb + 0.08) continue;
+        float sc = clamp(s, 0.0, lb);
+        vec2 kp = kinks(ub, seed, oct, scale);
+        float wp = tb * ub + kp.x, slp = tb + kp.y;
+        float ta = (hash11(bs + 7.0) < 0.5 ? -1.0 : 1.0) * (0.5 + 0.8 * hash11(bs + 11.0));
+        float D = 0.03 + 0.10 * hash11(bs + 13.0) * scale;
+        float bend = exp(-sc / D);
+        vec2 kb = kinks(sc, bs * 7.0 + 101.0, max(oct - 1, 1), 0.55 * scale);
+        float wb = wp + (slp + ta) * D * (1.0 - bend) + kb.x;
+        float slb = (slp + ta) * bend + kb.y;
+        float db = abs(lat - wb) / sqrt(1.0 + slb * slb);
+        db = length(vec2(db, max(s - lb, 0.0) + max(-s, 0.0)));
+        float Ib = I * (1.0 - 0.8 * pow(ub / L, 1.4)) * (0.22 + 0.3 * hash11(bs + 17.0)) * (1.0 - 0.85 * pow(sc / lb, 1.2));
+        addLight(acc, db, Ib);
+    }
 }
 
 // the cover far behind, dim (the Default looks' backdrop)
@@ -77,7 +114,7 @@ vec3 cover_back(vec2 p, float r){
     float zoom = 0.95 * (1.0 + 0.010 * sin(0.045 * u_time + TAU * u_seed) + 0.012 * u_energy);
     vec2 c = (p - drift) / zoom, e = extent - abs(c);
     float m = smoothstep(0.0, 0.52, e.x) * smoothstep(0.0, 0.44, e.y);
-    vec3 pic = art_soft(c * 0.5 / extent + 0.5, 3.2 + 1.0 * (1.0 - smoothstep(0.44, 1.2, r)));
+    vec3 pic = art_soft(c * 0.5 / extent + 0.5, 3.0 + 1.0 * (1.0 - smoothstep(0.44, 1.2, r)));
     pic = art_cap(pic * art_gain(0.007), 0.035);
     return mix(vec3(luma(pic)), pic, 0.85) * smoothstep(0.0, 1.0, m);
 }
@@ -89,194 +126,120 @@ vec4 scene(vec2 p, vec2 uv){
     float lift = smoothstep(0.0, 1.0, u_energy);
     float build = smoothstep(0.0, 1.0, u_build);
     float drop = u_drop;
-    float T = u_time, F = u_flow;
 
-    // the drop's age, from its row
-    float tau = 1e3, bs = 0.0;
-    for (int i = 0; i < HITS; i++){
-        if (u_hits[i].y > 0.003 && u_hits[i].x < tau){ tau = u_hits[i].x; bs = u_hits[i].y; }
-    }
-
-    // ---- the badge, lit from its rim by the discharge (behind the disc: its light map)
+    // ---- the badge: the top load, lit at its rim by the corona (behind the disc: its light map)
     if (r < R - 2.0 * PX){
         if (u_badge_light == 0) return vec4(0.0, 0.0, 0.0, 1.0);
         vec2 qb = x / R;
-        float rq = length(qb);
-        float lit = smoothstep(0.80, 0.99, rq) * (0.25 + 0.5 * lift + 0.8 * build) * (0.5 + levelAt(th, 2.0));
+        float lit = smoothstep(0.85, 0.99, length(qb)) * (0.15 + 0.35 * lift + 0.8 * build);
         if (u_badge_light == 2) return vec4(meter(qb, 1.0 + lit), 1.0);
         float tintb = smoothstep(-0.6, 0.6, qb.x);
         return vec4(1.0 + lit, 0.16 * lit * (1.0 - tintb), 0.16 * lit * tintb, 1.0);
     }
 
-    vec3 cHot = mix(vec3(1.0), C_HOT / max(luma(C_HOT), 0.05), 0.35);
-    vec3 cIn = C_HI / max(luma(C_HI), 0.05);
-    vec3 cOut = C_MID / max(luma(C_MID), 0.05);
+    float u = r - R;
+    vec3 acc = vec3(0.0);
 
-    vec3 L = vec3(0.0);                 // the filaments' light: x hot cores, y inner glow, z outer glow (lights the air)
+    // the strike's envelope (below), needed first: while a bolt carries the charge the streamers shrink
+    float big = drop + (1.0 - drop) * 0.45 * u_big;
+    float age = -0.18 * log(max(u_kick, 1e-4));
+    float re = exp(-age / 0.02) + 0.8 * exp(-sq((age - 0.06) / 0.012)) + 0.5 * exp(-sq((age - 0.12) / 0.015));
+    float env = u_kick * (1.0 - (0.2 + 0.25 * drop) * (1.0 - min(re, 1.0)));
 
-    // ---- the tendrils: the spectrum's reach in each direction (bass at the top), wandering as plasma does. A calm
-    // passage has a few long, slow ones; a loud one all of them, quick.
-    const int NTD = 20;
-    for (int i = 0; i < NTD; i++){
-        float fi = float(i);
-        float hi = hash11(fi * 3.7 + 5.0);
-        float pres = smoothstep(hi - 0.12, hi + 0.12, 0.55 + 0.60 * lift + 0.3 * drop);
-        if (pres < 0.01) continue;
-        float th0 = TAU * (fi + 0.5 + 0.40 * n1(0.035 * F + 11.0 * fi + 61.0 * u_seed) + u_seed) / float(NTD) + 0.010 * T;
+    // ---- the streamers: the coil fires again and again, and every firing throws a new set of sparks; a camera catches
+    // one set a frame. A spark stands where its band's direction is (bass at the top) and is as long as the square
+    // root of that band's power (a Tesla coil's spark grows so with its power); the longer ones carry more current;
+    // highs bring more of them; silence none. The coil is driven by the music's own waveform: each frame's sparks are
+    // as strong as the sound is in the frame's 43 ms against the moments round it.
+    float tf = floor(u_time / u_dt + 0.5);
+    float setIdx = tf;
+    float sseed = floor(hash11(setIdx) * 65536.0) * 64.0;
+    float wNear = 0.0, wAll = 0.0;
+    for (int k = 0; k < 8; k++){
+        float xk = 0.06 + 0.88 * (float(k) + 0.5) / 8.0;
+        vec2 wv = wave(xk);
+        float e = 0.5 * (wv.x * wv.x + wv.y * wv.y);
+        wAll += e;
+        if (k >= 2 && k <= 5) wNear += e;
+    }
+    float drive = clamp(sqrt(wNear / 4.0) / max(sqrt(wAll / 8.0), 1e-3), 0.6, 1.4);
+    float dens = 0.55 + 0.45 * smoothstep(0.03, 0.4, u_high);
+    float Lmax = (0.36 + 0.26 * lift + 0.28 * drop) * (1.0 + 0.35 * build) * (1.0 - 0.35 * env * big);
+    const int NS = 14;
+    for (int c = 0; c < NS; c++){
+        float fc = float(c);
+        float cs = sseed + 8.0 * fc;
+        float th0 = TAU * (fc + hash11(cs)) / float(NS);
         float lat = r * wrapPi(th - th0);
-        if (abs(lat) > 0.36) continue;
-        float lv = levelAt(th0, 2.2);
-        float Lr = ((0.26 + 0.10 * lift + 0.46 * lv + 0.12 * lv * drop) * (1.0 - 0.70 * build) + 0.10 * u_kick * u_big) * (0.6 + 0.8 * hi);
-        float u = r - R;
-        if (u > Lr + 0.20) continue;
-        float id = fi + 1.0 + 100.0 * floor(u_seed * 50.0);
-        float d = filDist(lat, u, id, F, 0, 0.0, 0.0);
-        float fade = smoothstep(Lr, Lr * 0.45, u) * smoothstep(-0.004, 0.006, u) * pres;
-        float I = (0.30 + 0.9 * lv) * (0.50 + 0.50 * lift) * (1.0 - 0.45 * drop) * (1.0 + 0.5 * u_kick * u_big);
-        float z = hash11(fi * 9.0 + 2.0) * 2.0 - 1.0;                  // nearer (+) or farther (-) than the badge
-        float wc = (0.0015 + 0.0014 * smoothstep(0.2, 0.0, u)) * (1.0 + 0.8 * max(z, 0.0));
-        I *= 0.75 + 0.35 * z;
-        L += I * fade * filLight(d, wc, 0.009, 0.035, 0.30);
-        // branches peel away from it, more of them when the music is loud
-        for (int b = 0; b < 2; b++){
-            float fb = float(b);
-            if (hash11(fi * 5.0 + fb * 17.0) > 0.35 + 0.6 * lift) continue;
-            float ub = Lr * (0.28 + 0.28 * fb + 0.1 * hash11(fi + fb * 31.0));
-            if (u < ub) continue;
-            float side = hash11(fi * 7.0 + fb * 3.0 + 1.0) < 0.5 ? -1.0 : 1.0;
-            float s = u - ub;
-            float div = side * (0.35 + 0.3 * hash11(fi * 2.0 + fb));
-            float extra = div * s + 0.8 * wanderSmooth(s, id + 40.0 + 20.0 * fb, F);
-            float db = filDist(lat, u, id, F, 0, extra, div);
-            float Lb = Lr * (0.50 - 0.12 * fb);
-            float fadeb = smoothstep(Lb, 0.35 * Lb, s) * smoothstep(0.0, 0.012, s) * pres;
-            L += 0.6 * I * fadeb * filLight(db, 0.0012, 0.008, 0.030, 0.25);
-        }
+        if (abs(lat) > 0.45 * Lmax + 0.12) continue;
+        float lv = levelAt(th0, 1.2);
+        float power = lv * (0.60 + 0.40 * lift) + 0.35 * build * (0.3 + lv) + 0.25 * drop * lv;
+        if (hash11(cs + 1.0) > smoothstep(0.012, 0.14, power) * dens) continue;
+        float hl = hash11(cs + 2.0);
+        float L = Lmax * sqrt(power) * (0.30 + 0.70 * hl * hl) + 0.02;
+        if (u > L + 0.10) continue;
+        float I = (0.35 + 0.65 * power) * (0.45 + 0.55 * hl) * (0.75 + 0.25 * hash11(cs + 3.0)) * (1.0 - 0.35 * build) * drive;
+        float tb = (hash11(cs + 4.0) - 0.5) * 0.9;
+        float scale = clamp(L / 0.55, 0.3, 1.3);
+        int nb = 2 + int(5.0 * hash11(cs + 5.0) * (0.3 + 0.7 * hl));
+        discharge(acc, u, lat, L, I, tb, floor(hash11(cs + 6.0) * 65536.0) * 64.0, scale, 4, nb);
     }
 
-    // ---- the build: the charge crackles round the rim in short sparks
-    if (build > 0.01){
-        float slot = floor(T * 14.0);
-        for (int m = 0; m < 9; m++){
-            float fm = float(m);
-            float hm = hash11(slot * 9.0 + fm);
-            float thm = TAU * hm;
-            float lat = r * wrapPi(th - thm);
-            float u = r - R;
-            float Lm = 0.03 + 0.07 * hash11(slot * 9.0 + fm + 77.0);
-            if (abs(lat) > 0.10 || u > Lm + 0.05) continue;
-            float d = filDist(lat, u, slot + fm * 0.1 + 500.0, T, 1, 0.0, 0.0);
-            float fade = smoothstep(Lm, 0.3 * Lm, u) * smoothstep(-0.003, 0.004, u);
-            L += build * (0.6 + 0.8 * hash11(slot + fm * 3.0)) * fade * filLight(d, 0.0011, 0.006, 0.02, 0.09);
-        }
-    }
-
-    // ---- the drop's lightning: bolts out to the frame's edges, flickering on every kick, a new set each drop
-    float boltI = drop * (0.35 + 0.65 * u_kick) + 1.0 * u_impact;
-    float boltG = drop * (0.80 + 0.20 * u_kick) + 0.25 * u_impact;
-    if (boltG > 0.01){
-        float seed = tau < 60.0 ? floor((u_time - tau) * 10.0) : 7919.0 + floor(u_time / 20.0);   // a set per drop
-        const int NB = 7;
-        for (int j = 0; j < NB; j++){
-            float fj = float(j);
-            float th0 = TAU * (fj + 0.5 + 0.6 * (hash11(seed + fj * 13.0) - 0.5)) / float(NB) + 0.02 * u_time;
+    // ---- the strikes: a kick fires a bolt (in a drop, lightning out to the frame's edges); the same channel through its
+    // return stroke and the strokes after it, a new one each kick. The kick's moment, from the kick impulse
+    // (u_kick = e^(-age / 0.18) for a full kick): it stays the same while the impulse dies away.
+    if (u_kick * big > 0.02 || u_impact > 0.02){
+        float kf = floor((tf * u_dt - age) * 60.0 + 0.5);
+        int n = drop > 0.5 ? 2 : 1;
+        if (u_impact > 0.05) n = 5;
+        for (int s = 0; s < 5; s++){
+            if (s >= n) break;
+            float ss = floor(hash11(kf * 5.0 + float(s)) * 65536.0) * 64.0;
+            // the bolt goes where the music is loudest of three tries
+            float best = -1.0, th0 = 0.0;
+            for (int t = 0; t < 3; t++){
+                float a = TAU * hash11(ss + float(t));
+                float l = levelAt(a, 1.5) + 0.2 * hash11(ss + 9.0 + float(t));
+                if (l > best){ best = l; th0 = a; }
+            }
             float lat = r * wrapPi(th - th0);
-            if (abs(lat) > 0.60) continue;
-            float u = r - R;
-            float id = seed * 0.01 + fj + 200.0;
-            float d = filDist(lat, u, id, T, 1, 0.0, 0.0);
-            float reach = 1.9 * smoothstep(0.0, 0.25, tau);
-            float fade = smoothstep(reach, reach * 0.6, u);
-            float zb = hash11(seed + fj * 5.0 + 3.0) * 2.0 - 1.0;
-            float great = 0.40 + 0.95 * sq(hash11(seed * 3.0 + fj * 19.0 + 7.0));
-            L += great * (0.7 + 0.35 * zb) * fade * vec3(1.8 * boltI, boltG, 0.55 * boltG) * filLight(d, 0.0024 * (0.7 + 0.5 * great) * (1.0 + 0.9 * max(zb, 0.0)), 0.012, 0.05, 0.55);
-            for (int b = 0; b < 3; b++){
-                float fb = float(b);
-                float ub = (0.12 + 0.24 * fb + 0.12 * hash11(seed + fj * 7.0 + fb)) * reach;
-                if (u < ub) continue;
-                float side = hash11(seed + fj * 3.0 + fb * 11.0) < 0.5 ? -1.0 : 1.0;
-                float s = u - ub;
-                float div = side * (0.45 + 0.4 * hash11(fj * 2.0 + fb + seed));
-                float extra = div * s + wanderJag(s, id + 50.0 + 30.0 * fb, T);
-                float db = filDist(lat, u, id, T, 1, extra, div);
-                float Lb = reach * (0.30 - 0.07 * fb);
-                float fadeb = smoothstep(Lb, 0.3 * Lb, s) * smoothstep(0.0, 0.01, s);
-                L += 0.5 * great * fadeb * vec3(boltI, 0.7 * boltG, 0.5 * boltG) * filLight(db, 0.0014, 0.008, 0.035, 0.4);
-            }
+            float L = mix(0.35 + 0.45 * u_big, 1.75 + 0.5 * hash11(ss + 20.0), drop);
+            if (abs(lat) > 0.5 * L + 0.2) continue;
+            float Is = (2.2 + 1.5 * hash11(ss + 21.0)) * big;
+            float I = Is * max(env, 0.8 * u_impact * (1.0 - 0.15 * float(s)));
+            g_glow = max(u_kick, 0.8 * u_impact) * Is / max(I, 1e-4) * 0.8;
+            float tb = (hash11(ss + 22.0) - 0.5) * 0.6;
+            discharge(acc, u, lat, L, I, tb, floor(hash11(ss + 23.0) * 65536.0) * 64.0, clamp(L / 0.55, 0.5, 2.2), 5, 6);
         }
     }
 
-    // ---- sparks: thrown off on the kicks of a drop, falling as they cool
-    float spk = 0.0;
-    if (drop > 0.01){
-        for (int sl = 0; sl < 6; sl++){
-            float slotT = floor(T / 0.2) - float(sl);
-            float age = T - slotT * 0.2;
-            if (age > 1.2) continue;
-            float strength = drop * thump(age) * (0.4 + 0.6 * u_big);
-            if (strength < 0.12) continue;
-            for (int m = 0; m < 5; m++){
-                vec3 h = hash33(vec3(slotT, float(m), 7.0));
-                float a = TAU * h.x;
-                vec2 dir = vec2(sin(a), cos(a));
-                float life = 0.6 + 0.6 * hash11(slotT * 5.0 + float(m) * 3.0);
-                if (age > life) continue;
-                vec2 pos = dir * (R + 0.04 + 0.35 * h.y) + dir * (0.5 + 0.9 * h.z) * (1.0 - exp(-2.2 * age)) / 2.2 - vec2(0.0, 0.30) * age * age;
-                float dd = length(x - pos);
-                spk += strength * sq(1.0 - age / life) * exp(-sq(dd / 0.0026));
-            }
-        }
-    }
+    g_glow = 1.0;
 
-    // ---- the corona: the charge on the rim, brightest before the drop
-    float rim = exp(-max(r - R, 0.0) / (0.018 + 0.02 * build)) * (0.25 + 0.5 * lift + 1.4 * build) * (0.5 + levelAt(th, 2.0));
+    // ---- the corona: the charge on the rim, a fine violet fuzz that flickers; brightest as a build gathers
+    float V = 0.12 + 0.35 * lift + 1.1 * build + 0.3 * drop;
+    float fuzz = 0.55 + 0.45 * hash11(floor((th / TAU + 0.5) * 360.0) + sseed);
+    float corona = V * fuzz * exp(-max(u, 0.0) / (0.010 + 0.012 * build));
 
-    // ---- the drop's shock: one ring of light through the air
-    float shock = 0.0;
-    if (tau < 2.6){
-        float rs = R + 1.5 * pow(tau, 0.8);
-        float ws = 0.10 + 0.22 * tau;
-        shock = 0.16 * bs * exp(-tau / 0.8) * bell((r - rs) / ws) * smoothstep(0.0, 0.08, tau);
-    }
+    // ---- the air: dark, lit softly round the badge by what the coil is doing (smooth: a wide light that flickers is
+    // a strobe)
+    float P = (0.15 + 0.85 * lift) * smoothstep(0.05, 0.6, loudness(0.15)) + 0.5 * build + 0.6 * drop;
+    vec2 hp = x * 1.2 + vec2(0.0, -0.012 * u_time);
+    float hz = fbm(hp + 0.5 * vec2(fbm(hp * 0.8 + 0.02 * u_time), fbm(hp * 0.8 + 5.0)));
+    float amb = P * exp(-u / 0.40) * (0.4 + 0.9 * hz);
 
-    // ---- the song's clock: a small ball of lightning, once round from the top, never still
+    // ---- the song's clock: a small ball of lightning, once round from the top, never quite still
     float aClk = TAU * progress();
-    vec2 cpos = 0.93 * vec2(sin(aClk), cos(aClk)) + 0.012 * vec2(n1(0.6 * T + 3.0), n1(0.6 * T + 41.0));
+    vec2 cpos = 0.93 * vec2(sin(aClk), cos(aClk)) + 0.012 * vec2(sin(0.7 * u_time + 1.0), cos(0.53 * u_time + 2.0));
     float dc = length(x - cpos);
-    float flick = 0.8 + 0.2 * n1(7.0 * T + 9.0);
-    float orb = flick * (1.3 * exp(-sq(dc / 0.0045)) + 0.10 * 0.022 * 0.022 / (dc * dc + 0.022 * 0.022));
+    float orb = (0.85 + 0.15 * hash11(setIdx + 77.0)) * (1.1 * exp(-sq(dc / 0.0045)) + 0.08 * 0.02 * 0.02 / (dc * dc + 0.02 * 0.02));
 
-    // ---- far off in the haze, the storm: a cloud lit from inside for a moment, flickering as lightning does
-    float far = 0.0;
-    for (int f = 0; f < 2; f++){
-        float per = 2.6 + 1.3 * float(f);
-        float k = floor(T / per + 0.37 * float(f));
-        float tl = T - (k - 0.37 * float(f)) * per;
-        vec3 h = hash33(vec3(k, float(f), 31.0));
-        if (h.z > 0.25 + 0.55 * lift + 0.2 * drop) continue;
-        float t0 = 0.4 * h.x * per;
-        float a = tl - t0;
-        if (a < 0.0 || a > 0.7) continue;
-        float env = smoothstep(0.0, 0.05, a) * exp(-a / 0.22) * (0.65 + 0.35 * sin(a * 48.0 + 6.0 * h.y));
-        float ang = TAU * h.y;
-        vec2 c = vec2(1.25 * sin(ang) * (u_res.x / u_res.y) * 0.62, 0.75 * cos(ang));
-        far += env * exp(-sq(length(x - c) / (0.30 + 0.15 * h.x)));
-    }
-
-    // ---- the air: a haze, lit by the discharge where it is
-    vec2 hp = x * 1.25 + vec2(0.0, -0.015 * T);
-    float hz = fbm(hp + 0.6 * vec2(fbm(hp * 0.8 + 0.02 * T), fbm(hp * 0.8 - 0.017 * T + 5.0)));
-    float hz2 = fbm(x * 3.1 + vec2(0.011 * T, 0.0) + 3.0 * hz);
-    float air = 0.12 + 1.7 * sq(hz) * (0.5 + 0.8 * hz2);
-
-    vec3 col = cover_back(p, r) * (0.7 + 0.3 * lift) + C_BG * 0.012 * (0.5 + hz);
-    col += cOut * L.z * 0.08 * air;                      // the air lit round the discharge
-    col += mix(cOut, cIn, 0.3) * far * 0.045 * (0.3 + air);
-    col += cIn * L.y * 0.24;                             // the glow round each filament
-    col += cHot * L.x * 1.6;                             // the hot cores
-    col += cIn * rim * 0.9;
-    col += mix(cIn, cHot, 0.4) * shock * air * 1.2;
-    col += mix(cHot, cIn, 0.5) * orb;
-    col += cHot * spk * 2.2;
+    vec3 cCore = vec3(0.93, 0.92, 1.0);
+    vec3 cGlow = vec3(0.60, 0.50, 1.0);
+    vec3 cHalo = vec3(0.62, 0.40, 1.0);
+    vec3 col = cover_back(p, r) * (0.8 + 0.4 * P) + C_BG * 0.010;
+    col += cHalo * amb * 0.035;
+    col += cHalo * acc.z * 0.04 + cGlow * acc.y * 0.55 + cCore * acc.x * 4.5;
+    col += cGlow * corona * 0.9;
+    col += mix(cCore, cGlow, 0.4) * orb;
     return vec4(col, 1.0);
 }

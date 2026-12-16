@@ -21,7 +21,7 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
-## Voltage, Opus 5.5's look (2026-12-15, the answer after Tension; role `pick`; draft 1 waiting for the owner)
+## Voltage, Opus 5.5's look (2026-12-15, the answer after Tension; role `pick`; round 2's draft waiting for the owner)
 
 The owner on Tension's draft: "progress tracker is too visible. try a different style", "rainbow effects are a little
 much", "the style seems pretty minimal, just a 'simple' ring", "rejected. try something else. this should be a
@@ -51,9 +51,38 @@ visual/audio cinematic experience". High draft of One More Day again.
 - Checks: `qa` One More Day: flash 0.5, over, dark and fog 0, jump 9.7, drop/x 2.54; Break The Sky: flash 1.0, jump
   3.4, drop/x 1.50. 17.8 ms a frame at 1440p with 4 samples (Cymatics 15.5). `check_scenes()` []. Stills on the covers
   of Deep Territory, Velvet Eclipse, Above the Clouds, Gold to Silver, Break The Sky, Sea of Glass.
-- Draft 1: One More Day, High (1440p60, 4 samples), the channel badge with its equalizer playing, seed 0.37.
-- Stills and scripts (git-ignored): `previews\voltage_dev\` (`see.py`, `covers.py`, `high.py`, earlier versions as
-  `voltage_v*.glsl`).
+- Draft 1: One More Day, High (1440p60, 4 samples), the channel badge with its equalizer playing, seed 0.37. The
+  owner: "Looks nothing like electricity at all. i like the idea, but model it after electricity/lightning/tesla coil.
+  Attention to detail matters here with how it behaves with the waveform data", "model it after ACTUAL
+  electricity/lightning/tesla coil".
+- Round 2 (the round-1 list above is what it replaced; the shader's header has round 2): the badge is the top load of a
+  singing Tesla coil. What made round 1 read as roots and fire rather than electricity, and what replaced it:
+  - Shape: smooth wavy filaments and orange glow. Now every spark is straight pieces with kinks at every scale, the
+    angle about the same at each (`kinks`: piecewise-linear noise, amplitude times frequency constant per octave), the
+    tortuosity real sparks and lightning have; it forks, each branch leaving at an angle and bending back to follow
+    the field, carrying a share of the current, thinning to every tip. White-hot cores, the blue-violet glow of air
+    breaking down (physical colours: the cover's are in the backdrop, not in the sparks).
+  - Time: filaments that persisted and wiggled. Now a new set of sparks every frame (a coil fires again and again; a
+    camera catches one set a frame), so it crackles as footage of a real coil does; only the corona and the air's
+    glow are smooth.
+  - The music: a spark stands in its band's direction (bass at the top) and is as long as the square root of the
+    band's power (a Tesla coil's spark length goes so with power); longer sparks carry more current; highs bring more
+    sparks; each frame's sparks are as strong as the waveform in the frame's 43 ms against the moments round it
+    (`u_wave`); quiet notes still throw small sparks (the owner on Cymatics' outro: "too still even though there were
+    quiet sounds still playing"); silence leaves the corona.
+  - Kicks fire a bolt where the music is loudest; in a drop, lightning to the frame's edges, the same channel through
+    its return stroke and the strokes after it. The kick's moment comes from `u_kick` itself (age = -0.18 ln u_kick
+    for a full kick: constant while it dies away, so the channel holds and a new kick gets a new one). The re-strike
+    flicker is in the thin core only; the glow follows `u_kick` smoothly (with the flicker in the glow `qa` gave 3.5
+    flashes a second). Five bolts at the drop's first kick. Streamers shrink while a bolt carries the charge.
+  - Gone: the plasma tendrils, the drop's shock ring, the sparks thrown off, the far storm flickers, `ring_hold`.
+- Checks (round 2): `qa` One More Day: flash 2.0, over, dark and fog 0, jump 12.9, drop/x 1.60; Break The Sky: flash
+  2.0, jump 5.9, drop/x 1.51. 14.6 ms a frame at 1440p with 4 samples. Stills on the six covers above: white-violet
+  discharge on each, the cover's colours behind it.
+- Drafts of round 2: "Voltage II" (One More Day, High, the equalizer playing, seed 0.37), then "Voltage III", the
+  same with quiet notes throwing visible sparks (II's first 35 seconds were nearly empty). III is the one to watch.
+- Stills and scripts (git-ignored): `previews\voltage_dev\` (`see.py`, `covers.py`, `high.py`; round 1 as
+  `voltage_round1.glsl`, its steps as `voltage_v*.glsl`, round 2's steps as `voltage_r2*.glsl`).
 
 ## Tension, Opus 5.5's look (2026-12-15, the day's third answer): rejected, removed
 
