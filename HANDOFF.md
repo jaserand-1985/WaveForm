@@ -21,6 +21,21 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
+## Mandala II, another agent's look (2026-12-16; role `pick`; the owner: "just updated Mandala", released in 0.1.0.65)
+
+- `shaders/scenes/mandala_ii.glsl` (its header says what each part does): a badge look (`"disc_art": "emblem"`), a
+  flower of pleated silk and enamel in three whorls; each petal owns a pitch, its fold opens to that note and the light
+  in its veins remembers the attack. Lace in a tilted plane behind the corolla (fourteen loops) carries each note out,
+  reaching a loop's far end about a second after the attack. The folds hold closed through a build and the impact
+  (`fold`), then open over the drop (`bloom`); a main drop lets a flower of sparks loose, soft drops do not. In the
+  second half of a song the folds turn over the other way. Point pass: `"particles": 670720` (AIR + 65536 points
+  with fixed identities). The cover behind goes through `art_soft` and `art_cap`, so Size and Brightness apply.
+- The original `mandala` (a world, role `main` and `drop`) is unchanged.
+- Draft: `D:\Shared\Subharmonic Horizon (Mandala II).mp4` (High, the equalizer playing, seed 0.2601; flash 0.0).
+  Checked here before it was committed: `check_scenes` clean, stills at 20 s, the drop and 130 s, `preview qa`
+  Velvet Eclipse flash 0.0, over 0, dark 0, fog 0, jump 1.1; acceptance ALL PASSED, API OK. Its study files are in
+  `previews\wip\mandala_study\` (git-ignored).
+
 ## Magnetar, Codex's look (2026-12-15, made beside Tension and Voltage; role `pick`; the owner: done)
 
 - `shaders/scenes/magnetar.glsl`: the badge inside a twisted magnetic field. 768 flux lines on six sheets carry

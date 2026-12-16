@@ -60,9 +60,15 @@ streams of light. A filament for every pitch rises from the badge's rim with the
 which then travel on round the field. The field draws in while a drop builds and opens out when it lands, sending a
 shell of sparks racing out. A small light circles the badge once per song.
 
+**Mandala II**, under **Pick**, opens a flower of pleated silk and enamel round the badge. Each petal answers a pitch:
+its fold opens to that note, and light runs along its veins after the attack. Loops of lace behind the flower carry
+each note outward. The folds close while a drop builds, and a main drop lets a whole flower of sparks loose. In the
+second half of a song the folds slowly turn the other way.
+
 If your logo has an equalizer printed above and below its name, a song's **Appearance** sheet has **Play its
 equalizer** beside its badge: its bars then light up with that song's music in the Default looks, Glasswing,
-Cymatics, Voltage and Magnetar. It is off until you switch it on for a song, and it only shows for such a logo.
+Cymatics, Voltage, Magnetar and Mandala II. It is off until you switch it on for a song, and it only shows for such a
+logo.
 
 **Appearance…**, beside Drops and Lyrics in the Look column, gives a song its own colors, in every look it is made with.
 Start from the cover's colors, WaveForm's own or one of 16 palettes; turn them round the color wheel or make them
@@ -72,11 +78,11 @@ Settings (your logo in the looks made round a logo, the cover in the others), or
 WaveForm's badge or a picture of your own. It also chooses how its picture reacts: camera movement, kick brightness
 and drop flash of its own, in place of Settings' (each slider is as in Settings until you move it; **Use Settings'**
 or a double-click gives it back). Under **The cover behind**, the looks that spread the cover behind them (the Default
-looks, Glasswing, Cymatics, Voltage and Magnetar) can show more of it: **Size** goes from **Fill** (the cover fills the
-picture and its top and bottom are cut, as the looks were made) to **Whole** (all of a square cover, its sides dark,
-its edges fading into them). **Brightness** makes that cover darker or brighter than the look has it. **Vignette** makes
-the picture's edges darker or lighter than the look has them. **Reset…** gives the song back to each look's own colors,
-size, brightness and vignette, and to Settings' reactions.
+looks, Glasswing, Cymatics, Voltage, Magnetar and Mandala II) can show more of it: **Size** goes from **Fill** (the
+cover fills the picture and its top and bottom are cut, as the looks were made) to **Whole** (all of a square cover,
+its sides dark, its edges fading into them). **Brightness** makes that cover darker or brighter than the look has it.
+**Vignette** makes the picture's edges darker or lighter than the look has them. **Reset…** gives the song back to
+each look's own colors, size, brightness and vignette, and to Settings' reactions.
 
 ## Get started
 

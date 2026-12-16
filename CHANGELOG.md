@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0.65
+
+- Look: Mandala II, under Pick. A flower of pleated silk and enamel opens round the badge. Each petal answers a pitch: its fold opens to that note, and light runs along its veins after the attack. Loops of lace behind the flower carry each note outward. The folds close while a drop builds, and a main drop lets a whole flower of sparks loose. In the second half of a song the folds slowly turn the other way. Your logo's equalizer plays here too when it is on, and the cover's Size and Brightness in Appearance apply to it.
+
 ## 0.1.0.64
 
 - Appearance: The cover behind has a Brightness slider, between Size and Vignette. It makes the cover behind the looks that spread it (the Default looks, Glasswing, Cymatics, Voltage and Magnetar) darker or brighter, from 0 % to 200 % of what the look has, the cover's highlights too. 100 % is each look as before. It is the song's own, like its size; Reset… gives it back.
