@@ -799,6 +799,14 @@ def test_channel_look():
     assert np.asarray(back, float)[..., 2].mean() > 90, "the cover must be pulled into the emblem's colours"
     art, spr2 = C.dress(red, man["ocean"], "cover", 100)
     assert art.size[0] == art.size[1] >= 2560 and spr2.size == (102, 102), "every other world: the cover's square, the cover in the disc"
+    # A world has a badge in its middle only when the song picks one in its Colors sheet (the owner, 2026-12-15)
+    world, memo = lambda disc, sid="ocean": C.dress(red, man[sid], "cover", 100, disc=disc, memo=memo), {}
+    assert world(None)[1] is world("cover")[1] and np.array_equal(np.asarray(world(None)[1]), np.asarray(spr2)), "else the cover"
+    badge = np.asarray(C.sprite(C.emblem(""), 100, rim=0.0))
+    assert np.array_equal(np.asarray(world("waveform")[1]), badge), "WaveForm's badge, in its own colours"
+    assert world("waveform")[0] is world(None)[0], "a world with a disc keeps the cover behind it"
+    big = np.asarray(world("waveform", "nebula")[0], float)               # nebula paints the cover itself: the badge there
+    assert man["nebula"]["cover"] == "world" and big[..., 2].mean() > 1.5 * big[..., 0].mean(), "the badge, not the red cover"
 
     # the picture: the emblem in the disc, the cover behind
     f = A.analyze_pcm(A.synth_song(), 30)
@@ -812,6 +820,11 @@ def test_channel_look():
     px = px.reshape(180, 320, 3).astype(int)
     assert px[80:100, 150:170].mean() > 12, f"the emblem must be in the disc: {px[80:100, 150:170].mean():.1f}"
     assert 1.0 < px.mean() < 200.0, f"frame is black or blown out (mean {px.mean():.1f})"
+    # the app's pictures of a world (stviz.api stills) take the song's pick too
+    from types import SimpleNamespace
+    oc = eng.load("ocean")
+    _, mid = importlib.import_module("stviz.preview").pictures(SimpleNamespace(art=red), SimpleNamespace(tuning={"badge": "waveform"}), 180, oc, memo={})
+    assert np.array_equal(np.asarray(mid), np.asarray(C.sprite(C.emblem(""), gl.cover_px(180, oc), rim=0.0))), "a world's still: the badge picked"
 
     # The v4 badge is lit in place, never through the cover. A badge's printed equalizer plays the music in every
     # Default look, and only for a song whose colours have it play (the Colors sheet: off unless chosen; others use the app).
@@ -840,7 +853,7 @@ def test_channel_look():
             assert m.get("disc_meter") and middle(m, str(path)).info["badge_light"] == 2, other
             assert "badge_light" not in middle(m, str(path), equalizer=False).info, other
             assert "badge_light" not in middle(m, "waveform").info, other
-        assert "badge_light" not in middle(gl.scene_meta("ocean"), str(path)).info, "a world shows the cover there"
+        assert "badge_light" not in middle(gl.scene_meta("ocean"), str(path)).info, "a world's badge never plays"
         assert C.has_equalizer(str(path)) and not C.has_equalizer("")
         assert gl.scene_meta("ocean").get("disc_meter") is None
         assert C.tuning({"equalizer": True}) == {"equalizer": True} and C.tuning({"equalizer": False}) is None

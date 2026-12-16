@@ -68,7 +68,9 @@ pub fn still_path(engine_root: &Path, song_title: &str, song_file: &str, visual:
     let (age, size) = stamp(Path::new(song_file));
     // The badge is drawn by the engine in every look, including in cached gallery stills.
     let badge = modified(&engine_root.join("stviz").join("badge.py"));
-    let key = format!("{song_title}|{age}:{size}|{visual}|{}|{badge}|a{ANALYSIS_V}|{moment}|{look}", modified(&shader));
+    // cover.py dresses the middle and the backdrop of every look: a still made before it changed is not today's.
+    let dress = modified(&engine_root.join("stviz").join("cover.py"));
+    let key = format!("{song_title}|{age}:{size}|{visual}|{}|{badge}|{dress}|a{ANALYSIS_V}|{moment}|{look}", modified(&shader));
     stills_dir().join(format!("{:016x}.jpg", fnv(&key)))
 }
 

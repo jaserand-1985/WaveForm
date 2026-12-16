@@ -450,10 +450,10 @@ impl App {
         }
     }
 
-    /// What the Default looks have in their middle for this song: Settings' badge (as always unless changed here), the
-    /// song's cover, WaveForm's badge, or a picture.
+    /// What this song has in its middle: as in Settings (Settings' badge in the looks made round a badge, the cover in
+    /// the others), or in every look the song's cover, WaveForm's badge or a picture (the owner, 2026-12-15).
     fn badge_choice(&mut self, ui: &mut egui::Ui, info: &Info, look: &str, window: Option<&eframe::Frame>) {
-        heading(ui, "In the middle of the Default looks");
+        heading(ui, "In the middle");
         let badge = self.colors.own.badge.clone();
         let file_name = |path: &str| std::path::Path::new(path).file_name().map_or(path.to_string(), |n| n.to_string_lossy().to_string());
         let shown = match badge.as_deref() {
@@ -477,17 +477,17 @@ impl App {
             egui::ComboBox::from_id_salt("colors-badge").selected_text(&shown).width(200.0).show_ui(ui, |ui| {
                 let settings = self.get_str(&["look", "badge"], "");
                 let theirs = if settings.is_empty() { "WaveForm's badge".to_string() } else { file_name(&settings) };
-                if ui.selectable_label(badge.is_none(), "As in Settings").on_hover_text(format!("Settings' logo: {theirs}")).clicked() {
+                if ui.selectable_label(badge.is_none(), "As in Settings").on_hover_text(format!("Settings' logo ({theirs}) in the looks made round a logo, the cover in the others")).clicked() {
                     picked = Some(None);
                 }
-                if ui.selectable_label(badge.as_deref() == Some("cover"), "The song's cover").on_hover_text("Its cover in the middle, as it is").clicked() {
+                if ui.selectable_label(badge.as_deref() == Some("cover"), "The song's cover").on_hover_text("Its cover in the middle of every look, as it is").clicked() {
                     picked = Some(Some("cover".into()));
                 }
-                if ui.selectable_label(badge.as_deref() == Some("waveform"), "WaveForm's badge").on_hover_text("WaveForm's own badge, whatever Settings have").clicked() {
+                if ui.selectable_label(badge.as_deref() == Some("waveform"), "WaveForm's badge").on_hover_text("WaveForm's own badge in every look, whatever Settings have").clicked() {
                     picked = Some(Some("waveform".into()));
                 }
                 let own_file = badge.as_deref().is_some_and(|b| b != "cover" && b != "waveform");
-                if ui.selectable_label(own_file, "A picture…").on_hover_text("A picture of your own for this song: a round one fits best (PNG, JPG)").clicked() {
+                if ui.selectable_label(own_file, "A picture…").on_hover_text("A picture of your own in every look for this song: a round one fits best (PNG, JPG)").clicked() {
                     choose_file = true;
                 }
             });
@@ -519,7 +519,7 @@ impl App {
                 ui.label(RichText::new("That picture is not there any more: WaveForm's badge is used.").font(theme::small()).color(CAUTION));
                 None
             }
-            _ if !channel => Some("Only in the Default looks; the other looks have the cover in the middle already."),
+            None if !channel => Some("This look keeps the song's cover in the middle unless a logo is picked here."),
             _ => None,
         };
         if let Some(note) = note {

@@ -431,8 +431,10 @@ def dress(art: Image.Image, meta: dict, palette_name: str, px: int, pal_colors: 
     colours when the look's palette is "cover" (recolor), in its own otherwise.
     pal_colors: the look's five colours as hex (colors(), or the named palette's). badge: emblem()'s own.
     tuned: pal_colors are the song's own colours (look_colors()): the emblem takes them, whatever their source.
-    disc: the song's own choice for the middle of the channel look (its tuning's "badge"): "cover" its cover, as it is;
-    "waveform" WaveForm's badge; else a picture's path, in place of Settings' badge. None: Settings'.
+    disc: the song's own choice for its middle (its tuning's "badge"): "cover" its cover, as it is; "waveform" WaveForm's
+    badge; else a picture's path, in place of Settings' badge. None: Settings' in the channel look, the cover in a world.
+    A world shows a badge only when the song picks one (the owner, 2026-12-15), in the badge's own colours: in its disc,
+    or, in a world that paints the cover itself (meta "cover": "world"), where it paints the cover.
     equalizer: the badge's printed equalizer plays the music: the song's own choice (its tuning's "equalizer", the Colors
     sheet; off unless chosen there: WaveForm is not only the owner's, and another badge with bars above and below its
     name must not get the StaticTrapeze layout). With it, a look whose meta has "disc_light" (Glasswing) or "disc_meter" (the other Default looks) gets
@@ -454,7 +456,14 @@ def dress(art: Image.Image, meta: dict, palette_name: str, px: int, pal_colors: 
         return memo[key]
 
     if meta.get("disc_art") != "emblem":
-        return kept(("big",), lambda: enlarge(square(art))), kept(("sprite", px), lambda: sprite(art, px))
+        if disc in (None, "cover"):
+            return kept(("big",), lambda: enlarge(square(art))), kept(("sprite", px), lambda: sprite(art, px))
+        mine = "" if disc == "waveform" else disc
+        key = ("badge", mine, True)                               # the channel look's own-colour badge, the same picture
+        mark = kept(key, lambda: emblem(mine))
+        # A world that paints the cover itself (meta "cover": "world", no disc) paints the badge in its place
+        big = kept(("big", key), lambda: enlarge(mark)) if meta.get("cover") == "world" else kept(("big",), lambda: enlarge(square(art)))
+        return big, kept(("sprite of", key, px, False, False), lambda: sprite(mark, px, rim=0.0))
     own = palette_name != "cover"
     cols = tuple(pal_colors) if pal_colors else None
     back = kept(("backdrop", own, cols), lambda: backdrop(art, pal_colors or (emblem_palette() if own else palette(art)), 0.75 if own else 0.25))
@@ -490,8 +499,8 @@ def dress(art: Image.Image, meta: dict, palette_name: str, px: int, pal_colors: 
 #   "hue":   degrees, -180..180: every colour turned that far round the Oklab hue circle, its lightness kept
 #   "vivid": 0..2: every colour's chroma times this (0: grey, 1: as it is), its lightness kept
 #   "stops": five "#rrggbb" or null, background to hot accent: a colour picked by hand, used as it is
-#   "badge": what the channel look (the Default looks) has in its middle for this song, in place of Settings' badge:
-#            "cover" the song's cover, "waveform" WaveForm's badge, or a picture's path (dress()'s disc)
+#   "badge": what this song has in its middle in every look, in place of Settings' badge (the channel look) or the
+#            cover (a world): "cover" the song's cover, "waveform" WaveForm's badge, or a picture's path (dress()'s disc)
 #   "equalizer": true: the badge's printed equalizer plays this song's music in the Default looks (dress()'s equalizer;
 #            only a badge with the bars, has_equalizer). Left out: off. The owner, 2026-12-14: under colours, off by default.
 #   "react": how this song's picture reacts, in place of Settings' (config [react]): {"camera", "kick_light", "flash"},

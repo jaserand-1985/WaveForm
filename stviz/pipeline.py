@@ -116,7 +116,7 @@ def _render(song: Path, out: Path, cfg: dict, f: Features, look, progress, gpu) 
                                  tuned=cover.recolored(own), disc=(own or {}).get("badge"),
                                  equalizer=bool((own or {}).get("equalizer")))
         eng.set_art(back)                                      # the cover's square, enlarged with firm edges (the channel look: its backdrop)
-        eng.set_cover(disc)                                    # the cover in the disc (the channel look: the emblem)
+        eng.set_cover(disc)                                    # the cover in the disc (the channel look, or a badge the song picked: the badge)
         if mode != "off":
             eng.set_overlay(title_card(w, h, song.stem, cfg["title"]["artist"], cfg["title"]["font"]))
         mix = drop_mix(f, cfg["look"]["drop_scene_share"]) if b else np.zeros(f.n, np.float32)

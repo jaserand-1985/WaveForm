@@ -305,6 +305,10 @@ sessions: `%USERPROFILE%\.codex\sessions\2026\12\14`).
   picture chosen for the song; never for its cover or WaveForm's badge). `meter` lives in
   `lib/common.glsl`; Emblem, Default v2 and v3 play it too (`disc_meter`); off, Glasswing lights every badge its own way
   (mode 1).
+- A badge a song picks in its Colors sheet (WaveForm's or a picture; its tuning's "badge") is in every look since
+  2026-12-15 (the owner: "Songs that pick it"): in a world's disc, or where a `"cover": "world"` scene paints the cover
+  (`u_art`, `cover.dress`). A song left "As in Settings" keeps its cover in the worlds; the badge's equalizer never
+  plays there. The app's still key has `cover.py`'s time, so stills made before a change to it are made again.
 
 - `shaders/scenes/default_v4.glsl`, role `pick` (Look, Pick; a Default version until 2026-12-15): fins of curved
   glass round the badge (the live spectrum, bass at the top), two wings of light that carry the last two seconds of
