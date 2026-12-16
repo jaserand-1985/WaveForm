@@ -22,8 +22,8 @@ SH = ROOT / "shaders"
 # Per-scene post settings (a scene's meta "post" overrides any of these). punch: the house zoom-in on each kick, times
 # this (0: none, for a world whose camera flies: there it reads as the camera jolting forward). punch_impact: the same
 # for a drop's zoom (1 unless a world asks for none, e.g. singularity: whole-scene zoom reads as camera shake there
-# and the kick/drop LIGHT does the work).
-POST = dict(bloom=0.9, threshold=0.7, exposure=1.0, vignette=0.35, ca=1.0, grain=1.0, sat=1.0, contrast=1.0, punch=1.0, punch_impact=1.0)
+# and the kick/drop LIGHT does the work). flash: the drop's white flash times this (voltage: its own strikes are the flash).
+POST = dict(bloom=0.9, threshold=0.7, exposure=1.0, vignette=0.35, ca=1.0, grain=1.0, sat=1.0, contrast=1.0, punch=1.0, punch_impact=1.0, flash=1.0)
 
 # House style: reactions every scene gets for free, so even a quiet scene lands the big moments.
 # Everything a kick does is scaled by how big the moment is (hit_gain: "big"): the owner found the
@@ -582,6 +582,7 @@ class Scene:
         except moderngl.Error as e:
             raise RuntimeError(f"scene '{self.id}' failed to compile (line numbers are for {self.id}.glsl):\n{e}") from None
         _set(self.prog, u_spec=0, u_wave=1, u_prev=2, u_art=3, u_noise=4, u_ring=5)
+        self.discharge = self.prog.get("u_discharge", None)
         self.vao = eng.ctx.vertex_array(self.prog, [])
         self.tex = [eng._target(eng.w, eng.h) for _ in range(2 if self.feedback else 1)]
         self.fbo = [eng.ctx.framebuffer(t) for t in self.tex]
@@ -641,6 +642,7 @@ class Engine:
         self._kl = KICK_LIGHT                             # this frame's kick light: the world's, times [react] kick_light
         self._hitc = None                                 # (features, song, soft, hit_table) of the song being rendered
         self._push = self._badge = None                   # motion curves computed with the hit table
+        self._discharge = None                            # optional discharge history, also built once per song
         self._clocks = (None, {})                         # (features, {scene id: clock()}) of the song being rendered
         self._disc = dict(u_disc=(*DISC[:2], DISC[2]), u_disc0=DISC[2], u_fx=(0.6, 1.0, 1.0, 1.0), u_fx2=(1.0, 1.0, 0.0))
 
@@ -723,6 +725,11 @@ class Engine:
         self.spec.build_mipmaps()
         self.wave.write(f.wave(i).tobytes())
         u = self.scalars(f, i)
+        if a.discharge is not None or (b is not None and b.discharge is not None):
+            from .voltage import timeline
+            if self._discharge is None:
+                self._discharge = timeline(f, self._badge[1] if self._badge is not None else f.s["kick"])
+            u["discharge"] = self._discharge[i]
         u.update(time=i / f.fps, dt=1.0 / f.fps, dur=f.duration, seed=seed,
                  dflow=float(f.s["flow"][min(i + 1, f.n - 1)] - f.s["flow"][i]),
                  clock=lambda sc: self._clock(f, i, sc))
@@ -774,6 +781,7 @@ class Engine:
             # Changing a look's softness changes camera easing, not which notes the badge follows.
             if c is None or c[0] is not f:
                 self._badge = badge_motion(f, table) if getattr(f, "hits", None) is not None else None
+                self._discharge = None
             c = self._hitc = (f, self.song, (hs, self.ring_soft), table)
         if getattr(f, "hits", None) is not None:
             u["kick"], u["hits"], u["zoom"] = hits_at(c[3], i, f.fps, self.ring_hold)
@@ -833,6 +841,8 @@ class Engine:
         m = p.get("u_hits", None)
         if m is not None:
             m.write(np.ascontiguousarray(u["hits"][:m.array_length], np.float32).tobytes())
+        if sc.discharge is not None:
+            sc.discharge.write(u["discharge"][:sc.discharge.array_length].tobytes())
         _set(p, u_soft=u["soft"], u_kick=u["kick"] * self._kl)   # a kick's light, as much as this world shows of it
         ago = p.get("u_clock_ago", None)            # only a scene that reads its own clock has them
         now, step, behind = u["clock"](sc) if ago is not None or p.get("u_clock", None) is not None else (0.0, 0.0, None)
@@ -894,7 +904,7 @@ class Engine:
              u_grain=P["grain"] * H["grain"],
              u_sat=P["sat"] * (1 - H["build_desat"] * build),
              u_contrast=P["contrast"],
-             u_flash=H["flash"] * fl * imp ** 6,     # ~5 frames: a flash, not a fog
+             u_flash=H["flash"] * P["flash"] * fl * imp ** 6,     # ~5 frames: a flash, not a fog
              u_punch=cam * (P["punch"] * H["punch"] * u.get("zoom", kick) * big + P["punch_impact"] * H["punch_impact"] * imp * self.song))
         if self.lyrics is not None:
             self.lyrics.bind(self.p_comp, u["time"], u, self._disc["u_disc"])

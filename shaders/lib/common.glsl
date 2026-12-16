@@ -47,6 +47,7 @@ uniform float u_clock;                 // the look's own clock (meta "clock": gl
 uniform float u_clock_ago[CLOCK_AGO];  // how far that clock stood behind, now and every 2/15 s back through the spectrum's 4.27 s:
                                        // use clock_age()
 uniform float u_soft;                  // the song: 0 punchy .. 1 calm (gl.song_soft). A calm song's light swells, it does not snap.
+uniform vec4 u_discharge[43];          // Voltage only: what the music does to its arcs, its sky and its notes, worked out a song ahead (stviz/voltage.py timeline)
 uniform sampler2D u_spec;              // x: 30 Hz..16 kHz log, y: age, 0 = now .. 1 = 4.27 s ago
 uniform sampler2D u_wave;              // x: 43 ms of waveform, r = left, g = right, -1..1
 uniform sampler2D u_prev;              // feedback scenes only: this scene's previous frame

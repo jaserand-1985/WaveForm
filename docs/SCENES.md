@@ -36,7 +36,7 @@ and helper (`pal`, `palc`, `spec`, `specAt`, `wave`, `fbm`, `fbm3`, `tnoise`, `c
 | `clock` | `[a, b, c]`: the look runs a clock of its own, `u_clock` (`gl.clock`). Its pace against real time is `a + b` x the musical clock's pace while the song is not in a drop (the musical clock, `u_flow`, runs 0.4 in a calm passage and 1.6 in the hardest), and `c` inside a drop, easing from one to the other as the drop comes and goes. For things that should drift while the music is calm and race in a drop. Used by `magnetar` for the rotating field and by `default_v4` (`[0.094, 0.201, 1.0]`: its wings move a fifth as fast in a calm passage as in a drop; the owner: "the slow wing flow in calm parts like v1 does"). Not for something that travels on through the change of pace: `cymatics` had one, and when a drop ended every wave on its way slowed down where it was (the owner: "I see the rough waves literally slow down instead of dissipating normally"); its water runs on real time. Without it `u_clock` is `u_flow`. |
 | `ring_hold` | Seconds the newest main drop's row stays in `u_hits` (`gl.hits_at`), after the others, for a world whose drop sends out something that travels further than a ring lives (2.25 s). Only `cymatics` (6.5: its wave train runs on until the last of it has left the frame; the owner: "ripples should continue until they are off screen especially during drops"). Without it the row goes with its ring, as always. |
 | `soft_rise` | Seconds over which a soft drop (a drop with no ring) comes in: the world's drop light (`u_drop`, `u_impact`, `u_big`) and the engine's flash, bloom, colour fringe and drop zoom swell in over that long, and a build-up lets go over it, where a drop lands in one frame (`gl.Engine.frame`). Main drops are untouched. Only `nebula` (0.175): the owner, of its soft drop's flash, "should be more soft/gradual", "only for nebula"; from drafts, 0.35 "too soft" (no flash left at all) "and a tiny bit more brightness", 0.1 "too quick". The fade is a main drop's, timed from the drop's start, so a longer rise also means a lower, shorter peak. |
-| `post` | Overrides for `gl.POST`: `bloom`, `threshold`, `exposure`, `vignette`, `ca`, `grain`, `sat`, `contrast`, `punch` (the house zoom-in on each kick, times this; `0` in a world whose camera flies, such as `cubes`, where it reads as the camera jolting forward on the beat; a drop's zoom stays unless `punch_impact` is `0` too, as in `singularity`, where any whole-scene zoom reads as camera shake). |
+| `post` | Overrides for `gl.POST`: `bloom`, `threshold`, `exposure`, `vignette`, `ca`, `grain`, `sat`, `contrast`, `punch` (the house zoom-in on each kick, times this; `0` in a world whose camera flies, such as `cubes`, where it reads as the camera jolting forward on the beat; a drop's zoom stays unless `punch_impact` is `0` too, as in `singularity`, where any whole-scene zoom reads as camera shake), `flash` (the white flash on a drop, times this; `voltage` 0.30: its own strikes are the flash, and the full one turned the dark behind them grey). |
 
 What a scene does **not** do: tone mapping, gamma, bloom, vignette, grain, chromatic aberration,
 fades, the drop flash, the kick zoom-punch, the title. The engine adds those to every scene
@@ -152,6 +152,19 @@ vec4 scene(vec2 p, vec2 uv){ return vec4(C_BG, 1.0); }
 selected curves form continuous filaments. The spectrum at the badge releases sparks, while older
 notes travel around the sheets. Its clock slows in quiet passages. The expanding shell uses the
 main drop's real age so it travels independently of the field. Choose it through **Look → Pick**.
+
+**Voltage** (`voltage.glsl`) draws lines with it: samples along crooked paths. What that took:
+
+- Everything that changes shape does so from frame to frame, never between the sub-samples of one frame (`frameTime`):
+  motion inside a frame is drawn as copies side by side.
+- `route` hands back how stretched the path is at each sample, so a line is as bright in its bends as on its straights,
+  and `lineFlux` widens a sample that stands far from the next one: without it thin lines fall into dots.
+- A wide glow follows the same path as the core. On a simpler path it stands beside it as a second, blurred line.
+
+**A look that needs a memory.** A shader sees one frame. What Voltage's arcs do over time (strike, hold, let go, cool) is
+worked out a song ahead in `stviz/voltage.py` and handed over as `u_discharge`, one block of vec4s a frame; `gl.py` builds it
+once a song for a scene that reads it. It works on the analysis' 60 Hz ticks, so every frame rate shows the same events and a
+seek needs no run-up. `voltage.ROWS` and the array's size in `common.glsl` must agree (`tests\acceptance.py` 5j).
 
 ## 2. Art direction (the rules that make it look expensive)
 

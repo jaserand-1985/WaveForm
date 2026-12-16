@@ -1108,6 +1108,55 @@ def test_particles():
         eng.close()
 
 
+def test_voltage():
+    """Voltage's electricity is worked out a song ahead (stviz/voltage.py) and read by its shader: the two agree on the
+    table, a strike is on its drum's frame at every frame rate, the sky answers the volume, the badge stays clean."""
+    V = importlib.import_module("stviz.voltage")
+    declared = (gl.SH / "lib" / "common.glsl").read_text(encoding="utf-8")
+    assert f"u_discharge[{V.ROWS}]" in declared, "common.glsl's u_discharge and voltage.ROWS differ"
+    song = A.synth_song()
+    tables = {}
+    for fps in (60, 30):
+        f = A.analyze_pcm(song, fps)
+        eng = gl.Engine(480, 270, samples=2)
+        try:
+            scene, ring, pal = eng.load("voltage"), eng.load("circle_none"), gl.palettes()["static"]
+
+            def read(i, n):
+                scene.particles = n
+                eng.frame(f, i, scene, pal=pal, seed=0.37, circle=ring)
+                return np.frombuffer(scene.tex[0].read(), np.float16).reshape(270, 480, 4).astype(float)
+
+            count, i = scene.particles, f.events[0][0] + 1                # just after the drop has struck
+            base, lit = read(i, 0), read(i, count)
+            read(0, count)
+            assert np.allclose(read(i, count), lit, atol=0.002, rtol=0.02), "the strike depends on the frame drawn before it"
+            assert np.isfinite(lit).all() and (lit[..., 3] == 1).all()
+            yy, xx = np.mgrid[:270, :480]
+            r = np.hypot(yy - 134.5, xx - 239.5) / 135
+            delta = (lit - base)[..., :3]
+            assert np.abs(delta[r < 0.36]).max() == 0, "a strike was drawn on the badge"
+            assert delta[r > 0.6].mean() > 0.01, "the drop threw nothing at the cage"
+            T = tables[fps] = eng._discharge
+        finally:
+            eng.close()
+        assert T.shape == (f.n, V.ROWS, 4) and np.isfinite(T).all()
+        arcs, sky = T[:, 4:4 + V.ARCS], T[:, 4 + 2 * V.ARCS:4 + 2 * V.ARCS + V.SKY]
+        standing = ((arcs[..., 2] > 0) & (arcs[..., 3] <= 0)).sum(1)
+        a = f.events[0][0]
+        assert standing[a] >= 5 and standing[a] > standing[a - 1], f"{standing[a]} arcs on the drop's first frame"
+        assert (arcs[a, :, 1][arcs[a, :, 2] > 0] == 0).sum() >= 4, "the drop's arcs are not its own frame's"
+        assert standing[:10 * fps].max() <= 1, "a quiet passage holds arcs"
+        light = (sky[..., 2] * (1 - sky[..., 3])).sum(1)
+        quiet, loud = light[5 * fps:15 * fps].mean(), light[24 * fps:34 * fps].mean()
+        assert 0 < quiet < 0.5 * loud, f"the sky does not answer the volume: {quiet:.2f} and {loud:.2f}"
+        assert not T[int(51.5 * fps):, 4:].any(), "silence still has arcs"
+    a, b = tables[60][::2], tables[30]
+    n = min(len(a), len(b))
+    count = lambda t: (t[:n, 4:4 + V.ARCS, 2] > 0).sum(1)
+    assert np.abs(count(a) - count(b)).mean() < 0.25, "Draft and High strike differently"
+
+
 # ----------------------------------------------------------------------------- 6. pipeline
 
 def test_pipeline():
@@ -1217,7 +1266,7 @@ def test_sync():
 def main():
     tests = [("1 analysis", A.selftest), ("2 scenes", test_scenes), ("2b badge motion", test_badge_motion), ("3 looks", test_looks),
              ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection), ("5c timing", test_timing), ("5c2 drop score", test_scorer), ("5c3 approval", test_approval), ("5c4 kick weights", test_kick_weights), ("5d beat", test_beats), ("5e returns", test_returns), ("5f lifts", test_lifts),
-             ("5b channel look", test_channel_look), ("5g a look's clock", test_clock), ("5h particles", test_particles), ("5i cover fit", test_cover_fit),
+             ("5b channel look", test_channel_look), ("5g a look's clock", test_clock), ("5h particles", test_particles), ("5j voltage", test_voltage), ("5i cover fit", test_cover_fit),
              ("6 pipeline", test_pipeline), ("6b GPU encoding", test_gpu_encoding),
              ("7 a/v sync", test_sync)]
     bad = 0

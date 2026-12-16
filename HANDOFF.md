@@ -36,7 +36,53 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Its drafts were on Hold My Ground. Committed on the owner's word that it is done (2026-12-15).
 
 
-## Voltage, Opus 5.5's look (2026-12-15, the answer after Tension; role `pick`; round 3's draft waiting for the owner)
+## Voltage (2026-12-15; I to IV by Opus 5.5, V and the start of VI by Codex, VI finished by Fable 5.2; role `pick`; VI waiting for the owner)
+
+**Voltage VI.** The owner on V: "Plasma arcs look better, but feel like they aren't realistic enough, like too much like a
+kids plasma ball rather than a high voltage tesla coil complete arc", "more detail, better electricity physics/detail",
+"the transitions from plasma back to normal", "more sensitive to the beats, grooves, vocals, drops, and music, and less
+repetitive in the 'normal' static", "more background bolts too that scales with volume, as in low volume+kicks vs high
+volume + kicks and everything in-between", "needs to feel more impactful", "we dont' need to be limited to 3 arcs also,
+scale with music's energy", "Use your own intuition". Then: "no release, just want to see a finished voltage".
+
+Codex was cut off by its usage limit with a first VI that compiled and passed `qa`. In consecutive frames at 1:1 its arcs
+were still smooth, thick tubes that hardly moved, its voice sparks and branches were drawn four times side by side (they
+moved between sub-samples), and the drop's white flash turned the dark grey. What is there now:
+
+- **`stviz/voltage.py`** works the electricity out a song ahead (`timeline`, 1.5 s a song, once): a table of vec4s a frame,
+  `u_discharge[43]`: the mix; the last kick and snare; 12 arcs (`_arcs`: when each strikes, how long the music feeds it,
+  when it lets go and cools, where it lands; on a hit one arc leads, and successive hits strike opposite sides); 10 bolts in the sky
+  (`_sky`: how many, how bright and how long by the volume the hit lands in); 5 notes (`_notes`: tonal peaks tracked from
+  onset to release, spread over the rim by the song's own range, one leading). All of it on the analysis' 60 Hz ticks, so a
+  Draft and a High strike alike and a seek can land inside a strike. `gl.py` hands it to a scene that declares it.
+- **The arcs** (`voltage.glsl`, its header says it all): the coil fires 30 strokes a second, each a thin core that finds its
+  own way round the channel's small bends (`route`: midpoint displacement with sharp, rare kinks; the smaller a bend the
+  sooner it is thrown again), the four before it still glowing over it. `braid`: a second way for a moment. `tree`: the
+  first stroke lights every branch it tried. Letting go: what is left at the badge falls shorter with each stroke (`reachOf`)
+  while the gas along the way parts into beads, rises and goes out (`embers`). Standing arcs swell with the lead (`sing`).
+- **Who does what**: kick: strikes from the badge, violet because they did not get across (`strikeOf`), and new arcs. Snare:
+  the cage's wires spit inward (`cage`). Hats: sparks creep along the rim (`creep`). Notes and voice: a spark each. Build:
+  the corona stands up and the cage crackles all round, then it draws in. Static gathers on one side and wanders.
+- **Engine**: `post.flash` (default 1) scales the drop's white flash; Voltage has 0.30, its strikes are the flash.
+- **Measured** (`previews\voltage_vi\respond.py`, `respond_show.py`: the light outside the badge at each event against the
+  0.1 s before it, V's video against VI): kicks in loud parts 1.19 to 1.91 times, in quiet ones 2.08 to 3.38, snares 1.09 to
+  1.51, notes outside drops 1.10 to 1.22, in drops 0.99 to 1.08; following the volume within a phrase 0.26 to 0.48. Bolts in
+  the sky a kick: 1.2 under volume 0.4 up to 3.8 over 0.9, seven times the light. The owner has not judged any of it by ear.
+- Checks: `qa` One More Day flash 1.0, jump 13.8; Break The Sky 1.5, 14.4; Sea of Glass 1.5, 16.6 (one kick at full size out
+  of a hold, 70.80 s; looked at: a strike, no strobe); over, dark and fog 0 on all three. 18.9 ms a frame at 1440p with 4
+  samples. 783 stress frames (12 seeds, 60 and 30 fps, palettes, badges, lyrics layout), odd sounds at three rates;
+  `tests\acceptance.py` ALL PASSED with a new "5j voltage".
+- A change to `stviz/voltage.py` alone does not redraw the app's stills (their key has the shader's time): touch the shader.
+- Scripts and stills (git-ignored): `previews\voltage_vi\` (`strip.py`: consecutive frames with what drives them, also
+  cropped at 1:1; `see.py`, `validation.py`, `edge_cases.py`, `sky_check.py`, `notes_view.py`; the steps as `voltage_vi_*.glsl`,
+  Codex's as `voltage_vi_b.*`, V as `voltage_v.glsl`).
+- Draft of VI: "Voltage VI" (One More Day, High, the equalizer playing, seed 0.37) in `D:\Shared`, next to V: flash 1.5 at
+  most, all four drops on their own frame, the sound where the song has it (0 ms at five places). 6 min 40 s to render.
+
+**Voltage V** (Codex): the badge got its wound metal rim and the tiny spark that makes one lap in its track; the distant
+lightning crosses the frame; three long arcs (bass, mids, treble) slid over the cage, whose mesh shows only where an arc
+lands; the light leans toward the selected colours ("dont forget that color should lean towards the color theme chosen").
+The rim, the tracker, the mesh and the colours are still V's. Earlier rounds are described below.
 
 The owner on Tension's draft: "progress tracker is too visible. try a different style", "rainbow effects are a little
 much", "the style seems pretty minimal, just a 'simple' ring", "rejected. try something else. this should be a
