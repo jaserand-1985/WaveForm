@@ -33,7 +33,7 @@ and helper (`pal`, `palc`, `spec`, `specAt`, `wave`, `fbm`, `fbm3`, `tnoise`, `c
 | `disc`, `rings`, `ring_fx` | The album cover's disc and the ring around it: section 1b. |
 | `disc_light` | A channel scene can light its badge by writing RGB gain behind it (Glasswing, `default_v4`; Cymatics, the water's light on the badge's rim; section 1b). Off by default. |
 | `disc_meter` | A channel scene can play the badge's own equalizer (section 1b, "Lighting a badge"), and nothing else of the light: Emblem, Default v2 and v3. Off by default. |
-| `clock` | `[a, b, c]`: the look runs a clock of its own, `u_clock` (`gl.clock`). Its pace against real time is `a + b` x the musical clock's pace while the song is not in a drop (the musical clock, `u_flow`, runs 0.4 in a calm passage and 1.6 in the hardest), and `c` inside a drop, easing from one to the other as the drop comes and goes. For things that should drift while the music is calm and race in a drop. Only `default_v4` (`[0.094, 0.201, 1.0]`: its wings move a fifth as fast in a calm passage as in a drop; the owner: "the slow wing flow in calm parts like v1 does"). Not for something that travels on through the change of pace: `cymatics` had one, and when a drop ended every wave on its way slowed down where it was (the owner: "I see the rough waves literally slow down instead of dissipating normally"); its water runs on real time. Without it `u_clock` is `u_flow`. |
+| `clock` | `[a, b, c]`: the look runs a clock of its own, `u_clock` (`gl.clock`). Its pace against real time is `a + b` x the musical clock's pace while the song is not in a drop (the musical clock, `u_flow`, runs 0.4 in a calm passage and 1.6 in the hardest), and `c` inside a drop, easing from one to the other as the drop comes and goes. For things that should drift while the music is calm and race in a drop. Used by `magnetar` for the rotating field and by `default_v4` (`[0.094, 0.201, 1.0]`: its wings move a fifth as fast in a calm passage as in a drop; the owner: "the slow wing flow in calm parts like v1 does"). Not for something that travels on through the change of pace: `cymatics` had one, and when a drop ended every wave on its way slowed down where it was (the owner: "I see the rough waves literally slow down instead of dissipating normally"); its water runs on real time. Without it `u_clock` is `u_flow`. |
 | `ring_hold` | Seconds the newest main drop's row stays in `u_hits` (`gl.hits_at`), after the others, for a world whose drop sends out something that travels further than a ring lives (2.25 s). Only `cymatics` (6.5: its wave train runs on until the last of it has left the frame; the owner: "ripples should continue until they are off screen especially during drops"). Without it the row goes with its ring, as always. |
 | `soft_rise` | Seconds over which a soft drop (a drop with no ring) comes in: the world's drop light (`u_drop`, `u_impact`, `u_big`) and the engine's flash, bloom, colour fringe and drop zoom swell in over that long, and a build-up lets go over it, where a drop lands in one frame (`gl.Engine.frame`). Main drops are untouched. Only `nebula` (0.175): the owner, of its soft drop's flash, "should be more soft/gradual", "only for nebula"; from drafts, 0.35 "too soft" (no flash left at all) "and a tiny bit more brightness", 0.1 "too quick". The fade is a main drop's, timed from the drop's start, so a longer rise also means a lower, shorter peak. |
 | `post` | Overrides for `gl.POST`: `bloom`, `threshold`, `exposure`, `vignette`, `ca`, `grain`, `sat`, `contrast`, `punch` (the house zoom-in on each kick, times this; `0` in a world whose camera flies, such as `cubes`, where it reads as the camera jolting forward on the beat; a drop's zoom stays unless `punch_impact` is `0` too, as in `singularity`, where any whole-scene zoom reads as camera shake). |
@@ -117,6 +117,41 @@ Options on every command: `--ring <style|none|auto>` (auto: the first of `rings`
 `--out` (`.jpg` = JPEG). Song analysis is cached in `.cache/`, so the second still of a song
 takes about a second. Default output names contain the scene id, so parallel runs do not collide.
 `shaders/scenes/_disctest.glsl` is a minimal working example of all of the above.
+
+## 1c. Optional light particles
+
+For a field of moving points with many overlaps, the GPU can draw each point once. Set
+`"particles"` to the number of vertices (up to 2,000,000) and provide both stages in the same scene file.
+With this option the engine compiles the common library and your scene twice. Keep fragment-only
+operations such as derivatives in the fragment branch.
+
+```glsl
+// With "particles": 512 in the scene metadata
+#ifdef WF_VERTEX
+void particle(int id, out vec2 p, out float radius, out vec3 light){
+    float a = TAU * float(id) / 512.0 + 0.35 * u_clock;
+    p = u_disc.xy + vec2(cos(a), sin(a)) * (u_disc.z + 0.17);
+    radius = 0.003;
+    light = C_MID * (0.2 + specSoft(abs(sin(a)), 0.0, 2.0));
+}
+#else
+vec4 scene(vec2 p, vec2 uv){ return vec4(C_BG, 1.0); }
+#endif
+```
+
+- The zero-based ID is stable across frames and seeks. Both stages see the same uniforms for each
+  sub-sample. Use `textureLod` for an explicit texture footprint in the vertex stage.
+- Supply the center and Gaussian radius in scene units. The intensity falls to 1/e at that radius.
+  The renderer applies jitter, filters small points for the pixel grid and caps the radius at 14 pixels.
+  A radius of zero skips the point. For a broad glow, let bloom or the scene background carry it.
+- The pass adds linear RGB before bloom and leaves visibility unchanged. It has no depth buffer.
+  Account for perspective, foreground occlusion and the badge's light map in your scene. A point
+  whose center leaves the screen is clipped, so soften large, bright points near the edge.
+
+**Magnetar** (`magnetar.glsl`) uses this for six twisted sheets of luminous dust. Dense samples on
+selected curves form continuous filaments. The spectrum at the badge releases sparks, while older
+notes travel around the sheets. Its clock slows in quiet passages. The expanding shell uses the
+main drop's real age so it travels independently of the field. Choose it through **Look → Pick**.
 
 ## 2. Art direction (the rules that make it look expensive)
 

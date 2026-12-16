@@ -50,9 +50,14 @@ Every kick strikes the water; bass sends long waves and treble short ones, each 
 it leaves the picture. On drops a ring of waves races out and the water rings in a star-shaped pattern. Light through
 the waves draws bright lines on the floor, and a small warm light under the water circles the badge once per song.
 
+**Magnetar**, under **Pick**, sets the badge inside a twisted magnetic field: six sheets of glowing dust threaded with
+streams of light. A filament for every pitch rises from the badge's rim with the music and throws sparks on new notes,
+which then travel on round the field. The field draws in while a drop builds and opens out when it lands, sending a
+shell of sparks racing out. A small light circles the badge once per song.
+
 If your logo has an equalizer printed above and below its name, a song's **Colors** sheet has **Play its
-equalizer** beside its badge: its bars then light up with that song's music in the Default looks, Glasswing and
-Cymatics. It is off until you switch it on for a song, and it only shows for such a logo.
+equalizer** beside its badge: its bars then light up with that song's music in the Default looks, Glasswing,
+Cymatics and Magnetar. It is off until you switch it on for a song, and it only shows for such a logo.
 
 **Colors…**, beside Drops and Lyrics in the Look column, gives a song its own colors, in every look it is made with.
 Start from the cover's colors, WaveForm's own or one of 16 palettes; turn them round the color wheel or make them

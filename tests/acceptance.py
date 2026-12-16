@@ -1022,6 +1022,38 @@ def test_clock():
         eng.close()
 
 
+def test_particles():
+    """A second draw adds light in the same coordinate system. It cannot
+    touch the badge or visibility, or depend on which frame we drew last."""
+    f = A.analyze_pcm(A.synth_song(), 30)
+    pal = gl.palettes()["static"]
+    eng = gl.Engine(480, 270, samples=2)
+    try:
+        scene, ring = eng.load("magnetar"), eng.load("circle_none")
+        count = scene.particles
+        assert count > 0 and not ring.particles
+
+        def read(i, n, seed=0.0):
+            scene.particles = n
+            eng.frame(f, i, scene, pal=pal, seed=seed, circle=ring)
+            return np.frombuffer(scene.tex[0].read(), np.float16).reshape(270, 480, 4).astype(float)
+
+        i = 21 * f.fps
+        base, lit = read(i, 0), read(i, count)
+        assert np.isfinite(lit).all()
+        assert np.array_equal(base[..., 3], lit[..., 3]), "particles changed disc visibility"
+        delta = lit[..., :3] - base[..., :3]
+        yy, xx = np.mgrid[:270, :480]
+        r = np.hypot(yy - 134.5, xx - 239.5) / 135
+        assert np.abs(delta[r < 0.33]).max() == 0, "light leaked under the badge"
+        assert delta[r > 0.7].mean() > 0.001, "missing outer field"
+        assert np.abs(read(i, count, 1.0) - lit).mean() > 0.001, "seed did not change the field"
+        read(0, count)
+        assert np.allclose(read(i, count), lit, atol=0.002, rtol=0.02), "particles left a trail across a seek"
+    finally:
+        eng.close()
+
+
 # ----------------------------------------------------------------------------- 6. pipeline
 
 def test_pipeline():
@@ -1131,7 +1163,8 @@ def test_sync():
 def main():
     tests = [("1 analysis", A.selftest), ("2 scenes", test_scenes), ("2b badge motion", test_badge_motion), ("3 looks", test_looks),
              ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection), ("5c timing", test_timing), ("5c2 drop score", test_scorer), ("5c3 approval", test_approval), ("5c4 kick weights", test_kick_weights), ("5d beat", test_beats), ("5e returns", test_returns), ("5f lifts", test_lifts),
-             ("5b channel look", test_channel_look), ("5g a look's clock", test_clock), ("6 pipeline", test_pipeline), ("6b GPU encoding", test_gpu_encoding),
+             ("5b channel look", test_channel_look), ("5g a look's clock", test_clock), ("5h particles", test_particles),
+             ("6 pipeline", test_pipeline), ("6b GPU encoding", test_gpu_encoding),
              ("7 a/v sync", test_sync)]
     bad = 0
     for name, fn in tests:

@@ -54,9 +54,48 @@ KICK_LIGHT = 0.75
 _VERT = """#version 330 core
 void main(){ vec2 v = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(v * 2.0 - 1.0, 0.0, 1.0); }"""
 
+# Optional light particles. One program for both draws so that motion blur, the
+# song clock and all texture bindings agree down to the sub-sample. The first
+# three vertices are the usual full-screen triangle. The others emit light only.
+_POINT_VERT = """
+flat out vec4 wfSpot;
+void main(){
+    wfSpot = vec4(0.0);
+    gl_PointSize = 1.0;
+    if(gl_VertexID < 3){
+        vec2 v = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+        gl_Position = vec4(v * 2.0 - 1.0, 0.0, 1.0);
+        return;
+    }
+    vec2 p;
+    float radius;
+    vec3 light;
+    particle(gl_VertexID - 3, p, radius, light);
+    if(!(radius > 0.0) || any(isnan(p)) || any(isinf(p)) || any(isnan(light)) || any(isinf(light))){
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+    }
+    // Broaden subpixel Gaussians for the pixel aperture, conserving their flux.
+    float r = min(radius * 0.5 * u_res.y, 14.0);
+    float w = sqrt(r * r + 0.30);
+    gl_PointSize = ceil(4.5 * w);
+    gl_Position = vec4((p * u_res.y - 2.0 * u_jitter) / u_res, 0.0, 1.0);
+    wfSpot = vec4(clamp(light * (r * r / (w * w)), 0.0, 64.0), gl_PointSize / w);
+}"""
+
 _FOOT = """
+#ifdef WF_PARTICLES
+flat in vec4 wfSpot;
+#endif
 out vec4 o_color;
 void main(){
+#ifdef WF_PARTICLES
+    if(wfSpot.w > 0.0){
+        vec2 v = (gl_PointCoord - 0.5) * wfSpot.w;
+        o_color = vec4(wfSpot.rgb * exp(-dot(v, v)) * u_weight, 0.0);
+        return;
+    }
+#endif
     vec2 fc = gl_FragCoord.xy + u_jitter;
     vec4 c = scene((fc - 0.5 * u_res) / (0.5 * u_res.y), fc / u_res);
     if (any(isnan(c)) || any(isinf(c))) c = vec4(0.0);   // one NaN pixel is a black square after bloom
@@ -122,6 +161,9 @@ def _checked(stem: str, pals: dict) -> tuple[dict, list[str]]:
             bad.append(f"{stem}: roles {meta['roles']} must be some of {', '.join(sorted(ROLES))}")
         if meta["demo_palette"] not in pals:
             bad.append(f"{stem}: demo_palette {meta['demo_palette']!r} is not in palettes.json")
+        count = meta.get("particles", 0)
+        if type(count) is not int or not 0 <= count <= 2_000_000:
+            bad.append(f"{stem}: particles must be a whole number from 0 to 2000000")
         mood = meta.get("mood", (0.5, 0.5))
         if len(mood) != 2 or not all(0.0 <= float(v) <= 1.0 for v in mood):
             bad.append(f"{stem}: mood must be [energy, brightness], each 0..1, not {mood}")
@@ -524,9 +566,14 @@ class Scene:
         self.kick_light = float(meta.get("kick_light", KICK_LIGHT))
         self.disc, self.rings, self.fx = disc_spec(meta)
         src = (SH / "scenes" / f"{self.id}.glsl").read_text(encoding="utf-8")
+        self.particles = meta.get("particles", 0)
+        pre = "#version 330 core\n" + eng.common + "\n"
+        vertex = _VERT
+        if self.particles:
+            pre += "#define WF_PARTICLES\n"
+            vertex = pre + "#define WF_VERTEX\n#line 1\n" + src + _POINT_VERT
         try:
-            self.prog = eng.ctx.program(vertex_shader=_VERT,
-                                        fragment_shader="#version 330 core\n" + eng.common + "\n#line 1\n" + src + _FOOT)
+            self.prog = eng.ctx.program(vertex_shader=vertex, fragment_shader=pre + "#line 1\n" + src + _FOOT)
         except moderngl.Error as e:
             raise RuntimeError(f"scene '{self.id}' failed to compile (line numbers are for {self.id}.glsl):\n{e}") from None
         _set(self.prog, u_spec=0, u_wave=1, u_prev=2, u_art=3, u_noise=4, u_ring=5)
@@ -784,6 +831,8 @@ class Engine:
         now, step, behind = u["clock"](sc) if ago is not None or p.get("u_clock", None) is not None else (0.0, 0.0, None)
         c.enable(moderngl.BLEND)
         c.blend_func = moderngl.ONE, moderngl.ONE
+        if sc.particles:
+            c.enable(moderngl.PROGRAM_POINT_SIZE)
         for s in range(n):                          # jittered in space AND time, averaged by additive blending
             off = ((s + 0.5) / n - 0.5) * self.shutter
             jit = (_halton(s + 1, 2) - 0.5, _halton(s + 1, 3) - 0.5) if n > 1 else (0.0, 0.0)
@@ -792,6 +841,10 @@ class Engine:
             if ago is not None:                     # behind this sub-sample's own moment, so its things join up with the frame's
                 ago.write(np.ascontiguousarray((behind + off * step)[:ago.array_length], np.float32).tobytes())
             sc.vao.render(moderngl.TRIANGLES, vertices=3)
+            if sc.particles:
+                sc.vao.render(moderngl.POINTS, vertices=sc.particles, first=3)
+        if sc.particles:
+            c.disable(moderngl.PROGRAM_POINT_SIZE)
         c.disable(moderngl.BLEND)
         return out
 

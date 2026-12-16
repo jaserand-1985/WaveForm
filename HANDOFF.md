@@ -21,6 +21,21 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
+## Magnetar, Codex's look (2026-12-15, made beside Tension and Voltage; role `pick`; the owner: done)
+
+- `shaders/scenes/magnetar.glsl`: the badge inside a twisted magnetic field. 768 flux lines on six sheets carry
+  luminous dust; a note enters a line at its root and travels along it. Round the rim, 180 filaments (one per pitch)
+  rise with the spectrum and spray sparks on new notes. A build draws the field in and a drop opens it out; a main drop
+  sends a shell of sparks out at its real age (`u_hits`). A light circles the bezel once a song (`progress()`), the
+  badge's equalizer plays (`meter`), and `"clock": [0.18, 0.32, 0.87]` slows the field in quiet passages.
+- The engine's point pass it brought (`stviz/gl.py`, `docs/SCENES.md` section 1c): a scene with `"particles": N`
+  (up to 2,000,000) also has a vertex stage, `particle(id, ...)`, compiled from the same file under `WF_VERTEX`.
+  After the full-screen triangle, each sub-sample draws N points: Gaussian splats added before bloom, no depth buffer,
+  radius capped at 14 px. Magnetar draws 880,768. `tests\acceptance.py` "5h particles" checks that the points leave
+  the badge and its visibility alone, change with the seed and leave no trail across a seek.
+- Its drafts were on Hold My Ground. Committed on the owner's word that it is done (2026-12-15).
+
+
 ## Voltage, Opus 5.5's look (2026-12-15, the answer after Tension; role `pick`; round 2's draft waiting for the owner)
 
 The owner on Tension's draft: "progress tracker is too visible. try a different style", "rainbow effects are a little
