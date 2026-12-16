@@ -1023,17 +1023,19 @@ def test_clock():
 
 
 def test_cover_fit():
-    """A song's own cover fit and vignette (the Appearance sheet; the owner, 2026-12-15: "most art is square and tops and
-    bottoms get cut off a lot"). Fit 0 and vignette 1 are the looks as they were made, to the bit. Fit 1 shows the whole
-    cover with dark sides, in the channel looks' backdrop and in a world's cover_stage alike. The vignette darkens the
-    picture's edges more or less, and never its middle."""
+    """A song's own cover fit, vignette and cover brightness (the Appearance sheet; the owner, 2026-12-15: "most art is
+    square and tops and bottoms get cut off a lot", 2026-12-16: "can cover art brightness settings be added"). Fit 0,
+    vignette 1 and brightness 1 are the looks as they were made, to the bit. Fit 1 shows the whole cover with dark sides,
+    in the channel looks' backdrop and in a world's cover_stage alike. The vignette darkens the picture's edges more or
+    less, and never its middle. The brightness lights the cover behind a channel look more or less, and leaves a world
+    that does not spread the cover alone."""
     from types import SimpleNamespace
     from PIL import Image
     C, preview = importlib.import_module("stviz.cover"), importlib.import_module("stviz.preview")
-    t = C.tuning({"fit": 0.5, "vignette": 1.4, "hue": 0})
-    assert t == {"fit": 0.5, "vignette": 1.4} and not C.recolored(t) and C.framing(t) == (0.5, 1.4), t
-    assert C.tuning({"fit": 0, "vignette": 1}) is None and C.framing(None) == (0.0, 1.0), "as made: nothing of its own"
-    for bad in ({"fit": 1.5}, {"vignette": -0.1}, {"fit": True}):
+    t = C.tuning({"fit": 0.5, "vignette": 1.4, "brightness": 0.8, "hue": 0})
+    assert t == {"fit": 0.5, "vignette": 1.4, "brightness": 0.8} and not C.recolored(t) and C.framing(t) == (0.5, 1.4, 0.8), t
+    assert C.tuning({"fit": 0, "vignette": 1, "brightness": 1}) is None and C.framing(None) == (0.0, 1.0, 1.0), "as made: nothing of its own"
+    for bad in ({"fit": 1.5}, {"vignette": -0.1}, {"fit": True}, {"brightness": 2.5}, {"brightness": "1"}):
         try:
             C.tuning(bad)
         except ValueError:
@@ -1074,6 +1076,30 @@ def test_cover_fit():
         assert abs(dark[middle].mean() - o0[middle].mean()) < 1.5 and abs(none[middle].mean() - o0[middle].mean()) < 1.5, "the middle"
     finally:
         eng.close()
+
+    # The brightness: the cover behind a channel look, from its backdrop picture (art_soft and art_cap), more or less lit;
+    # a world that does not spread the cover keeps its own ghost of it, and 1 is every look as it was made.
+    y, x = np.mgrid[0:270, 0:480]
+    outside = ((x - 240) ** 2 + (y - 135) ** 2) > 100 ** 2                # round the badge, where the cover shows
+    for look, behind in (("emblem", True), ("nebula", False)):
+        eng = gl.Engine(480, 270, samples=1)
+        try:
+            eng.set_art(C.backdrop(sq, cols, 0.25) if behind else sq)
+            scene, i = eng.load(look), 21 * f.fps
+
+            def lit(k):
+                eng.cover_light = k
+                return np.frombuffer(eng.frame(f, i, scene, pal=pal, seed=0.37), np.uint8).reshape(270, 480, 3).astype(float)
+
+            one = lit(1.0)
+            assert np.array_equal(lit(1.0), one), f"{look}: the same frame twice"
+            if behind:
+                low, high = lit(0.5)[outside].mean(), lit(1.5)[outside].mean()
+                assert low < one[outside].mean() - 1 and high > one[outside].mean() + 1, f"{look}: brightness {low:.1f} {one[outside].mean():.1f} {high:.1f}"
+            else:
+                assert np.array_equal(lit(2.0), one), f"{look}: a world without the cover behind keeps its light"
+        finally:
+            eng.close()
 
 
 def test_particles():

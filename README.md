@@ -74,8 +74,9 @@ and drop flash of its own, in place of Settings' (each slider is as in Settings 
 or a double-click gives it back). Under **The cover behind**, the looks that spread the cover behind them (the Default
 looks, Glasswing, Cymatics, Voltage and Magnetar) can show more of it: **Size** goes from **Fill** (the cover fills the
 picture and its top and bottom are cut, as the looks were made) to **Whole** (all of a square cover, its sides dark,
-its edges fading into them). **Vignette** makes the picture's edges darker or lighter than the look has them.
-**Reset…** gives the song back to each look's own colors, size and vignette, and to Settings' reactions.
+its edges fading into them). **Brightness** makes that cover darker or brighter than the look has it. **Vignette** makes
+the picture's edges darker or lighter than the look has them. **Reset…** gives the song back to each look's own colors,
+size, brightness and vignette, and to Settings' reactions.
 
 ## Get started
 

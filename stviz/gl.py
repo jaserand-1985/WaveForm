@@ -112,8 +112,9 @@ def scene_meta(scene_id: str) -> dict:
         meta = {"id": scene_id, **(json.loads(m.group(1)) if m else {})}
     except json.JSONDecodeError as e:
         raise ValueError(f"{scene_id}: its meta comment is not valid JSON ({e})") from None
-    # "backdrop": the look spreads the cover across the frame behind it, so a song's own "fit" changes it (cover.framing):
-    # a channel look's backdrop picture, or a world that draws the cover with cover_stage or reads u_cover_fit. Worked
+    # "backdrop": the look spreads the cover across the frame behind it, so a song's own "fit" and "brightness" change it
+    # (cover.framing; the brightness through art_soft): a channel look's backdrop picture, or a world that draws the cover
+    # with cover_stage or reads u_cover_fit. Worked
     # out here, so a new look needs no word of it.
     meta.setdefault("backdrop", meta.get("disc_art") == "emblem" or "cover_stage(" in src or "u_cover_fit" in src)
     return meta
@@ -639,6 +640,7 @@ class Engine:
         self.react = {}                                   # config.toml [react]: camera, kick_light, flash multipliers (1 when absent)
         self.cover_fit = 0.0                              # the song's own "fit" (cover.framing): u_cover_fit, how much of the cover cover_stage shows
         self.vignette = 1.0                               # the song's own "vignette": the look's vignette times this (u_vignette_k)
+        self.cover_light = 1.0                            # the song's own "brightness" of the cover behind: u_cover_light, backdrop looks only
         self._kl = KICK_LIGHT                             # this frame's kick light: the world's, times [react] kick_light
         self._hitc = None                                 # (features, song, soft, hit_table) of the song being rendered
         self._push = self._badge = None                   # motion curves computed with the hit table
@@ -834,6 +836,7 @@ class Engine:
             t.use(unit)
         _set(p, u_res=(self.w, self.h), u_dt=u["dt"], u_dur=u["dur"], u_seed=u["seed"], u_has_art=self.has_art, u_big=u["big"],
              u_kick_push=u.get("kick_push", 0.0), u_badge_light=self.badge_light if ring is not None else 0, u_cover_fit=self.cover_fit,
+             u_cover_light=self.cover_light if sc.meta.get("backdrop") else 1.0,      # a world's own ghost of the cover keeps its light
              **self._disc, **{"u_" + k: u[k] for k in SCALARS if k != "flow"})
         m = p.get("u_pal", None)
         if m is not None:

@@ -110,7 +110,7 @@ def _render(song: Path, out: Path, cfg: dict, f: Features, look, progress, gpu) 
         # The look's colours: from the cover, the channel's own or a named palette, or the song's own (the app's Colors)
         own = cover.song_tuning(cfg, song.stem)
         eng.react = cover.reacting(cfg.get("react"), own)          # the owner's multipliers on the house reactions, or the song's own
-        eng.cover_fit, eng.vignette = cover.framing(own)           # how much of its cover a look spreads behind shows, its vignette
+        eng.cover_fit, eng.vignette, eng.cover_light = cover.framing(own)  # how much of its cover a look spreads behind shows, its vignette, its light
         name, colors = cover.look_colors(art, look.palette, own)
         shown = colors if cover.recolored(own) or name in ("cover", "emblem") else None    # a named palette's backdrop: as before
         back, disc = cover.dress(art, a.meta, name, cover_px(h, a, b), shown, str(cfg["look"].get("badge") or ""),

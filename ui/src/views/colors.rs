@@ -3,7 +3,7 @@
 //! 16 palettes, and can be turned round the colour wheel, made more or less vivid, and picked by hand, each of the five.
 //! Saved as they change; the picture follows once they settle. Also what the song has in its middle, how its picture
 //! reacts (Settings' three reactions, its own in their place), how much of its cover the looks that spread it behind
-//! them show, and their vignette.
+//! them show and how bright, and their vignette.
 
 use std::time::{Duration, Instant};
 
@@ -229,7 +229,7 @@ impl App {
                 let label = if self.colors.reset_asked { "Back to the look's?" } else { "Reset…" };
                 let reset = ui.add_enabled_ui(own_now, |ui| views::button(ui, label)).inner;
                 let reset = reset.on_hover_text(
-                    "Forget all this song's own settings here: each look takes its own colors, cover size and vignette again, and Settings' reactions",
+                    "Forget all this song's own settings here: each look takes its own colors, cover size, cover brightness and vignette again, and Settings' reactions",
                 );
                 if reset.clicked() {
                     if self.colors.reset_asked {
@@ -419,7 +419,8 @@ impl App {
 
     /// How much of the cover the looks that spread it behind them show, and the look's vignette (the owner, 2026-12-15:
     /// "most art is square and tops and bottoms get cut off a lot"): from filling the frame, as the looks were made, to
-    /// the whole cover, its sides dark and its edges dissolving into them.
+    /// the whole cover, its sides dark and its edges dissolving into them. And how bright that cover is (2026-12-16: "can
+    /// cover art brightness settings be added to 'appearance' for styles that support it?").
     fn cover_controls(&mut self, ui: &mut egui::Ui, info: &Info, look: &str) {
         heading(ui, "The cover behind");
         let mut fit = self.colors.own.fit;
@@ -440,6 +441,18 @@ impl App {
             self.colors.own.fit = fit;
             self.colors.changed();
         }
+        let mut brightness = self.colors.own.brightness;
+        ui.horizontal(|ui| {
+            row_name(ui, "Brightness");
+            let help = "How bright the cover behind is: 100 % as the look has it, 0 % dark. Double-click: 100 %.";
+            if views::percent_slider(ui, "Cover brightness", help, &mut brightness, 1.0, 150.0).1 {
+                brightness = 1.0;
+            }
+        });
+        if brightness != self.colors.own.brightness {
+            self.colors.own.brightness = brightness;
+            self.colors.changed();
+        }
         let mut vignette = self.colors.own.vignette;
         ui.horizontal(|ui| {
             row_name(ui, "Vignette");
@@ -453,7 +466,7 @@ impl App {
             self.colors.changed();
         }
         let note = if !info.visuals.iter().any(|v| v.id == look && v.backdrop) {
-            "This look does not spread the cover behind it: the size shows in the looks that do."
+            "This look does not spread the cover behind it: the size and brightness show in the looks that do."
         } else if fit <= 0.0 {
             "The cover fills the picture: its top and bottom are cut."
         } else if fit >= 1.0 {
@@ -675,6 +688,7 @@ mod tests {
             react: [Some(0.5), None, Some(0.0)],
             fit: 0.6,
             vignette: 1.5,
+            brightness: 0.7,
         };
         for _ in 0..3 {
             frame(&mut app, &ctx);

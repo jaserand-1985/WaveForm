@@ -57,6 +57,8 @@ uniform sampler3D u_noise;             // 64^3 random rgba, tiling
 uniform sampler2D u_ring;              // worlds only: this frame's ring layer (rgb light, a cover); use ring_light()
 uniform float u_cover_fit;             // the song's own: how much of the cover a look that spreads it behind shows, 0 it fills the
                                        // frame's width (as the looks were made) .. 1 the whole cover (cover.framing); cover_stage reads it
+uniform float u_cover_light = 1.0;     // the song's own: the cover's brightness in a look that spreads it behind (meta "backdrop"),
+                                       // 0..2; 1 as the looks were made and in every other look (cover.framing). art_soft applies it
 
 uniform vec3  u_disc;                  // xy: disc centre in p units. z: its radius this frame (swells with bass and kick)
 uniform float u_disc0;                 // its resting radius (meta "disc")
@@ -204,18 +206,20 @@ vec3 art_level(vec2 q, int L){
            + g1.y * (g0.x * textureLod(u_art, vec2(a.x, b.y), l).rgb + g1.x * textureLod(u_art, b, l).rgb);
     return pow(max(c, 0.0), vec3(2.2));
 }
-// art_soft: the cover at a chosen softness. lod says how much detail is left: 1024 / 2^lod
-// "pixels" across the cover, whatever the texture's own size (the pipeline enlarges every cover to
+// The song's own brightness of the cover behind (u_cover_light): at 1 exactly the cover, as the looks were made.
+vec3 art_light(vec3 c){ return u_cover_light == 1.0 ? c : c * u_cover_light; }
+// art_soft: the cover at a chosen softness, at the song's own brightness (art_light). lod says how much detail is
+// left: 1024 / 2^lod "pixels" across the cover, whatever the texture's own size (the pipeline enlarges every cover to
 // 2560 px with firm edges, cover.enlarge). 0 = 1024 across, readable up to about 1.5, 4 = colours
 // only; below 0 asks for more than 1024 and gets what the texture has.
 vec3 art_soft(vec2 q, float lod){
     lod = max(lod - log2(1024.0 / float(textureSize(u_art, 0).x)), 0.0);
     vec3 sharp = pow(textureLod(u_art, vec2(q.x, 1.0 - q.y), lod).rgb, vec3(2.2));
-    if (lod < 0.4) return sharp;
+    if (lod < 0.4) return art_light(sharp);
     int L = int(floor(lod));
     float k = lod - float(L);
     vec3 soft = k < 0.01 ? art_level(q, L) : mix(art_level(q, L), art_level(q, L + 1), k);
-    return mix(sharp, soft, smoothstep(0.4, 1.4, lod));
+    return art_light(mix(sharp, soft, smoothstep(0.4, 1.4, lod)));
 }
 // The cover's average brightness (linear, of its average colour). Dark covers with a lit subject
 // are about 0.02..0.10, pale or flat ones 0.2..0.5.
@@ -226,9 +230,14 @@ float art_gain(float target){ return u_has_art * clamp(target / max(art_mean(), 
 
 // A ghost of the cover never gets brighter than `cap` (linear): a soft shoulder that keeps the
 // colour. A white subject on a dark cover would otherwise outshine the world it hangs behind.
-vec3 art_cap(vec3 c, float cap){
+// The song's own brightness of the cover behind (u_cover_light, art_soft) moves the cap with it,
+// so the capped cover is that much brighter or darker, its highlights too.
+vec3 art_cap_at(vec3 c, float cap){
     float l = max(luma(c), 1e-4);
     return c * (cap * (1.0 - exp(-l / cap)) / l);
+}
+vec3 art_cap(vec3 c, float cap){      // two calls: at 1 the cap stays the caller's constant, and the looks their own to the bit
+    return u_cover_light == 1.0 ? art_cap_at(c, cap) : art_cap_at(c, max(cap * u_cover_light, 1e-6));
 }
 
 // The cover behind a look, as the Default looks show theirs (the owner, 2026-12-11: "every visual needs the cover art

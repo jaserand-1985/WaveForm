@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0.64
+
+- Appearance: The cover behind has a Brightness slider, between Size and Vignette. It makes the cover behind the looks that spread it (the Default looks, Glasswing, Cymatics, Voltage and Magnetar) darker or brighter, from 0 % to 200 % of what the look has, the cover's highlights too. 100 % is each look as before. It is the song's own, like its size; Reset… gives it back.
+
 ## 0.1.0.63
 
 - Voltage: the bolts in the sky are 20 % dimmer, and four hits in five light them (a drop always does). The small sparks along the edge of the picture are still there, but shorter and a quarter as bright.

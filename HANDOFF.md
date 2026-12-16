@@ -463,6 +463,16 @@ sessions: `%USERPROFILE%\.codex\sessions\2026\12\14`).
   the seven looks round a badge need no shader change; `cover_stage` (only the test worlds use it) reads it as
   `u_cover_fit`. The vignette is `pow(vignette, k)` in `post/composite.glsl` (`u_vignette_k`). Scene meta gets
   `"backdrop"` worked out (`gl.scene_meta`), and the sheet says when the look shown has no cover behind it.
+- Brightness of the cover behind (2026-12-16, the owner: "can cover art brightness settings be added to 'appearance'
+  for styles that support it?"): `brightness` in the song's tuning (0..2, 1 as made; `cover.framing` gives
+  `(fit, vignette, brightness)`), slider "Brightness" between Size and Vignette. The engine sets `u_cover_light` only
+  for a `"backdrop"` look (1 for every other, so a world's own ghost of the cover never changes); `common.glsl`
+  `art_soft` multiplies the cover by it and `art_cap` moves its cap with it (two calls, so at 1 the cap stays the
+  caller's constant), so the capped cover scales whole, highlights too. All seven channel looks sample their backdrop
+  through `art_soft` and cap it with `art_cap`, so no scene changed. Measured (640x360, synthetic cover): at 1 all
+  seven identical to the bit with before; the light round the badge at 0.5 / 1.5 times 1: Emblem 0.80 / 1.23, Default
+  v2 0.72 / 1.32, v3 0.61 / 1.46, Glasswing 0.74 / 1.29, Cymatics 0.72 / 1.24, Voltage 0.82 / 1.20 (the arcs are most
+  of its light), Magnetar 0.90 / 1.09 (its own log curve on the cover). Acceptance "5i cover fit" checks it.
 
 - `shaders/scenes/default_v4.glsl`, role `pick` (Look, Pick; a Default version until 2026-12-15): fins of curved
   glass round the badge (the live spectrum, bass at the top), two wings of light that carry the last two seconds of

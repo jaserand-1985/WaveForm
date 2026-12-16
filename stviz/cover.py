@@ -541,6 +541,9 @@ def dress(art: Image.Image, meta: dict, palette_name: str, px: int, pal_colors: 
 #            made; 1 the whole cover, black at its sides; between, part of each. The owner, 2026-12-15: "most art is
 #            square and tops and bottoms get cut off a lot".
 #   "vignette": 0..2: the look's own vignette times this (gl.Engine.vignette): 0 none, 1 as the look has it.
+#   "brightness": 0..2: the cover's light in a look that spreads it behind (meta "backdrop"; gl.Engine.cover_light,
+#            common.glsl art_soft) times this: 0 dark, 1 as the look has it. The owner, 2026-12-16: "can cover art
+#            brightness settings be added to 'appearance' for styles that support it?"
 # Turning and vividness keep each colour's lightness, so the flash and fog the looks were tested with hold; a colour
 # picked by hand may be brighter (the render measures every video's flashes all the same). ui/src/colors.rs shows the
 # same arithmetic in the app's swatches; tests/api_test.py and colors.rs's tests check the same examples.
@@ -552,9 +555,10 @@ def tuning(given) -> dict | None:
         return None
     if not isinstance(given, dict):
         raise ValueError("a song's colors must be a table")
-    unknown = sorted(set(given) - {"from", "hue", "vivid", "stops", "badge", "equalizer", "react", "fit", "vignette"})
+    unknown = sorted(set(given) - {"from", "hue", "vivid", "stops", "badge", "equalizer", "react", "fit", "vignette", "brightness"})
     if unknown:
-        raise ValueError(f"a song's colors have no {unknown[0]!r}: from, hue, vivid, stops, badge, equalizer, react, fit or vignette")
+        raise ValueError(f"a song's colors have no {unknown[0]!r}: from, hue, vivid, stops, badge, equalizer, react, fit, "
+                         "vignette or brightness")
     from .gl import palette_hex
     out: dict = {}
     src = given.get("from")
@@ -563,7 +567,8 @@ def tuning(given) -> dict | None:
         if not isinstance(src, str) or (src not in ("cover", "emblem") and src not in names):
             raise ValueError(f'colors from "{src}": cover, emblem or one of {", ".join(names)}')
         out["from"] = src
-    for key, lo, hi, same in (("hue", -180.0, 180.0, 0.0), ("vivid", 0.0, 2.0, 1.0), ("fit", 0.0, 1.0, 0.0), ("vignette", 0.0, 2.0, 1.0)):
+    for key, lo, hi, same in (("hue", -180.0, 180.0, 0.0), ("vivid", 0.0, 2.0, 1.0), ("fit", 0.0, 1.0, 0.0), ("vignette", 0.0, 2.0, 1.0),
+                              ("brightness", 0.0, 2.0, 1.0)):
         v = given.get(key, same)
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
             raise ValueError(f'"{key}" must be a number from {lo:g} to {hi:g}')
@@ -613,15 +618,16 @@ REACTIONS = ("camera", "kick_light", "flash")
 
 
 def recolored(t: dict | None) -> bool:
-    """The song's own colours change its colours (not only its badge, its equalizer, how it reacts or its cover's fit
-    and vignette)."""
-    return bool(t and set(t) - {"badge", "equalizer", "react", "fit", "vignette"})
+    """The song's own colours change its colours (not only its badge, its equalizer, how it reacts or its cover's fit,
+    vignette and brightness)."""
+    return bool(t and set(t) - {"badge", "equalizer", "react", "fit", "vignette", "brightness"})
 
 
-def framing(t: dict | None) -> tuple[float, float]:
-    """(fit, vignette) of a song's own colours (t, tuning()): how much of its cover a look spreads behind it shows, and
-    the look's vignette times what. (0, 1) as the looks were made."""
-    return float((t or {}).get("fit", 0.0)), float((t or {}).get("vignette", 1.0))
+def framing(t: dict | None) -> tuple[float, float, float]:
+    """(fit, vignette, brightness) of a song's own colours (t, tuning()): how much of its cover a look spreads behind it
+    shows, the look's vignette times what, and that cover's light times what. (0, 1, 1) as the looks were made."""
+    t = t or {}
+    return float(t.get("fit", 0.0)), float(t.get("vignette", 1.0)), float(t.get("brightness", 1.0))
 
 
 def reacting(settings: dict | None, t: dict | None) -> dict:

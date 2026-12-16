@@ -328,13 +328,13 @@ impl App {
             let (recolored, reacts, frames) = (own.recolors(), own.react.iter().any(Option::is_some), own.frames());
             let label = egui::RichText::new("Appearance…").color(if recolored || reacts || frames { theme::CYAN } else { theme::TEXT });
             let tip = if recolored || reacts || frames {
-                let mine: Vec<&str> = [(recolored, "colors"), (frames, "cover size or vignette"), (reacts, "way of reacting")]
+                let mine: Vec<&str> = [(recolored, "colors"), (frames, "cover size, cover brightness or vignette"), (reacts, "way of reacting")]
                     .into_iter()
                     .filter_map(|(on, what)| on.then_some(what))
                     .collect();
                 format!("This song has its own {}, in every look it is made with: change them", mine.join(", "))
             } else {
-                "This song's colors, what is in its middle, how much of its cover shows, its vignette and how its picture reacts".to_string()
+                "This song's colors, what is in its middle, how much of its cover shows and how bright, its vignette and how its picture reacts".to_string()
             };
             if ui.add(egui::Button::new(label)).on_hover_text(tip).clicked() {
                 self.open_colors();

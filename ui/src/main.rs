@@ -1389,8 +1389,8 @@ mod screen {
         });
         s.app.colors.own.stops[1] = Some("#ff0000".into());
         s.app.colors.own.react = [Some(0.5), None, Some(1.5)];
-        (s.app.colors.own.fit, s.app.colors.own.vignette) = (0.5, 1.4);
-        check(&mut s, "the Appearance sheet, with colors, reactions, a cover size and a vignette of the song's own");
+        (s.app.colors.own.fit, s.app.colors.own.vignette, s.app.colors.own.brightness) = (0.5, 1.4, 0.6);
+        check(&mut s, "the Appearance sheet, with colors, reactions, a cover size, a cover brightness and a vignette of the song's own");
         s.app.close_colors();
         s.app.open_drops();
         check(&mut s, "the Drops sheet");
