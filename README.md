@@ -51,9 +51,9 @@ it leaves the picture. On drops a ring of waves races out and the water rings in
 the waves draws bright lines on the floor, and a small warm light under the water circles the badge once per song.
 
 **Voltage**, under **Pick**, makes the badge the top of a singing Tesla coil, the edge of the picture its cage. Kicks
-strike arcs to the cage, snares answer from it, hats creep along the rim, and every note has a spark of its own. An
-arc lives while the music feeds it, then tears into rising embers; bolts in the sky grow with the volume, and before a
-drop the cage crackles all round until it all lets go at once.
+strike arcs to the cage, hats creep along the rim, and every note has a spark of its own. An arc lives while the music
+feeds it, then tears into rising embers; bolts in the sky grow with the volume, and before a drop the charge draws in
+until it all lets go at once.
 
 **Magnetar**, under **Pick**, sets the badge inside a twisted magnetic field: six sheets of glowing dust threaded with
 streams of light. A filament for every pitch rises from the badge's rim with the music and throws sparks on new notes,

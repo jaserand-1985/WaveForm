@@ -483,6 +483,9 @@ void creep(int i, inout vec2 p, inout float radius, inout vec3 light){
 }
 
 // The cage answers a snare: its wires spit inward. In a build they crackle of themselves, more and more.
+// Kept small and faint (the owner, 2026-12-16: the edge fringes "barely noticeable, but still there"): FRINGE_REACH of
+// their length, FRINGE_LIGHT of their light.
+const float FRINGE_REACH = 0.55, FRINGE_LIGHT = 0.25;
 void cage(int i, inout vec2 p, inout float radius, inout vec3 light){
     float f = float(i / 384), phase = hash11(f + 61.0), T = frameTime();
     float first = floor((T - SNARE.y) * BANG + phase + 0.001), spent = T * BANG + phase - first;
@@ -498,9 +501,9 @@ void cage(int i, inout vec2 p, inout float radius, inout vec3 light){
     vec2 b = wall((f + h.x) / 28.0 * around());
     vec2 in_ = abs(b.x) > aspect() - 1e-3 ? vec2(-sign(b.x), 0.0) : vec2(0.0, -sign(b.y));
     float charge, ds;
-    fork(b, rot(1.5 * (g.x - 0.5)) * in_ * (0.025 + 0.19 * h.y * h.y) * (0.45 + 0.75 * sat(power)), key, i % 384, 192, 64, 3, 6, p, charge, ds);
+    fork(b, rot(1.5 * (g.x - 0.5)) * in_ * (0.025 + 0.19 * h.y * h.y) * (0.45 + 0.75 * sat(power)) * FRINGE_REACH, key, i % 384, 192, 64, 3, 6, p, charge, ds);
     radius = 0.00058 + 0.00055 * charge;
-    light = lineFlux(mix(glass() * 1.5, sparkColor(), 0.20 + 0.6 * charge) * charge * power * (0.35 + 0.65 * g.z) * 3.4, ds, radius);
+    light = lineFlux(mix(glass() * 1.5, sparkColor(), 0.20 + 0.6 * charge) * charge * power * (0.35 + 0.65 * g.z) * 3.4 * FRINGE_LIGHT, ds, radius);
 }
 
 const int PER_ARC = 25856, PER_BOLT = 11008, PER_STRIKE = 17024;

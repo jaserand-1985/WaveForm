@@ -250,11 +250,13 @@ def _sky(volume, kicks, snap, syllable, drop):
     """[ticks, SKY, 4]: the storm far behind: each bolt's number, age, strength, and how far it is spent (0..1).
 
     How many a hit lights, how bright they are and how long they last all go with the volume it lands in: one faint
-    bolt for a soft kick in a quiet passage, half the sky for a hard one at full volume, every step between."""
+    bolt for a soft kick in a quiet passage, half the sky for a hard one at full volume, every step between.
+    The owner, 2026-12-16: "tune down the background bolts to be 20% less bright and fire 20% less often": every fifth
+    hit that would light the sky (a drop's never) lights nothing, and every bolt is 0.8 as strong."""
     n = len(volume)
     out = np.zeros((n, SKY, 4), np.float32)
     until, strong = np.zeros(SKY, int), np.zeros(SKY)
-    prev = -RATE
+    prev, count = -RATE, 0
     for i in np.flatnonzero((kicks > 0.025) | (snap > 0.30) | drop):
         v = float(volume[i])
         drum = max(float(kicks[i]), float(drop[i]))
@@ -262,8 +264,11 @@ def _sky(volume, kicks, snap, syllable, drop):
         if drum == 0 and (i - prev < 0.16 * RATE or accent * v < 0.14):
             continue
         prev = i
+        count += 1
+        if count % 5 == 0 and not drop[i]:
+            continue
         bolts = 1 + int(4.8 * v ** 1.5 * drum + 0.25) + 2 * int(drop[i]) if drum > 0 else 1 + int(1.5 * v * accent)
-        power = (0.20 + 0.80 * v ** 1.2) * (0.35 + 0.65 * accent)
+        power = 0.8 * (0.20 + 0.80 * v ** 1.2) * (0.35 + 0.65 * accent)
         for j in range(bolts):
             weight = power / (1 + 0.36 * j)
             # A new bolt takes a spent one's place, or the weakest one's if it outshines it.

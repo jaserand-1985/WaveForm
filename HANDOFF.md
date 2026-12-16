@@ -41,6 +41,11 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 The owner on VI: "voltage is done. Almost, make cover art 15% more visible make a release". `cover_back` returns 1.15
 times its light; measured in frames (three cached covers, three moments, outside the badge): the cover adds 18 % more
 light on average, 16 to 22 % by moment.
+Then (2026-12-16): "tune down the background bolts to be 20% less bright and fire 20% less often", and the "tiny edge
+fringes" (the cage, `cage()`) "barely noticeable, but still there". `_sky` skips every fifth hit that would light the
+sky (never a drop's) and gives every bolt 0.8 of its strength: on the synthetic song 2332 bolts became 1980 (the hits
+left let more of their extra bolts through), the strongest 0.98 became 0.79. The cage's sparks have `FRINGE_REACH` 0.55
+of their length and `FRINGE_LIGHT` 0.25 of their light.
 
 **Voltage VI.** The owner on V: "Plasma arcs look better, but feel like they aren't realistic enough, like too much like a
 kids plasma ball rather than a high voltage tesla coil complete arc", "more detail, better electricity physics/detail",

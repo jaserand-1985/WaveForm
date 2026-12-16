@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0.63
+
+- Voltage: the bolts in the sky are 20 % dimmer, and four hits in five light them (a drop always does). The small sparks along the edge of the picture are still there, but shorter and a quarter as bright.
+
 ## 0.1.0.62
 
 - Glasswing and Cymatics are looks of their own under Pick, with the other looks, no longer versions of Default. Default is Emblem, Default v2 or Default v3, as before they came. Fits each song still never chooses them.
