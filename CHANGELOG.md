@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0.66
+
+- Lyrics: an LRC file's word times (enhanced LRC) now read as other programs write them too: a time after each word instead of before it, a time on each syllable, word times in square brackets, and a first word without its own time (it starts with the line). Syllable times no longer split a word in two on screen, and square-bracket times no longer show as text. Times that go backwards are left out: the words are spread over the line instead.
+- Lyrics: a line long enough to wrap onto two rows now fills one row at a time in Karaoke. Before, both rows filled at once and the first jumped back when the second began. Rise shows such a line's words in their own row: before, words of one row cut pieces out of the other.
+- Lyrics: when an LRC file says when a line has been sung (a time after its last word), Karaoke fills a held last word until then. Before, it filled in about a second.
+
 ## 0.1.0.65
 
 - Look: Mandala II, under Pick. A flower of pleated silk and enamel opens round the badge. Each petal answers a pitch: its fold opens to that note, and light runs along its veins after the attack. Loops of lace behind the flower carry each note outward. The folds close while a drop builds, and a main drop lets a whole flower of sparks loose. In the second half of a song the folds slowly turn the other way. Your logo's equalizer plays here too when it is on, and the cover's Size and Brightness in Appearance apply to it.

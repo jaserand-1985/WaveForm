@@ -7,9 +7,10 @@ Where they come from: lyrics/<song title>.lrc in the engine folder (the app writ
     [00:21.00]                                  an empty line: a pause (the line before ends here)
     [offset:+250]                               every time 250 ms earlier ("+" shows lyrics sooner)
 
-A line ends where the next one starts, or when it has been sung and held a moment, whichever is first: in a long
-instrumental stretch the screen is clear. Without word times the words are spread over the time the line is
-sung, in proportion to their length.
+Word times read as other programs write them too (_words): a time after each word, one on each syllable, [00:17.30]
+in the line, a first word without its own. A line ends where the next one starts, or when it has been sung and held
+a moment, whichever is first: in a long instrumental stretch the screen is clear. Without word times the words are
+spread over the time the line is sung, in proportion to their length.
 
 The styles (config [look] lyrics_style, Settings in the app; the owner chose these three from draft videos):
   karaoke  the line being sung, large, filling with colour from left to right as it is sung; the next one under it,
@@ -46,7 +47,7 @@ SCRIM = {"world": 0.42, "cinema": 0.30}   # how much a soft band at the bottom d
                                           # the worlds (busy, bright floors and water) for every style, and for cinema
 
 _TAG = re.compile(r"\[(\d+):(\d{1,2}(?:[.:]\d{1,3})?)\]")
-_WORD = re.compile(r"<(\d+):(\d{1,2}(?:[.:]\d{1,3})?)>")
+_STAMP = re.compile(r"[<\[](\d+):(\d{1,2}(?:[.:]\d{1,3})?)[>\]]")    # a time in a line's text: <00:17.30>, or [00:17.30]
 _META = re.compile(r"^\[([a-zA-Z#]+):(.*)\]\s*$")
 
 
@@ -62,6 +63,35 @@ class Lyric:
 
 def _secs(m: str, s: str) -> float:
     return int(m) * 60 + float(s.replace(":", "."))
+
+
+def _words(rest: str, t: float) -> tuple[str, list[float], float | None]:
+    """A line's text (after its time t) and, when the file times every word (enhanced LRC), each word's start and
+    when the line has been sung; else [] and None. A time in the text times what follows it: a word, or a syllable
+    within one (the word keeps its first); a time with no word after it, when the line has been sung. So the usual
+    <00:16.90>Every <00:17.30>signal <00:18.20> reads, and so do a time after each word (Every<00:17.30> signal<00:18.20>),
+    syllables (<00:16.90>Ev<00:17.05>ery), [00:17.30] in the line and a first word without its own (it starts with
+    the line). Times that go backwards are not used: the words are spread instead."""
+    words, starts, pending = [], [], None                       # pending: a time since the last word, for the next one
+    for tok in rest.split():
+        p = _STAMP.split(tok)                                   # text, minutes, seconds, text, ...
+        bits, times = p[0::3], [_secs(m, s) for m, s in zip(p[1::3], p[2::3])]
+        word = "".join(bits)
+        if not word:                                            # times alone, between words or after the last
+            pending = times[-1]
+            continue
+        lead = [x for j, x in enumerate(times) if not "".join(bits[:j + 1])]     # before its first letter
+        tail = [x for j, x in enumerate(times) if not "".join(bits[j + 1:])]     # after its last: the next word's
+        starts.append(lead[-1] if lead else pending)
+        words.append(word)
+        pending = tail[-1] if tail else None
+    text = " ".join(words)
+    if not words or not _STAMP.search(rest):
+        return text, [], None
+    starts[0] = t if starts[0] is None else starts[0]
+    if None in starts or starts != sorted(starts):
+        return text, [], None
+    return text, starts, pending if pending is not None and pending >= starts[-1] else None
 
 
 def parse_lrc(src: str, duration: float | None = None) -> list[Lyric]:
@@ -84,25 +114,20 @@ def parse_lrc(src: str, duration: float | None = None) -> list[Lyric]:
             pos = m.end()
         if not tags:
             continue
-        rest = line[pos:]
-        words = [_secs(m.group(1), m.group(2)) for m in _WORD.finditer(rest)]
-        text = " ".join(_WORD.sub(" ", rest).split())
+        text, words, end = _words(line[pos:], tags[0])
         for t in tags:
-            starts.append((t, text, words if len(tags) == 1 else []))
+            starts.append((t, text, words, end) if len(tags) == 1 else (t, text, [], None))
     if outs_of(src):                                          # lines left out in the app's timing editor: not shown
         gone = {(l["t0"], l["text"]) for l in editor_lines(src) if l["out"] and l["t0"] is not None}
         starts = [s for s in starts if (round(s[0] - offset, 3), " ".join(s[1].split())) not in gone]
     starts.sort(key=lambda s: s[0])
     out: list[Lyric] = []
-    for k, (t, text, words) in enumerate(starts):
+    for k, (t, text, words, end) in enumerate(starts):
         if not text:
             continue                                          # a pause: only ends the line before
         nxt = starts[k + 1][0] if k + 1 < len(starts) else (duration if duration else t + 8.0)
         n_words = len(text.split())
-        end = None
-        if len(words) == n_words + 1:                         # a time after the last word: when it has been sung
-            words, end = words[:-1], words[-1]
-        if end is not None and end > t:
+        if end is not None and end > t:                       # the file says when it has been sung
             sung = end - t
             hold = max(end + 1.5, t + 2.5)
         else:
@@ -110,7 +135,7 @@ def parse_lrc(src: str, duration: float | None = None) -> list[Lyric]:
             hold = t + max(sung * 1.5, 2.5)
         t1 = min(nxt, hold) if nxt - t > GAP_CLEAR + sung else nxt
         lyr = Lyric(t - offset, t1 - offset, text, end=None if end is None else end - offset)
-        if len(words) == n_words:
+        if words:
             lyr.words, lyr.timed_words = [w - offset for w in words], True
         else:
             lyr.words = _estimate(text, lyr.t0, min(lyr.t1, lyr.t0 + sung * 1.1))
@@ -172,16 +197,13 @@ def editor_lines(src: str) -> list[dict]:
             tags.append(_secs(m.group(1), m.group(2)))
             pos = m.end()
         tags = [t for t in tags if t is not None] or tags
-        rest = line[pos:]
-        text = " ".join(_WORD.sub(" ", rest).split())
-        if not tags or not text:
+        if not tags:
             continue
-        words = [_secs(m.group(1), m.group(2)) for m in _WORD.finditer(rest)] if len(tags) == 1 else []
-        n, end = len(text.split()), None
-        if len(words) == n + 1:
-            words, end = words[:-1], words[-1]
-        if len(words) != n:
-            words = []
+        text, words, end = _words(line[pos:], tags[0] or 0.0)
+        if not text:
+            continue
+        if len(tags) != 1:
+            words, end = [], None
         for t in tags:
             out.append({"t0": None if t is None else round(t - offset, 3), "text": text,
                         "words": [round(w - offset, 3) for w in words] if t is not None else [],
@@ -254,6 +276,8 @@ class _Pic:
     left: float               # where the letters start, texture u
     base: float               # the first row's baseline, texture v (0 at the top)
     size: int                 # the letters' size on screen, pixels
+    split: float = 0.0        # a long line on two rows: between them, texture v (0: one row)
+    n0: int = 0               # the words on the first row
 
 
 class Track:
@@ -310,7 +334,7 @@ class Track:
             mask.paste(imgs[0], ((W - imgs[0].width) // 2, 0))
             mask.paste(imgs[1], ((W - imgs[1].width) // 2, y2), imgs[1])
             line_rows = rows
-        # The words' spans in u, for the word styles (row 0 only when it is wrapped: those styles keep to one row)
+        # The words' spans in u, for karaoke's fill and rise: the first row's, then a wrapped line's second row's
         row0 = line_rows[0]
         off = (mask.width - imgs[0].width) // 2 + lefts[0]
         words = [((off + x0 * scale) / mask.width, (off + x1 * scale) / mask.width) for _, _, x0, x1 in row0.words]
@@ -321,13 +345,12 @@ class Track:
         tight = np.asarray(mask.filter(ImageFilter.GaussianBlur(0.055 * size * scale)), np.float32) / 255.0
         tight = np.clip(tight * 2.0, 0, 1)
         glow = lambda im: np.asarray(im.filter(ImageFilter.GaussianBlur(0.26 * size * scale)), np.float32) / 255.0
+        split = tops[0] + rows[0].ascent * scale + 0.34 * rows[0].size * scale     # between a wrapped line's two rows
+        n0 = len(row0.words)
         if role == "rise" and words:
             # Each word glows on its own as it is sung: B holds the glow of the 1st, 3rd, 5th ... word, A of the 2nd,
             # 4th ... So a word's glow never carries its neighbours' (one not shown yet would show through it), and
             # nothing has to be cut out of a shared glow, which is what drew boxes round the words.
-            em = rows[0].size * scale
-            split = tops[0] + rows[0].ascent * scale + 0.34 * em        # between a wrapped line's two rows
-            n0 = len(row0.words)
             halves = [Image.new("L", mask.size, 0), Image.new("L", mask.size, 0)]
             for j, (u0, u1) in enumerate(words):
                 x0, x1 = max(int(u0 * mask.width) - 2, 0), min(int(u1 * mask.width) + 3, mask.width)
@@ -348,7 +371,8 @@ class Track:
         ink = max(r.width for r in line_rows)
         base = (tops[0] + rows[0].ascent * scale) / mask.height
         left = ((mask.width - imgs[0].width) // 2 + lefts[0]) / mask.width     # the first letter's left edge, u
-        p = _Pic(tex, mask.width, mask.height, ink, words, left, base, rows[0].size)
+        p = _Pic(tex, mask.width, mask.height, ink, words, left, base, rows[0].size,
+                 split / mask.height if len(line_rows) > 1 else 0.0, n0)
         self.pics[key] = p
         if len(self.pics) > 14:                                # a song's worth of lines need not stay in video memory
             old = next(iter(self.pics))
@@ -376,26 +400,32 @@ class Track:
         first = self.lines[0].t0
         return _smooth((t - (first - 1.2)) / 1.0)
 
-    def _fill(self, lyr: Lyric, pic: _Pic, t: float) -> float:
-        """How far along the line (texture u) the singing is at t: through each word as it is sung."""
+    def _fill(self, lyr: Lyric, pic: _Pic, t: float) -> tuple[float, float]:
+        """How far along the line (texture u) the singing is at t, through each word as it is sung: on its first row,
+        and on the second of a line wrapped on two, which fills once the first has. The last word fills until the line
+        has been sung, when the file says (a held note)."""
         n = min(len(lyr.words), len(pic.words))
         if n == 0:
-            return 1.0 if t >= lyr.t0 else 0.0
+            return (1.0, 1.0) if t >= lyr.t0 else (0.0, 0.0)
         if t < lyr.words[0]:
-            return pic.words[0][0] - 0.002
+            return pic.words[0][0] - 0.002, 0.0
         for k in range(n):
             w0 = lyr.words[k]
-            w1 = lyr.words[k + 1] if k + 1 < n else min(lyr.t1, w0 + 0.6 + 0.08 * len(lyr.text.split()[k]))
+            if k + 1 < n:
+                w1 = lyr.words[k + 1]
+            else:
+                w1 = min(lyr.t1, lyr.end if lyr.end is not None and lyr.end > w0 else w0 + 0.6 + 0.08 * len(lyr.text.split()[k]))
             if t < w1:
                 a = _smooth((t - w0) / max(w1 - w0, 1e-3)) * 0.85 + 0.15 * min(max((t - w0) / max(w1 - w0, 1e-3), 0), 1)
-                return pic.words[k][0] + a * (pic.words[k][1] - pic.words[k][0])
-        return 1.0
+                u = pic.words[k][0] + a * (pic.words[k][1] - pic.words[k][0])
+                return (u, 0.0) if k < pic.n0 else (1.0, u)
+        return 1.0, 1.0
 
     def bind(self, prog, t: float, u: dict, disc: tuple) -> None:
         """Sets the final pass's lyrics uniforms (and binds up to three line pictures) for time t."""
         from .gl import _set
         w, h = self.eng.w, self.eng.h
-        slots = []                                             # (pic, cx, cy, sx, sy, alpha, fill, mode, words)
+        slots = []                                             # (pic, cx, cy, sx, sy, alpha, fill (karaoke: each row's), mode, words)
         kick = float(u.get("kick", 0.0)) * float(u.get("big", 1.0))
         impact = float(u.get("impact", 0.0))
         k, nxt = self.at(t)
@@ -424,7 +454,7 @@ class Track:
                 if whole:                                       # lit as its turn comes, in a fifth of a second
                     slots.append((p, w / 2, y + lift, s, s, (0.55 + 0.45 * m) * (1 - o), _smooth((t - cur.t0 + 0.04) / 0.20), 5, None))
                 else:
-                    slots.append((p, w / 2, y + lift, s, s, (0.55 + 0.45 * m) * (1 - o), self._fill(cur, p, t), 1, None))
+                    slots.append((p, w / 2, y + lift, s, s, (0.55 + 0.45 * m) * (1 - o), self._fill(cur, p, t), 1, None))   # (row 1, row 2)
             if nxt >= 0:                                        # the line after: small and dim under it
                 lyr = self.lines[nxt]
                 together = cur is not None and lyr.t0 - cur.t1 < GAP_CLEAR
@@ -447,7 +477,8 @@ class Track:
                     ws = lyr.words[j] if j < len(lyr.words) else (lyr.words[-1] if lyr.words else lyr.t0)
                     r = _smooth((t - (ws - 0.06)) / 0.22)
                     g = math.exp(-max(t - ws, 0.0) / 0.5) * r
-                    words.append((x0, x1, r, g))
+                    row = 2.0 if j >= p.n0 else 0.0               # a wrapped line's second row: 2 further on, as the shader looks
+                    words.append((x0 + row, x1 + row, r, g))
                 slots.append((p, w / 2, y + lift - out_m * 0.065 * h, 1.0, 1.0, 1.0 - out_m, 0.0, 3, words))
         elif style == "cinema":
             y = 0.880 * h
@@ -470,12 +501,15 @@ class Track:
         for n in range(3):
             if n < len(slots):
                 p, cx, cy, sx, sy, alpha, fill, mode, words = slots[n]
+                fill, fill2 = fill if isinstance(fill, tuple) else (fill, fill)
                 p.tex.use(units[n])
                 params[f"u_lb{n}"] = (float(cx), float(cy), float(p.w / 4.0), float(p.h / 4.0))   # half size on screen: 2x texture
                 params[f"u_lk{n}"] = (float(sx), float(sy), float(max(min(alpha, 1.0), 0.0)), float(fill))
                 # cinema: where its hairline goes, pixels under the picture's centre (under the baseline, clear of g, p, y)
                 rule = (p.base - 0.5) * p.h / 2.0 + 0.42 * p.size if mode == 4 else 0.0
                 params[f"u_lm{n}"] = (float(mode), float(p.left), float(p.ink_w), float(rule))
+                if mode == 1:                                   # karaoke: a line on two rows, the second's fill under split
+                    params[f"u_lm{n}"] = (1.0, float(2.0 * p.size / p.w), float(p.split), float(fill2))   # (one em in u)
                 if words and n < 2:
                     arr = np.zeros((MAX_WORDS, 4), np.float32)
                     for j, wd in enumerate(words[:MAX_WORDS]):
@@ -484,7 +518,7 @@ class Track:
                     if m is not None:
                         m.write(arr.tobytes())
                     em = 2.0 * p.size / p.w                     # one em in texture u (the picture is at 2x)
-                    params[f"u_lm{n}"] = (float(mode), float(em), float(p.ink_w), float(min(len(words), MAX_WORDS)))
+                    params[f"u_lm{n}"] = (float(mode), float(em), float(p.split), float(min(len(words), MAX_WORDS)))
             else:
                 self.eng.black.use(units[n])
                 params[f"u_lk{n}"] = (1.0, 1.0, 0.0, 0.0)
@@ -531,4 +565,21 @@ if __name__ == "__main__":                                  # a self-check of th
     assert [l.text for l in parse_lrc(left)] == ["One two", "Five"] and round(parse_lrc(left)[0].t1, 2) == 7.7, parse_lrc(left)   # it clears as before a long gap
     assert [l["out"] for l in editor_lines(left)] == [False, True, False, False] and editor_lines(left)[1]["t0"] == 8.0
     assert [round(l["t0"], 2) for l in editor_lines(src)] == [9.5, 13.5, 17.5, 29.5, 39.5]     # as parse_lrc
+    # word times as other programs write them read as the usual form does
+    for form in ("[00:12.00]<00:12.00>Every <00:12.50>signal <00:13.20>calls <00:14.00>",
+                 "[00:12.00] <00:12.00> Every <00:12.50> signal <00:13.20> calls <00:14.00>",          # spaced out
+                 "[00:12.00]Every<00:12.50> signal<00:13.20> calls<00:14.00>",                          # a time after each word
+                 "[00:12.00]<00:12.00>Ev<00:12.25>ery <00:12.50>sig<00:12.80>nal <00:13.20>calls <00:14.00>",   # syllables
+                 "[00:12.00]Every [00:12.50]signal [00:13.20]calls [00:14.00]"):                         # [ ], the first word without
+        l = parse_lrc(form + "\n[00:20.00]Next", 30.0)[0]
+        assert (l.text, l.timed_words, [round(w, 2) for w in l.words], l.end) == ("Every signal calls", True, [12.0, 12.5, 13.2], 14.0), (form, l)
+        assert editor_lines(form)[0]["words"] == [12.0, 12.5, 13.2] and editor_lines(form)[0]["end"] == 14.0, form
+    for form in ("[00:12.00]Every signal <00:13.20>calls", "[00:12.00]<00:12.50>Every <00:12.00>signal", "[00:12.00]Every signal"):
+        assert not parse_lrc(form)[0].timed_words and editor_lines(form)[0]["words"] == [], form   # a word untimed, going back, none
+    # karaoke's fill: a wrapped line's second row waits for the first; a held last word fills until the line is sung
+    pic = _Pic(None, 100, 100, 0.0, [(0.1, 0.4), (0.5, 0.9), (0.2, 0.7)], 0.1, 0.5, 10, 0.5, 2)
+    lyr = Lyric(10.0, 20.0, "One two three", [10.0, 11.0, 12.0], True, 16.0)
+    f = lambda t: Track._fill(None, lyr, pic, t)
+    assert f(10.5)[1] == 0.0 and 0.1 < f(10.5)[0] < 0.4 and f(12.5)[0] == 1.0 and 0.2 < f(12.5)[1] < 0.7, (f(10.5), f(12.5))
+    assert 0.2 < f(15.0)[1] < 0.7 and f(16.5) == (1.0, 1.0), (f(15.0), f(16.5))
     print("lyrics OK")

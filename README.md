@@ -140,8 +140,9 @@ list is saved as you go.
 Every look can show a song's lyrics, the line being sung, timed to the singing: as **Karaoke** (the line
 fills with color as it is sung), **Highlight** (the whole line lights up), **Rise** (word by word) or **Cinema** (quiet, with a hairline). WaveForm takes them from
 the song file's own lyrics tag, or from the Lyrics editor (**Edit…** beside the **Lyrics** switch in the Look column),
-where you can paste them or use an LRC file. It times
-them itself by listening to the song: the first time, it asks to download its speech model (about 1.7 GB, once; it
+where you can paste them or use an LRC file, whose times it keeps, word times too (enhanced LRC: `<00:12.50>` before
+each word, after it or on each syllable). Lyrics without times it times
+itself by listening to the song: the first time, it asks to download its speech model (about 1.7 GB, once; it
 runs on your PC and sends nothing anywhere). A song's lyrics are timed when its video is made, or at once with
 **Time them now**. Each song has its own switch and can have its own style, and Settings has the style, a switch for all songs and **Make room**
 (the logo moves up a little for the words; off, it stays in the middle).

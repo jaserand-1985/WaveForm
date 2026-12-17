@@ -846,7 +846,10 @@ draft of Deep Territory to look at. (Other models' answers to the same brief: `e
   then asked for highlight (karaoke without the fill: the whole line lights up) and for cinema in normal case.
   Settings > Lyrics > Make room (look.lyrics_room, on by default): the figure moves up for the lyrics.
 - Where they come from: the song file's lyrics tag, or `lyrics/<title>.txt` (pasted in the app); timed lyrics are
-  `lyrics/<title>.lrc` (enhanced LRC, word times). `stviz/timing.py` times written lyrics by listening: faster-whisper
+  `lyrics/<title>.lrc` (enhanced LRC, word times; `lyrics._words` also reads a time after each word, syllable times,
+  `[mm:ss]` in the line and an untimed first word, 0.1.0.66). A line
+  wrapped on two rows fills (karaoke) and rises (rise) row by row: `_Pic.split`/`n0`, `u_lm.z`.
+  `stviz/timing.py` times written lyrics by listening: faster-whisper
   (Whisper large-v3 turbo, int8 on the CPU, about 2 minutes a song) hears the words, a global alignment matches them
   to the written ones, and lines it misheard are placed again by forced alignment with the timed words either side.
   The owner: it is only for lyrics that are in the file or given ("its only really meant if the lyrics are already

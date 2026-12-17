@@ -24,8 +24,10 @@ uniform float u_lyr_on;
 uniform sampler2D u_l0, u_l1, u_l2;
 uniform vec4 u_lb0, u_lb1, u_lb2;       // centre x, y (pixels from the top left) and half size on screen at scale 1
 uniform vec4 u_lk0, u_lk1, u_lk2;       // scale x, y, opacity, fill (texture u sung so far)
-uniform vec4 u_lm0, u_lm1, u_lm2;       // mode, letters' left (u; rise: one em in u), ink width (px), words (rise) or hairline offset (px)
-uniform vec4 u_lw0[32], u_lw1[32];      // rise: each word's x0, x1 (u), how far it has risen 0..1, its glow 0..1
+uniform vec4 u_lm0, u_lm1, u_lm2;       // mode, letters' left (u; rise: one em in u), ink width (px), words (rise) or hairline offset (px);
+                                        // karaoke: y one em in u, z and w a long line's second row: its top (v; 0 for one
+                                        // row) and its fill; rise: z that top
+uniform vec4 u_lw0[32], u_lw1[32];      // rise: each word's x0, x1 (u; 2 more on a second row), how far it has risen 0..1, its glow 0..1
 uniform vec3 u_lyr_accent;              // the sung colour (display space)
 uniform float u_lyr_glow;               // how much the sung part glows (more on a kick, most when a drop lands)
 uniform float u_lyr_scrim;              // a soft dark band at the bottom (cinema, and every style on a world): how dark
@@ -92,22 +94,35 @@ vec3 lyric(vec3 c, vec2 px, sampler2D tex, vec4 box, vec4 look, vec4 mode, int s
     vec3 rest = vec3(0.66);                        // not sung yet: a quieter white
     vec3 sung = mix(vec3(1.0), u_lyr_accent, 0.32);
     float lit = 0.0, glow = 0.0, edge = 0.55;
+    // Karaoke and rise, a long line on two rows: the second is under mode.z (texture v; 0 for one row). The glows of
+    // the two blend over 0.15 em (mode.y: one em in u) each side of the gap between them, so neither has an edge there.
+    float gap = abs(uv.y - mode.z), band = 0.15 * mode.y * box.z / box.w;
     if (m > 4.5){                                  // highlight: the whole line lit at once (look.w: how much, 0..1)
         lit = look.w;
         glow = 0.55 * look.w;
     } else if (m < 1.5){                           // karaoke: brightens and takes colour as it is sung
         float feather = 0.004 + 0.75 * (abs(gx.x) + abs(gy.x));
-        lit = smoothstep(look.w + feather, look.w - feather, uv.x);
-        glow = 0.55 * smoothstep(look.w + 0.05, look.w - 0.10, uv.x);
+        float row = mode.z > 0.0 ? smoothstep(mode.z - band, mode.z + band, uv.y) : 0.0;   // the second row, sung as far as mode.w
+        lit = mix(smoothstep(look.w + feather, look.w - feather, uv.x), smoothstep(mode.w + feather, mode.w - feather, uv.x), row);
+        glow = 0.55 * mix(smoothstep(look.w + 0.05, look.w - 0.10, uv.x), smoothstep(mode.w + 0.05, mode.w - 0.10, uv.x), row);
     } else if (m < 2.5){                           // the next line: quiet
         rest = vec3(0.80);
         edge = 0.45;
     } else if (m < 3.5){                           // rise: word by word, each at its own height and opacity
         vec4 wa, wb, par;
         float mb;
-        rise_words(slot, uv.x, mode.w, max(mode.y, 1e-4), wa, wb, mb, par);
-        vec4 sa = textureGrad(tex, vec2(uv.x, uv.y - (1.0 - wa.z) * 0.14), gx, gy);   // still rising from below
-        vec4 sb = textureGrad(tex, vec2(uv.x, uv.y - (1.0 - wb.z) * 0.14), gx, gy);
+        bool low = mode.z > 0.0 && uv.y > mode.z;  // on a long line's second row: its words are 2 further on
+        rise_words(slot, low ? uv.x + 2.0 : uv.x, mode.w, max(mode.y, 1e-4), wa, wb, mb, par);
+        if (mode.z > 0.0 && gap < band){           // by the gap between the rows: both rows' glow, blended
+            vec4 wa2, wb2, par2;
+            float mb2;
+            rise_words(slot, low ? uv.x : uv.x + 2.0, mode.w, max(mode.y, 1e-4), wa2, wb2, mb2, par2);
+            par = mix(par2, par, 0.5 + 0.5 * smoothstep(0.0, band, gap));
+        }
+        float va = uv.y - (1.0 - wa.z) * 0.14, vb = uv.y - (1.0 - wb.z) * 0.14;   // still rising from below
+        if (low){ va = max(va, mode.z); vb = max(vb, mode.z); }                    // (on the second row, not the first's letters)
+        vec4 sa = textureGrad(tex, vec2(uv.x, va), gx, gy);
+        vec4 sb = textureGrad(tex, vec2(uv.x, vb), gx, gy);
         float vwin = smoothstep(0.0, 0.22, uv.y) * smoothstep(1.0, 0.78, uv.y);        // nothing reaches the top or bottom
         float letters = mix(sa.r * wa.z, sb.r * wb.z, mb) * a * vwin;
         float shade = mix(sa.g * wa.z, sb.g * wb.z, mb) * a * vwin;
