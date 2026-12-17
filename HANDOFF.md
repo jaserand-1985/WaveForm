@@ -849,6 +849,11 @@ draft of Deep Territory to look at. (Other models' answers to the same brief: `e
   `lyrics/<title>.lrc` (enhanced LRC, word times; `lyrics._words` also reads a time after each word, syllable times,
   `[mm:ss]` in the line and an untimed first word, 0.1.0.66). A line
   wrapped on two rows fills (karaoke) and rises (rise) row by row: `_Pic.split`/`n0`, `u_lm.z`.
+  Section labels (`timing._SECTION`) are a line in [ ] that starts with a label word, or the word with only a number,
+  a repeat or another label word after it (bare, in ( ) or quotes), or a line that starts with one and ends with a colon.
+  Until 0.1.0.67 any line that started with one was dropped ("Break the silence" never reached the timing).
+  A timing that lacks written lines shows them untimed in the editor (`api.lyrics`, `timing.times_lines`,
+  `carry_times`); a render times such an automatic timing again (`timing._times_written`).
   `stviz/timing.py` times written lyrics by listening: faster-whisper
   (Whisper large-v3 turbo, int8 on the CPU, about 2 minutes a song) hears the words, a global alignment matches them
   to the written ones, and lines it misheard are placed again by forced alignment with the timed words either side.

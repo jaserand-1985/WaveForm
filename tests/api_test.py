@@ -350,6 +350,14 @@ if True:
     print("words corrected:", code, out[0].get("timed"), [(l["t0"], l["text"]) for l in tl])
     assert code == 0 and out[0]["timed"] == "hand" and [l["t0"] for l in tl] == [10.0, 14.5, None] and tl[1]["text"] == "Second lines", out
     assert (ROOT / "lyrics" / f"{title}.lrc.old").is_file(), "the whole timing before the new words is kept beside"
+    # A timing that lacks a written line (before 0.1.0.67 a line such as "Break the silence" was taken for a section
+    # label): the editor gets it, untimed, to be set; the file is not touched until the editor saves.
+    lrc = ROOT / "lyrics" / f"{title}.lrc"
+    lrc.write_text("".join(l for l in lrc.read_text(encoding="utf-8").splitlines(True) if "A new line" not in l), encoding="utf-8")
+    code, out, _ = call("lyrics", {"song": title})
+    tl = out[0]["timed_lines"] if code == 0 else []
+    assert code == 0 and [(l["t0"], l["text"]) for l in tl] == [(10.0, "First line here"), (14.5, "Second lines"), (None, "A new line")], out
+    assert "A new line" not in lrc.read_text(encoding="utf-8"), "shown, not written"
     # Timing by listening takes minutes: a timing by hand saved meanwhile is not written over.
     from stviz import timing as T                                           # noqa: E402
     with tempfile.TemporaryDirectory() as d:

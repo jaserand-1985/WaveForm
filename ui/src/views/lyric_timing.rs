@@ -267,6 +267,14 @@ fn lit(lines: &[Line], now: f64) -> Option<usize> {
     Some(i)
 }
 
+/// Where a line's small bar on the song bar ends: when it has been sung, and 0.4 s before the next line the video
+/// shows. A line left out does not stop it: the line before runs on over it, as in the video.
+fn bar_end(lines: &[Line], i: usize) -> Option<f64> {
+    let t0 = lines[i].t0?;
+    let next = lines[i + 1..].iter().filter(|m| !m.out).find_map(|m| m.t0);
+    Some(lines[i].sung_end().unwrap_or(t0).min(next.map_or(f64::INFINITY, |n| n - 0.4)).max(t0))
+}
+
 /// Where a line is played from: 2 s before it. A doubted line may be far off: from the line above (2 to 10 s before
 /// it). A line without a time: 2 s before the timed line above it.
 fn play_point(lines: &[Line], i: usize) -> f64 {
@@ -1641,12 +1649,12 @@ impl App {
                 painter.vline(x, (mid - half * v)..=(mid + half * v).max(mid - half * v + 1.0), Stroke::new(1.0, color));
             }
         }
-        // The lines, as small bars.
+        // The lines, as small bars. A line runs on over one left out, as in the video (the owner: a held main vocal
+        // "over a background singer vocal" looked cut off where the line left out starts), so those go underneath.
         let lit_line = now.and_then(|t| lit(&e.lines, t)).filter(|_| e.playing() || e.scrub.is_some());
-        for (i, l) in e.lines.iter().enumerate() {
-            let Some(t0) = l.t0 else { continue };
-            let next = e.lines[i + 1..].iter().find_map(|m| m.t0);
-            let end = l.sung_end().unwrap_or(t0).min(next.map_or(f64::INFINITY, |n| n - 0.4)).max(t0);
+        let under_first = e.lines.iter().enumerate().filter(|(_, l)| l.out).chain(e.lines.iter().enumerate().filter(|(_, l)| !l.out));
+        for (i, l) in under_first {
+            let (Some(t0), Some(end)) = (l.t0, bar_end(&e.lines, i)) else { continue };
             let (a, b) = (x_of(t0), x_of(end).max(x_of(t0) + 3.0));
             let chosen = i == e.selected;
             let color = if chosen {
@@ -2213,6 +2221,18 @@ mod tests {
         d.key_with(Key::Z, Modifiers::COMMAND);
         assert!(d.e().lines[2].out, "Undo takes that back");
         assert_eq!(Line::from_json(&d.e().lines[2].json()), Some(d.e().lines[2].clone()), "kept on disk as it is");
+    }
+
+    /// The owner: "if a lyric is left out, i cannot make a previous line go over it (like a held main vocal over a
+    /// background singer vocal)". Ends now set it, but the song bar drew the line cut off where the one left out starts.
+    #[test]
+    fn a_line_runs_on_over_a_line_left_out() {
+        let mut lines = vec![line(Some(10.0), "let it pour"), line(Some(12.0), "(oh oh oh)"), line(Some(20.0), "hit my chest")];
+        assert!(set_end(&mut lines, 0, 15.0) && lines[0].end == Some(12.0), "not past a line still shown");
+        lines[1].out = true;
+        assert!(set_end(&mut lines, 0, 15.0) && lines[0].end == Some(15.0), "past the one left out");
+        assert_eq!(bar_end(&lines, 0), Some(15.0), "and drawn so");
+        assert_eq!(lit(&lines, 14.0), Some(0), "sung on over it");
     }
 
     #[test]

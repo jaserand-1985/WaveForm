@@ -952,9 +952,10 @@ def lyrics(req: dict) -> int:
     "written": text | null, "from": "app" | "song" | null, "on": bool, "model": bool (the speech model is here),
     "to_fetch": bytes, "timed_lines": [{"t0": seconds | null, "text", "words": [word starts], "end": seconds | null,
     "check": "unheard" | "odd" | "moved" | null}, ...] (every line in song order, for the timing editor; from the
-    song's own LRC tag when nothing is timed yet), "written_lines": [the lines to time, when not timed], "marked":
-    bool (the timing carries its doubts: false for an automatic one made before they were marked), "before": bool
-    (a timing by hand keeps the one it replaced, which "forget_timing" brings back)}.
+    song's own LRC tag when nothing is timed yet; written lines a timing lacks are in it, untimed), "written_lines":
+    [the lines to time, when not timed], "marked": bool (the timing carries its doubts: false for an automatic one
+    made before they were marked), "before": bool (a timing by hand keeps the one it replaced, which
+    "forget_timing" brings back)}.
 
     What changes them, in the same request, before the answer:
       "text": "..."  lyrics given in the app. Plain text is kept to be timed (lyrics/<title>.txt) and wins over the
@@ -1093,12 +1094,18 @@ def lyrics(req: dict) -> int:
         marked = kind != "auto" or (timing.rules_of(body) or 0) >= 3
     elif text and timing.is_lrc(text):
         timed = lyr.editor_lines(text)                            # the song's own timed lyrics, not copied yet
+    written_lines = timing.written_lines(text, timing.skip_parens(cfg, title)) if text and not timing.is_lrc(text) else []
+    if kind in ("hand", "auto") and written_lines and not timing.times_lines(timed, written_lines):
+        # A timing that lacks lines of the words (made when "Break the silence" was taken for a section label,
+        # before 0.1.0.67): the editor shows them, untimed, to be set; its save writes them. A render times an
+        # automatic one again (timing.prepare).
+        timed = timing.carry_times(timed, written_lines)
     say({"song": title, "lines": lines, "timed": kind, "marked": marked, "before": before.is_file(),
          "written": text, "from": src, "on": title not in (cfg.get("lyrics_off") or []), "model": timing.ready(),
          "style": (cfg.get("lyrics_styles") or {}).get(title), "default_style": cfg["look"].get("lyrics_style", "highlight"),
          "skip_parens": timing.skip_parens(cfg, title),
          "timed_lines": timed,
-         "written_lines": timing.written_lines(text, timing.skip_parens(cfg, title)) if text and not timing.is_lrc(text) else [],
+         "written_lines": written_lines,
          "to_fetch": timing.to_fetch(), **({"heard": round(heard, 3)} if heard is not None else {})})
     return 0
 

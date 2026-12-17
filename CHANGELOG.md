@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0.67
+
+- Lyrics: a sung line that starts with a word like Break, Drop, Hook, End or Build ("Break the silence") is no longer taken for a section label like [Break] and left out. A timing made before this shows such a line again in the timing editor, untimed, so its time can be set, and an automatic timing is made again with the next video. Labels such as [Verse 1: name], Chorus x2 and Instrumental break are still left out.
+- Lyrics: in the timing editor, a line runs on over a line left out of the video. Ends now could already hold a main vocal over a backing line left out, but the song bar showed it cut off where the backing line starts.
+- Lyrics: the box you paste or edit lyrics in fills the Lyrics sheet at any window size and scrolls inside, so Save and Cancel stay in view however long the lyrics are.
+
 ## 0.1.0.66
 
 - Lyrics: an LRC file's word times (enhanced LRC) now read as other programs write them too: a time after each word instead of before it, a time on each syllable, word times in square brackets, and a first word without its own time (it starts with the line). Syllable times no longer split a word in two on screen, and square-bracket times no longer show as text. Times that go backwards are left out: the words are spread over the line instead.

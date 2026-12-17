@@ -57,8 +57,17 @@ PACKAGES = [        # (wheel, url, size in bytes, sha256)
     ("colorama-0.4.6-py2.py3-none-any.whl", "https://files.pythonhosted.org/packages/d1/d6/3965ed04c63042e047cb6a3e6ed1a63a35087b6a609aa3a15ed8ac56c221/colorama-0.4.6-py2.py3-none-any.whl",
      25335, "4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6"),
 ]
-_SECTION = re.compile(r"^\s*[\[(\"']?\s*(intro|verse|pre-?chorus|chorus|hook|bridge|drop|break|breakdown|build|outro|"
-                      r"instrumental|interlude|refrain|post-?chorus|solo|end)\b[\w\s\d.#-]*[\])\"']?\s*:?\s*$", re.I)
+# A section label, not a sung line: any line in [ ] that starts with one of these words ("[Verse 1: name]"), or the word
+# with no more than a number, a repeat or another such word after it, bare, in ( ) or quotes, and a colon ("Chorus x2",
+# "(Verse 2)", "Instrumental break", "Intro:"), or one ending in a colon ("Verse 1 (live):"). Until 0.1.0.67 a line that
+# only started with one was taken for a label: "Break the silence" never reached the timing.
+_KIND = (r"(?:intro|verse|pre-?chorus|chorus|hook|bridge|drop|break|breakdown|build|outro|instrumental|interlude|"
+         r"refrain|post-?chorus|solo|end)")
+_SECTION = re.compile(
+    rf"^\s*(?:\[\s*{_KIND}\b[^\]]*\]"
+    rf"|[(\"']?\s*{_KIND}(?:\s*[-–—.#:]?\s*(?:\d+(?:st|nd|rd|th)?\s*x?|x\s*\d+|[ivx]+|one|two|three|four|repeat|reprise"
+    rf"|again|part|final|{_KIND})\b)*\s*[)\"']?"
+    rf"|{_KIND}\b[^:]*:)\s*:?\s*$", re.I)
 
 
 # ------------------------------------------------------------------------------------------------ the written words
@@ -333,14 +342,22 @@ def _decode16k(path: Path):
     return np.frombuffer(pcm, np.float32).copy()
 
 
+def _key(line) -> str:
+    return " ".join(w for w in (_norm(w) for w in str(line).split()) if w)
+
+
+def times_lines(old: list[dict], new: list[str]) -> bool:
+    """The timing (old, as lyrics.editor_lines gives it) has the lines new has, whatever their punctuation and case."""
+    return [_key(l.get("text")) for l in old] == [_key(t) for t in new]
+
+
 def carry_times(old: list[dict], new: list[str]) -> list[dict]:
     """A timing by hand carried over to corrected words (the app's Lyrics editor): old, its lines as
     lyrics.editor_lines gives them; new, the new lines' texts. A new line that is an old line keeps its time, its word
     times, its end, its doubt and whether it is left out; one changed a little (a word corrected) keeps its start and
     end (and stays out), not its word times;
     any other new line has no time yet, to be set by hand. Lines keep their order, so times never go back."""
-    key = lambda s: " ".join(w for w in (_norm(w) for w in str(s).split()) if w)
-    a, b = [key(l.get("text")) for l in old], [key(t) for t in new]
+    a, b = [_key(l.get("text")) for l in old], [_key(t) for t in new]
     out = [{"t0": None, "text": t, "words": [], "end": None, "check": None, "out": False} for t in new]
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
         if tag == "equal":
@@ -620,6 +637,14 @@ def write_if_unchanged(path: Path, text: str, seen: str | None) -> bool:
     return True
 
 
+def _times_written(lrc_text: str, root: Path, song: Path, cfg: dict) -> bool:
+    """The LRC times the lines of the song's written words. An automatic timing that does not (made before 0.1.0.67,
+    when a line such as "Break the silence" was taken for a section label) is timed again."""
+    from .lyrics import editor_lines
+    text, _ = written(root, song)
+    return not text or is_lrc(text) or times_lines(editor_lines(lrc_text), written_lines(text, skip_parens(cfg, song.stem)))
+
+
 def prepare(root: Path, song: Path, cfg: dict, duration: float, say=lambda frac: None) -> str:
     """Before a render: the song's lyrics timed, when they show and are not timed yet. The written ones are timed by
     listening (time_lyrics), or taken as they are when the song's tag already holds timed lyrics. What it did, in a
@@ -634,8 +659,8 @@ def prepare(root: Path, song: Path, cfg: dict, duration: float, say=lambda frac:
             seen = read_text_any(out)
         except OSError:
             return ""
-        if not (stale(seen) and ready()):                     # timed already, or the owner's own: as it is
-            return ""
+        if not (ready() and (stale(seen) or (is_auto(seen) and not _times_written(seen, root, song, cfg)))):
+            return ""                                         # timed already, or the owner's own: as it is
     text, src = written(root, song)
     if not text:
         return ""
@@ -661,6 +686,11 @@ def _selfcheck() -> None:
     assert written_lines(text)[0] == "Above the clouds, a sea of white (white)", written_lines(text)   # kept unless asked
     lines = written_lines(text, skip_parens=True)
     assert lines == ["Above the clouds, a sea of white", "Up here, I’m safe as I can be", "Unstoppable"], lines
+    # Labels go; a sung line that only starts with a label's word stays (before 0.1.0.67 it went too)
+    labels = "[Verse 1: Name]\nChorus x2\n(Verse 2)\nInstrumental break\nIntro - Instrumental\nPre-Chorus 2:\nVerse 1 (live):\n[Drop]\nBridge\n"
+    sung = ["Break the silence", "Drop it low", "End of the road", "(Break it down)", "Hook, line and sinker", "Drop!"]
+    assert written_lines(labels + "\n".join(sung)) == sung, written_lines(labels + "\n".join(sung))
+    assert times_lines([{"text": "Hit my chest!"}], ["hit my chest"]) and not times_lines([{"text": "a"}], ["a", "b"])
     assert stale(f"[re:{AUTO}]\n") and not stale(f"[re:{AUTO} ({RULES})]\n") and not stale("[00:01.00]own\n")
     assert is_auto(f"[re:{AUTO} ({RULES})]") and not is_auto("[re:my editor]")
     words = [w for l in lines for w in l.split()]

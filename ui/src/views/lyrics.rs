@@ -552,7 +552,14 @@ impl App {
         ui.add_space(10.0);
         if let Some(mut text) = self.lyrics.editing.take() {
             let mut keep = true;
-            ui.add(egui::TextEdit::multiline(&mut text).desired_rows(14).desired_width(f32::INFINITY).hint_text("The lyrics, one sung line a line"));
+            // The box fills the sheet down to Save and Cancel at any window size, and scrolls inside: long lyrics no
+            // longer push them out of the sheet (the owner: the box "is not layout responsive").
+            let hand = state.timed.as_deref() == Some("hand");
+            let h = (ui.available_height() - if hand { 78.0 } else { 46.0 }).max(80.0);
+            egui::ScrollArea::vertical().id_salt(("lyrics-paste", song.as_str())).max_height(h).auto_shrink([false, true]).show(ui, |ui| {
+                ui.add(egui::TextEdit::multiline(&mut text).desired_width(f32::INFINITY).min_size(egui::vec2(0.0, h)).hint_text("The lyrics, one sung line a line"));
+            });
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
                 // Nothing changed: nothing to save (Save on the way out took the timing with it).
                 let unchanged = same_words(&text, state.written.as_deref().unwrap_or(""));
@@ -564,12 +571,14 @@ impl App {
                 if views::button(ui, "Cancel").clicked() {
                     keep = false;
                 }
-                if state.timed.as_deref() == Some("hand") {
-                    ui.label(RichText::new("Your timing stays for the lines you keep or correct. A new or rewritten line needs its time set again.").font(theme::small()).color(CAUTION));
-                } else {
+                if !hand {
                     views::quiet(ui, "Saved lyrics are timed again.");
                 }
             });
+            if hand {
+                // Under the buttons, where it can wrap in a narrow window.
+                ui.label(RichText::new("Your timing stays for the lines you keep or correct. A new or rewritten line needs its time set again.").font(theme::small()).color(CAUTION));
+            }
             if keep {
                 self.lyrics.editing = Some(text);
             }

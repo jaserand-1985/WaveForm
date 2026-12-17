@@ -1523,6 +1523,27 @@ mod screen {
         }
     }
 
+    /// The owner: the box lyrics are pasted in "is not layout responsive". It fills the Lyrics sheet down to Save and
+    /// Cancel at any window size and scrolls inside, so long lyrics never push them out of the sheet.
+    #[test]
+    fn the_lyrics_box_fills_the_sheet_and_keeps_save_in_view() {
+        let long = (1..=90).map(|k| format!("A sung line, number {k}")).collect::<Vec<_>>().join("\n");
+        for size in [Vec2::new(1180.0, 760.0), Vec2::new(1600.0, 1100.0)] {
+            for (text, timed) in [(long.as_str(), Some("hand")), ("One line", None)] {
+                let mut s = Screen::sized(app(), size);
+                s.app.lyrics.open = true;
+                s.app.lyrics.song = Some("A Song".into());
+                let state = model::Lyrics { written: Some(text.into()), from: Some("app".into()), timed: timed.map(Into::into), on: true, ..Default::default() };
+                s.app.lyrics.state = Some(state);
+                s.app.lyrics.editing = Some(text.into());
+                s.settle();
+                let save = s.rect("Save");
+                assert!(save.bottom() <= size.y - 16.0, "Save at {save:?} is cut off in a {size:?} window");
+                assert!(save.bottom() >= size.y - 140.0, "Save at {save:?}: the box does not fill a {size:?} window");
+            }
+        }
+    }
+
     /// Settings' sliders take a click where they are drawn, and a double-click puts one back at 100 %.
     #[test]
     fn the_settings_sliders_take_a_click() {
