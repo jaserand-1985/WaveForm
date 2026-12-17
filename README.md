@@ -65,6 +65,12 @@ its fold opens to that note, and light runs along its veins after the attack. Lo
 each note outward. The folds close while a drop builds, and a main drop lets a whole flower of sparks loose. In the
 second half of a song the folds slowly turn the other way.
 
+**Aurora II**, under **Pick**, hangs the northern lights over a mountain lake at night, with a lit cabin on an island
+and the whole sky mirrored in the water. Each ray of the curtains answers a pitch: a note lights its foot and the light
+climbs the ray after it. Kicks brighten the foot of the curtains, bass ripples out across the lake and high notes send
+shooting stars. The curtains sink while a drop builds and rise when it lands, and a wave of white light runs through
+the sky and across the lake. A crescent moon crosses the sky once per song.
+
 If your logo has an equalizer printed above and below its name, a song's **Appearance** sheet has **Play its
 equalizer** beside its badge: its bars then light up with that song's music in the Default looks, Glasswing,
 Cymatics, Voltage, Magnetar and Mandala II. It is off until you switch it on for a song, and it only shows for such a
@@ -78,9 +84,9 @@ Settings (your logo in the looks made round a logo, the cover in the others), or
 WaveForm's badge or a picture of your own. It also chooses how its picture reacts: camera movement, kick brightness
 and drop flash of its own, in place of Settings' (each slider is as in Settings until you move it; **Use Settings'**
 or a double-click gives it back). Under **The cover behind**, the looks that spread the cover behind them (the Default
-looks, Glasswing, Cymatics, Voltage, Magnetar and Mandala II) can show more of it: **Size** goes from **Fill** (the
-cover fills the picture and its top and bottom are cut, as the looks were made) to **Whole** (all of a square cover,
-its sides dark, its edges fading into them). **Brightness** makes that cover darker or brighter than the look has it.
+looks, Glasswing, Cymatics, Voltage, Magnetar, Mandala II and Aurora II) can show more of it: **Size** goes from
+**Fill** (the cover fills the picture and its top and bottom are cut, as the looks were made) to **Whole** (all of a
+square cover, its sides dark, its edges fading into them). **Brightness** makes that cover darker or brighter than the look has it.
 **Vignette** makes the picture's edges darker or lighter than the look has them. **Reset…** gives the song back to
 each look's own colors, size, brightness and vignette, and to Settings' reactions.
 

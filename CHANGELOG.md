@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0.68
+
+- Look: Aurora II, under Pick. The northern lights hang over a mountain lake at night, with a lit cabin on an island and the whole sky mirrored in the water. Each ray of the curtains answers a pitch: a note lights its foot and the light climbs the ray after it, green below and red high up. Kicks brighten the foot of the curtains, bass ripples out across the lake and high notes send shooting stars. The curtains sink while a drop builds and rise when it lands: a second curtain joins them, and a wave of white light runs through the sky and across the lake. A crescent moon crosses the sky once per song. The cover's Size and Brightness in Appearance apply to it.
+
 ## 0.1.0.67
 
 - Lyrics: a sung line that starts with a word like Break, Drop, Hook, End or Build ("Break the silence") is no longer taken for a section label like [Break] and left out. A timing made before this shows such a line again in the timing editor, untimed, so its time can be set, and an automatic timing is made again with the next video. Labels such as [Verse 1: name], Chorus x2 and Instrumental break are still left out.

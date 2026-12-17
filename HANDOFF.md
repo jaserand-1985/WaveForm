@@ -21,6 +21,23 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
+## Aurora II, another agent's look (2026-12-17; role `pick`; the owner: "lets include the new aurora style and release", released in 0.1.0.68)
+
+- `shaders/scenes/aurora_ii.glsl` (its comments say what each part does): a world (`"cover": "world"`, no disc,
+  `"rings": ["none"]`), the northern lights over a mountain lake at night, a cabin with a lamp and a landing on a wooded
+  island, the sky mirrored in the lake. Two curtains: a sheet folded back on itself (`sheet`, its spans solved at the
+  turns) and a current wound round a moving eddy (`vortex`). Each ray owns a pitch: its foot shows the attack, higher up
+  the sound that left the foot earlier (`RISE_TIME`, read from the full-rate spectrum rows with `shutterOffset`). The
+  curtains sink through a build and the impact (`gather`) and rise over the drop (`openSky`); a drop adds a second
+  sheet, and the newest drop's row of `u_hits` (`"ring_hold": 4.8`) sends a white wave through the curtains and a swell
+  across the lake from the far end of the valley. Kicks light the foot (`drum`), bass travels out across the lake,
+  treble attacks launch meteors, a crescent crosses the sky once per song (`moonPosition`). The cover is a faint glow in
+  the sky (`art_soft`, `art_cap`, `u_cover_fit`), so Size and Brightness apply.
+- The original `aurora` (a world, role `main`) is unchanged.
+- Checked here before it was committed: `check_scenes` clean, stills (calm, groove, drop), `preview qa` on the hardest
+  song flash 0.0, over 0, dark 0, fog 0, jump 4.1, drop/x 1.38; acceptance ALL PASSED, API OK. Its study files are in
+  `previews\wip\aurora_study\` (git-ignored).
+
 ## Mandala II, another agent's look (2026-12-16; role `pick`; the owner: "just updated Mandala", released in 0.1.0.65)
 
 - `shaders/scenes/mandala_ii.glsl` (its header says what each part does): a badge look (`"disc_art": "emblem"`), a
