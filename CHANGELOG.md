@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0.69
+
+- Aurora II takes the song's colors, as the other looks do: the cover's, a palette's or your own from Appearance. Its curtains were green, blue and violet whatever the colors were; the Aurora palette still gives them those.
+
 ## 0.1.0.68
 
 - Look: Aurora II, under Pick. The northern lights hang over a mountain lake at night, with a lit cabin on an island and the whole sky mirrored in the water. Each ray of the curtains answers a pitch: a note lights its foot and the light climbs the ray after it, green below and red high up. Kicks brighten the foot of the curtains, bass ripples out across the lake and high notes send shooting stars. The curtains sink while a drop builds and rise when it lands: a second curtain joins them, and a wave of white light runs through the sky and across the lake. A crescent moon crosses the sky once per song. The cover's Size and Brightness in Appearance apply to it.

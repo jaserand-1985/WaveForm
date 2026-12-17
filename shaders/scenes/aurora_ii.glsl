@@ -23,15 +23,14 @@ vec3 tint(vec3 c){
     return c / max(max(c.r,max(c.g,c.b)), 0.015);
 }
 
-// Oxygen green at the base, ionized nitrogen along the lower lip and
-// red light high up. The recording's palette colours the air in between.
+// The song's colours, each at full strength: its primary at the base of
+// the curtains, its secondary along the lower lip and in the air, its hot
+// accent high up. The Aurora palette gives a real aurora's oxygen green,
+// nitrogen blue and violet; the names below are for those.
 struct Light { vec3 ice; vec3 green; vec3 blue; vec3 red; vec3 snow; };
 Light light(){
     vec3 m = tint(C_MID), h = tint(C_HI);
-    vec3 green = vec3(0.022,1.0,0.26) * (0.72+0.55*h);
-    vec3 blue = mix(vec3(0.018,0.26,1.0),m*m,0.38);
-    vec3 red = mix(vec3(0.77,0.026,0.73),tint(C_HOT)*vec3(1.0,0.21,1.0),0.32);
-    return Light(vec3(0.47,1.0,0.87)*(0.66+0.52*h),green,blue,red,
+    return Light(mix(mix(m,h,0.5),vec3(1.0),0.45),m,h,tint(C_HOT),
                  mix(vec3(0.36,0.64,1.0),h,0.37));
 }
 

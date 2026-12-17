@@ -33,6 +33,11 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   across the lake from the far end of the valley. Kicks light the foot (`drum`), bass travels out across the lake,
   treble attacks launch meteors, a crescent crosses the sky once per song (`moonPosition`). The cover is a faint glow in
   the sky (`art_soft`, `art_cap`, `u_cover_fit`), so Size and Brightness apply.
+- Its colors are the song's (0.1.0.69; the owner: "it seems that the aurora II doesn't follow theme colors"): `light()`
+  takes `tint(C_MID)` for the base of the curtains (`green`), `tint(C_HI)` for the lip and the air (`blue`),
+  `tint(C_HOT)` high up (`red`), and the kick and drop light (`ice`) from those two toward white. The names are the
+  Aurora palette's colors, which give the look as first made. In 0.1.0.68 they were fixed and the palette only tinted
+  them, so all 16 palettes gave the same green, blue and violet.
 - The original `aurora` (a world, role `main`) is unchanged.
 - Checked here before it was committed: `check_scenes` clean, stills (calm, groove, drop), `preview qa` on the hardest
   song flash 0.0, over 0, dark 0, fog 0, jump 4.1, drop/x 1.38; acceptance ALL PASSED, API OK. Its study files are in
