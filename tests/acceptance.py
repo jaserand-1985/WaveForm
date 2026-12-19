@@ -745,6 +745,7 @@ def test_channel_look():
     assert v4["title"] == "Glasswing", v4["title"]                    # its name; its id stays default_v4
     for name in ("d4", "v4", "default4", "Default v4", "default_v4", "Glasswing", "glasswing"):
         assert L.resolve(name, c) == "default_v4", name
+    assert man["periapsis"]["title"] == "Gargantua" and L.resolve("Gargantua", c) == "periapsis"   # renamed the same way
     assert L.resolve("default", {**c, "look": {**c["look"], "default": "default_v4"}}) == "default_v4"
 
     # asking for a look: random, default, or a visual by name

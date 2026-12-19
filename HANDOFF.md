@@ -21,6 +21,30 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
+## Gargantua and Eclipse II (2026-12-19; role `pick`; the owner: "push new look updates", released in 0.1.0.70)
+
+- **Gargantua**, `shaders/scenes/periapsis.glsl` (its comments say what each part does), Codex's black hole, finished by
+  another session. The owner: "rename it to Gargantua". Only its name changed: the id stays `periapsis`, which sidecars
+  name, as Glasswing's stays `default_v4` (`looks.ALIAS` takes "gargantua"). What the owner asked of it holds for any
+  later change: cinematic and slow, so nothing changes size with the music (the camera follows the look's clock alone);
+  no spray in front of the disk; the disk reaches both sides of the frame; detail is added, never taken away; the hole
+  stays the darkest part of the frame at a drop; the waveform's hairline inside the ring, its wave a quarter lower than
+  in the second version; a quarter more shine in drops and loud passages.
+- **Eclipse II**, `shaders/scenes/eclipse_ii.glsl`. The owner: it "needs to have the "moon" replaced with the badge/cover
+  art". It is a badge look now (`"disc_art": "emblem"`, `"disc_meter": true`): the badge in the disc, the cover behind
+  (`cover.backdrop`), or the cover in the disc for a song that picks it. The badge moves with the kicks as in the other
+  badge looks (`pulse` was 0). `placed()` scales the figure when lyrics make room. The bead burns over the badge's edge
+  through the disc's visibility, as the first Eclipse's does.
+- `shaders/post/composite.glsl`: the disc's picture is cut at its own edge. A disc drawn smaller (lyrics) reads the
+  mipmaps, whose border is not clear, and left grey marks at its top, bottom and sides; they were in every badge look.
+  Measured on 12 looks: only those patches change, up to 22 of 255 with lyrics, 5 at rest.
+- Rejected by the owner on 2026-12-19: Periapsis II (a second version) and Chrysalis (a flight through a nebula). Their
+  files and notes are in `previews\rejected scenes\` (git-ignored); the long notes on Gargantua's making are in
+  `previews\wip\periapsis\NOTES.md` (git-ignored).
+- Checked here before they were committed: stills (calm, groove, drop), all 16 palettes, acceptance ALL PASSED, API OK;
+  `preview qa` (flash, over, dark, fog, jump, drop/x) on two songs each, at worst: Gargantua 0.5, 0, 0, 0, 3.2, 1.53;
+  Eclipse II 0.0, 0, 0, 0, 2.4, 1.66.
+
 ## Aurora II, another agent's look (2026-12-17; role `pick`; the owner: "lets include the new aurora style and release", released in 0.1.0.68)
 
 - `shaders/scenes/aurora_ii.glsl` (its comments say what each part does): a world (`"cover": "world"`, no disc,

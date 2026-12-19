@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0.70
+
+- Look: Gargantua, under Pick. A black hole hangs over a mountain inlet at night, its disk of glowing gas bent up over it and down under it by its gravity. A note lights its own stream of gas, then lifts it, and its light travels out through the disk. A fine line just inside the bright ring draws the sound wave. Bass runs along the front of the disk and across the water, and high notes make the stars glint. The gas shines more in loud parts, and a drop sends a wave of light out through the disk and over the mountains and the water. A small craft flies across the valley once per song. The cover glows behind the stars, and its Size and Brightness in Appearance apply.
+- Look: Eclipse II, under Pick. Your badge stands in front of a star in total eclipse, or the song's cover if you choose that in Appearance. Streams of light blow out from its edge, bass at the sides and treble above and below, and each note travels outward. Loops of glowing gas rise from the edge, each to a note of its own. The light draws in while a drop builds and bursts outward when it lands, with a shell of sparks. A bright bead of sunlight circles the badge once per song. Your logo's equalizer plays here too when it is on, and the cover's Size and Brightness in Appearance apply.
+- Lyrics: in a look that makes room for lyrics, the badge no longer has faint grey marks just outside its edge.
+
 ## 0.1.0.69
 
 - Aurora II takes the song's colors, as the other looks do: the cover's, a palette's or your own from Appearance. Its curtains were green, blue and violet whatever the colors were; the Aurora palette still gives them those.

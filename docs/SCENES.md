@@ -153,6 +153,34 @@ selected curves form continuous filaments. The spectrum at the badge releases sp
 notes travel around the sheets. Its clock slows in quiet passages. The expanding shell uses the
 main drop's real age so it travels independently of the field. Choose it through **Look → Pick**.
 
+**Gargantua** (`periapsis.glsl`: "Periapsis" until it was finished, its id stays; **Look → Pick**) draws the black
+hole and inlet in one fragment pass. `lens()` follows a bent ray through two crossings of the disk. `foreground()`
+lays 21 gas currents over those images. Keep the near side wide enough to reach both edges, even in the quiet pose.
+Each current shades the light behind it and catches light on its exposed fibres. Fixed radii keep the detail in place
+across shutter samples. The camera and rotation use only the integrated clock.
+
+`note()` reads 60 Hz history in seconds. Light travels out across the disk and spirals in along the shadow
+in `infall()`. Broader pitch history lifts the front gradually. Bass attacks travel across it and disturb
+the reflection. Only a main drop sends a compression wave through the lens and over the water. The flight
+marks song progress. The cover supplies light behind the stars and follows Size and Brightness.
+
+A glow added over the whole picture also lands on the hole's shadow and turns it grey. The pulse at the
+approaching limb (`strike`, on every kick and at a drop) keeps 0.22 of its light inside the shadow (`veil`),
+so the hole stays the darkest part of the frame when a drop lands. Check it in frames 0.05 s apart through a
+drop.
+
+A hairline inside the ring carries the waveform (the owner's choice, from a second version they rejected). A local
+variable named like a function of `common.glsl` hides it inside that function: `lens()` has its own `wave` (the drop's
+front), so the line reads `wave()` through `hum()`, outside `lens()`. `check_scenes()` does not compile a scene;
+`tests\acceptance.py` (2 scenes) does. A change asked for in percent is set by what the picture shows: the gas's gain
+in drops (`shine()`) is 1.38 on its light so that drop frames show 1.24 to 1.29 times the light (the tone curve takes
+the rest), and the hairline's wave is 0.0127 so that it is 0.75 of the second version's in pixels (this hole is drawn
+larger).
+
+**Eclipse II** (`eclipse_ii.glsl`, **Look → Pick**) draws its streamers, loops and sparks with it. They are worked out
+round the badge's centre at its resting size and placed at the end (`placed()`), so lyrics can lift and shrink the whole
+figure. The bead of sunlight burns over the badge's edge by taking its light from the disc's visibility there.
+
 **Voltage** (`voltage.glsl`) draws lines with it: samples along crooked paths. What that took:
 
 - Everything that changes shape does so from frame to frame, never between the sub-samples of one frame (`frameTime`):

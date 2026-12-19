@@ -71,10 +71,21 @@ climbs the ray after it. Kicks brighten the foot of the curtains, bass ripples o
 shooting stars. The curtains sink while a drop builds and rise when it lands, and a wave of white light runs through
 the sky and across the lake. A crescent moon crosses the sky once per song.
 
+**Gargantua**, under **Pick**, hangs a black hole over a mountain inlet at night, its disk of glowing gas bent up over it
+and down under it by its gravity. A note lights its own stream of gas, then lifts it, and its light travels out through
+the disk. A fine line just inside the bright ring draws the sound wave, bass runs along the front of the disk and across
+the water, and high notes make the stars glint. On drops a wave of light runs out through the disk and over the water. A
+small craft flies across the valley once per song.
+
+**Eclipse II**, under **Pick**, puts the badge in front of a star in total eclipse. Streams of light blow out from its
+edge, bass at the sides and treble above and below, and each note travels outward. Loops of glowing gas rise from the
+edge, each to a note of its own. The light draws in while a drop builds and bursts outward when it lands, with a shell
+of sparks. A bright bead of sunlight circles the badge once per song.
+
 If your logo has an equalizer printed above and below its name, a song's **Appearance** sheet has **Play its
 equalizer** beside its badge: its bars then light up with that song's music in the Default looks, Glasswing,
-Cymatics, Voltage, Magnetar and Mandala II. It is off until you switch it on for a song, and it only shows for such a
-logo.
+Cymatics, Voltage, Magnetar, Mandala II and Eclipse II. It is off until you switch it on for a song, and it only shows
+for such a logo.
 
 **Appearance…**, beside Drops and Lyrics in the Look column, gives a song its own colors, in every look it is made with.
 Start from the cover's colors, WaveForm's own or one of 16 palettes; turn them round the color wheel or make them
@@ -84,9 +95,10 @@ Settings (your logo in the looks made round a logo, the cover in the others), or
 WaveForm's badge or a picture of your own. It also chooses how its picture reacts: camera movement, kick brightness
 and drop flash of its own, in place of Settings' (each slider is as in Settings until you move it; **Use Settings'**
 or a double-click gives it back). Under **The cover behind**, the looks that spread the cover behind them (the Default
-looks, Glasswing, Cymatics, Voltage, Magnetar, Mandala II and Aurora II) can show more of it: **Size** goes from
-**Fill** (the cover fills the picture and its top and bottom are cut, as the looks were made) to **Whole** (all of a
-square cover, its sides dark, its edges fading into them). **Brightness** makes that cover darker or brighter than the look has it.
+looks, Glasswing, Cymatics, Voltage, Magnetar, Mandala II, Aurora II, Gargantua and Eclipse II) can show more of it:
+**Size** goes from **Fill** (the cover fills the picture and its top and bottom are cut, as the looks were made) to
+**Whole** (all of a square cover, its sides dark, its edges fading into them). **Brightness** makes that cover darker or
+brighter than the look has it.
 **Vignette** makes the picture's edges darker or lighter than the look has them. **Reset…** gives the song back to
 each look's own colors, size, brightness and vignette, and to Settings' reactions.
 
