@@ -178,7 +178,8 @@ void main(){
     // album cover at the disc, in the scene's own coordinates, so it rides the kick zoom and the pulse
     vec2 p = (uv - 0.5) * vec2(2.0 * u_res.x / u_res.y, 2.0);
     vec2 q = (p - u_disc.xy) / max(u_disc.z, 1e-4);
-    vec4 cv = texture(u_cover, 0.5 + vec2(0.5, -0.5) * q * u_cover_k) * step(dot(q, q), 1.1);
+    // Nothing past the sprite's own edge: a disc drawn smaller (lyrics) reads its mipmaps, whose border is not clear.
+    vec4 cv = texture(u_cover, 0.5 + vec2(0.5, -0.5) * q * u_cover_k) * step(max(abs(q.x), abs(q.y)) * u_cover_k, 1.0);
     vec4 A = texture(u_a, uv), B = texture(u_b, uv);
     if (u_disc_light.x + u_disc_light.y > 0.0 && cv.a > 0.0){
         // Use only pixels completely behind the opaque part of the ring.
