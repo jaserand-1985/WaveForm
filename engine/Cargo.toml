@@ -1,0 +1,37 @@
+[package]
+name = "waveform-engine"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "WaveForm Rust engine: port of stviz/ implementing the JSON-lines API contract."
+
+[lib]
+name = "waveform_engine"
+path = "src/lib.rs"
+
+[[bin]]
+name = "waveform-engine"
+path = "src/main.rs"
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+libm = "0.2"
+rand = "0.8"
+rayon = "1"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha1 = "0.10"
+toml = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

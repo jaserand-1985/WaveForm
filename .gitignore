@@ -45,6 +45,7 @@ __pycache__/
 
 # Builds
 /ui/target/
+/engine/target/
 /artifacts/
 /WaveForm.exe
 /.claude/settings.local.json
