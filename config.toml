@@ -62,6 +62,8 @@ emblem_colors     = "cover"        # that look's colours. cover: the emblem and 
                                    #                      emblem: the emblem keeps its cyan and violet, the cover is tinted to them
 badge             = ""             # the picture in the disc of the Default looks: a round logo of your own (Settings).
                                    # "" = WaveForm's badge (assets/badge.png)
+badge_recolor     = true           # a badge takes each look's colours, in every look it is in. false = its own colours everywhere
+cover_recolor     = false          # true = the song's cover in the middle of a look takes that look's colours. false = as it is
 lyrics            = true           # a song's lyrics in its video when it has them (its tags, or lyrics/<title>.*)
 lyrics_style      = "highlight"    # karaoke | highlight | rise | cinema (stviz/lyrics.py)
 lyrics_room       = true           # in a song with lyrics the figure moves up a little and shrinks, to make room for them

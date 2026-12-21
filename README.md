@@ -186,6 +186,9 @@ Everything is saved as you change it.
 - **Reactions:** how much the camera moves, how much a kick brightens the picture, how strong a drop's flash is.
 - **The default look:** which version Default means, its colors (from each cover, or cyan and violet) and the
   **badge** in the middle: WaveForm's, or a picture of your own, such as your channel's logo.
+- **Match colors** (under Logo and cover): a badge takes the colors of every look it is in, as in the Default looks
+  (**Logo**; off, it keeps its own colors everywhere), and the song's cover in the middle of a look can take that look's
+  colors too (**Cover**, off until you switch it on).
 - **The picture:** the ring round the cover, the title card (at the start, always, or never) and the artist name on it.
 - **Lyrics:** on or off, the style, and the speech model that times them.
 - **Start and end:** how long each video fades in from black and out to black.

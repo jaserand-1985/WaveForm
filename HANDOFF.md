@@ -21,6 +21,79 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
+## Astrolux's blades, the owner's floor and ceiling (2026-12-21; released in 0.1.0.74)
+
+- The owner, on High drafts of One More Day after 0.1.0.73: the floor they meant was while music plays ("make it
+  1.2x", "my main concern was only really the pre drop retractions", "silent should be like 0.01"), then "do 1.4", and
+  of the ceiling (0.35 then) "make it 0.45"; on the draft of that, "Release them". `renderCrystalCrown`: `CROWN_FOOT`
+  0.01 (a silent band's blade; the Default looks' bars stand 0.012), `CROWN_TOP` 0.45 (a blade at full level, in a drop
+  and in a calm part alike), `CROWN_GAIN` (top - foot) / 1.4 = 0.314, `CROWN_DROP` 0.4 of that, `CROWN_CALM` 0.40; a
+  build still does not squeeze the blades. The early-out follows `CROWN_TOP` (x 1.08, + 0.06). At 1440p a blade at the
+  ceiling reaches about the cover's radius past the ring (195 px; 210 in a drop, the camera nearer). A band reads full
+  only at about its loudest 2% (`analyze.py`, the spectrum's reference): about 1% of the blades stand at the ceiling.
+- Measured on One More Day as in 0.1.0.73's section (0.1.0.72, 0.1.0.73, now): calm parts 0.123, 0.201, 0.145 tall and
+  7.3, 11.2, 13.0 a frame; builds 0.121, 0.213, 0.173 and 9.7, 14.8, 18.4; grooves 0.162, 0.223, 0.180 and 10.5, 12.5,
+  15.5; drops 0.246, 0.287, 0.266 and 18.4, 18.4, 23.8; the tallest blades (99.9th percentile) 0.458, 0.505, 0.528.
+- `preview qa` (flash, over, dark, fog, jump, drop/x): One More Day 0.0, 0, 0, 0, 1.7, 1.53; Break The Sky 0.0, 0, 0,
+  0, 1.9, 1.54; Nova Horizon 0.0, 0, 0, 0, 1.5, 1.49 (jump 0.1 more than in 0.1.0.73 on each). The High draft of One
+  More Day measured flash 0.0.
+
+## Astrolux's blades, a higher floor (2026-12-21; released in 0.1.0.73)
+
+- The owner, on a draft of One More Day in Astrolux as 0.1.0.72 made it: "the main circle bars are still not expressive
+  enough in quiet parts. they are also too muted in parts before drops. the 'floor' needs to be higher".
+  `renderCrystalCrown`: the foot is `CROWN_FOOT` 0.09 (it was 0.05); the gain is `CROWN_GAIN` 0.24 x (1 + `CROWN_CALM`
+  0.6 x calm) + `CROWN_DROP` 0.10 x release, calm = (1 - smoothstep(0.15, 0.75, u_energy)) x (1 - release); a build no
+  longer squeezes the blades (they were x (1 - 0.48 tension): 0.52 of their height as a drop built). The early-out is
+  0.54 (the tallest blade, (0.09 + 1.6 x 0.24) x 1.08, and its glint). Only the blades changed: their sparks (pool B)
+  and the rings drawing in before a drop are as they were.
+- Measured on One More Day from its analysis, the blades as the shader draws them (the median blade's height on screen,
+  then its mean change a frame x 1000): calm parts 0.123 to 0.201 and 7.3 to 11.2; the 20 s before each drop 0.148 to
+  0.224 and 9.6 to 13.1; builds 0.121 to 0.213; grooves 0.162 to 0.223; drops 0.246 to 0.287, their motion the same
+  (18.4). The tallest calm blade (99.9th percentile) 0.508, a drop's 0.505. Tried and left: a lower exponent on the
+  level (taller, but it moved less), twice the gain in calm parts (calm peaks over a drop's, 0.59).
+- `preview qa` (flash, over, dark, fog, jump, drop/x): One More Day 0.0, 0, 0, 0, 1.6, 1.52; Break The Sky 0.0, 0, 0,
+  0, 1.8, 1.53; Nova Horizon 0.0, 0, 0, 0, 1.4, 1.47. Drafts for the owner (One More Day, Draft quality, seed 0.37):
+  before this change and after it. Their answer is the section above.
+
+## Desktop smoothness, Astrolux's blades, Match colors (2026-12-20; released in 0.1.0.72)
+
+- **The desktop.** The owner: "when using WaveForm for a while, the Windows desktop will become less and less
+  responsive over time" (another user saw it too), "it seems to affect the desktop window manager". No leak was found
+  by measurement: DWM's memory, handles and GPU memory and the session's window count stayed flat over six cycles of the
+  picture lane's engine (started, 20 looks drawn, killed as the app's Job kills it), three runs of the app, and six
+  engines (GL contexts) made and closed in one process as a batch render does (171 to 175 MB of GPU memory left after
+  each close, not growing). The cause found: the engine handed the card each frame in one piece, and a card that
+  preempts only between primitives (dxdiag "Graphics Preemption: Primitive", hardware scheduling on) let nothing else
+  draw until a piece was done. A probe program (a tiny draw and glFinish, over and over) waited up to 49 ms while
+  Gargantua rendered at 4K (p95 48 ms; Voltage 22 ms; 0.2 ms with the card idle). The render at below-normal GPU
+  priority alone: median 0.4 ms, p95 still 48. The full-screen triangle cut into 8x8 squares alone: no change. What
+  works: every full-screen pass is `gl.STRIPS` (4) bands, and a scene's pass and its particles go to the card in 4
+  draws, each followed by glFlush
+  (`Engine._pass`): worst wait 5.5 ms (Gargantua), 2.9 (Voltage), 2.4 (Astrolux). 104 frames (26 looks, two moments,
+  720p and 1080p) hash the same as with the old `gl.py`; frame times are the same within noise (Gargantua at 4K 57 to 62
+  ms before, 58 after). The app also starts every engine process at `BELOW_NORMAL_PRIORITY_CLASS` (`engine.rs`; ffmpeg
+  inherits it); the window stays at normal priority.
+- **Astrolux's blades** (the owner: the main circle bars are "not expressive enough. It has a hard time capturing the
+  beats and vocals. It seems to want to follow the energy/loudness of the song instead. I think it should behave more
+  like the circle bars on the default visualizations"). `renderCrystalCrown` reads `crownLevel` (`pow(spec(band),
+  1.25)`, as `emblem.glsl`'s bars) where it read `specCurve` (21-point spline of a mip-blurred spectrum), and its height
+  is `0.05 + (CROWN_GAIN 0.24 + CROWN_DROP 0.10 x release) x level`, no longer times section energy and loudness. The
+  sheen and the tip glint take their attack from `crownWas` (where the band stood 60 and 145 ms ago). Only the blades
+  changed: the sparks off their tips (pool B) still read the smoothed level. `preview qa` (flash, over, dark, fog,
+  jump, drop/x): Break The Sky 0.0, 0, 0, 0, 1.6, 1.54; Nova Horizon 0.0, 0, 0, 0, 1.2, 1.49.
+- **Match colors** (the owner: "on some of the visualizations, it doesn't alter the colors of the badge to match the
+  themes like the "default" ones do. Can you make that a toggle option (default on)?", then "default off for cover
+  art"). Settings, Logo and cover, one row: **Logo** (`[look] badge_recolor`, true) and **Cover** (`cover_recolor`,
+  false). `cover.dress`: `the_badge` lays any badge into the look's colours in every look (the cover's hues, a named
+  palette's, the song's own; WaveForm's "emblem" colours keep it as drawn); off, its own colours everywhere, the Default
+  looks too. `the_cover` gives the cover in the middle and what a world shows of it (`u_art`) `tint()`: a quarter of
+  the way to the look's colours when they are the cover's own, three quarters otherwise; its chroma is the blend of the
+  two, so a hue across the wheel does not go grey (`_toward(vivid=True)`; the backdrop's arithmetic is unchanged, checked
+  to the bit). `preview.pictures` gives a world its colours now; the app's still key has both settings. Tests:
+  acceptance 5b, `api_test` (settings), `cargo test` (`match_colors_is_on_for_the_logo_and_off_for_the_cover`; the
+  slider test runs in a 1000-point-high window: the camera slider is just under the fold of an 800-point one).
+
 ## Astrolux, another agent's look (2026-12-20; role `pick`; the owner: "added a new visual, release it", released in 0.1.0.71)
 
 - `shaders/scenes/astrolux.glsl` (its comments say what each part does): three armillary rings round the cover over a

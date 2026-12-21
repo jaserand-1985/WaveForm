@@ -276,6 +276,17 @@ def _settings_badge() -> str:
         return ""
 
 
+def _settings_recolor() -> tuple[bool, bool]:
+    """Settings' colours of the middle (config [look] badge_recolor, cover_recolor): (a badge takes each look's
+    colours, the song's cover does). The badge does unless switched off, the cover only when switched on."""
+    from . import config
+    try:
+        look = config.load()["look"]
+        return bool(look.get("badge_recolor", True)), bool(look.get("cover_recolor", False))
+    except (OSError, ValueError):
+        return True, False
+
+
 def has_equalizer(badge: str | None = None) -> bool:
     """The badge (a picture's path; "" WaveForm's; None Settings') has an equalizer printed above and below its
     wordmark (_stacked_bars: the StaticTrapeze badge), so a song's Colors sheet can offer to play it."""
@@ -362,17 +373,7 @@ def backdrop(img: Image.Image, colors: list[str], strength: float, size=(1920, 1
         img = img.resize((max(size[0], round(img.width * fill)), max(size[1], round(img.height * fill))), Image.Resampling.LANCZOS)
     cw, ch = min(img.width, size[0]), min(img.height, size[1])         # what of it is in the frame
     x, y = (img.width - cw) // 2, (img.height - ch) // 2
-    stops = oklab((np.array([[int(h[i:i + 2], 16) for i in (1, 3, 5)] for h in colors], np.float64) / 255) ** 2.2)
-
-    def rows(px: np.ndarray) -> np.ndarray:
-        lab = oklab(_decode(px))
-        L = lab[..., 0]
-        lab[..., 1] += strength * (np.interp(L, stops[:, 0], stops[:, 1]) - lab[..., 1])   # toward the palette's colour at this lightness
-        lab[..., 2] += strength * (np.interp(L, stops[:, 0], stops[:, 2]) - lab[..., 2])
-        C, H = np.hypot(lab[..., 1], lab[..., 2]), np.arctan2(lab[..., 2], lab[..., 1])
-        C *= 1.0 - 0.4 * strength                                   # a palette stop is more vivid than a backdrop should be
-        return (_in_gamut(L, C, H) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8)
-    px = _by_rows(rows, np.asarray(img.crop((x, y, x + cw, y + ch))))
+    px = _by_rows(_toward(colors, strength), np.asarray(img.crop((x, y, x + cw, y + ch))))
     if (cw, ch) == tuple(size):
         return Image.fromarray(px, "RGB")
 
@@ -393,6 +394,38 @@ def backdrop(img: Image.Image, colors: list[str], strength: float, size=(1920, 1
 
 
 FEATHER = 0.26          # how far into a cover the edge of it that lies inside the frame dissolves (backdrop), of the frame's height
+
+
+def _toward(colors: list[str], strength: float, vivid: bool = False):
+    """fn(px) for _by_rows: each pixel's colour `strength` of the way to the colour of its lightness among `colors` (hex,
+    darkest first), its lightness kept. backdrop(): its chroma then a little calmer. vivid (tint()): its hue from that
+    blend, its chroma the blend of the two chromas, so a colour the other side of the wheel does not pass through grey
+    (a red cover in cyan colours came out grey, (102, 110, 112), the first way)."""
+    stops = oklab((np.array([[int(h[i:i + 2], 16) for i in (1, 3, 5)] for h in colors], np.float64) / 255) ** 2.2)
+
+    def rows(px: np.ndarray) -> np.ndarray:
+        lab = oklab(_decode(px))
+        L = lab[..., 0]
+        mine = np.hypot(lab[..., 1], lab[..., 2]) if vivid else None
+        ta, tb = np.interp(L, stops[:, 0], stops[:, 1]), np.interp(L, stops[:, 0], stops[:, 2])   # the palette's colour at this lightness
+        lab[..., 1] += strength * (ta - lab[..., 1])
+        lab[..., 2] += strength * (tb - lab[..., 2])
+        C, H = np.hypot(lab[..., 1], lab[..., 2]), np.arctan2(lab[..., 2], lab[..., 1])
+        if vivid:
+            C = mine + strength * (np.hypot(ta, tb) - mine)
+        else:
+            C *= 1.0 - 0.4 * strength                               # a palette stop is more vivid than a backdrop should be
+        return (_in_gamut(L, C, H) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8)
+    return rows
+
+
+def tint(img: Image.Image, colors: list[str], strength: float) -> Image.Image:
+    """A picture laid into a look's five colours, as backdrop() lays the cover behind the Default looks: the song's
+    cover in the middle of a look when Settings have it in each look's colours (config [look] cover_recolor). Every
+    pixel keeps its lightness; its hue and chroma go `strength` of the way to those of the colour of the same
+    lightness. The colours are taken darkest first: one picked by hand may be out of that order."""
+    stops = sorted(colors, key=lambda h: float(_hex_lab(h)[0]))
+    return Image.fromarray(_by_rows(_toward(stops, strength, vivid=True), np.asarray(img.convert("RGB"))), "RGB")
 
 
 def _by_rows(fn, px: np.ndarray) -> np.ndarray:
@@ -451,17 +484,25 @@ def _meter_colors(mark: Image.Image) -> tuple:
 
 
 def dress(art: Image.Image, meta: dict, palette_name: str, px: int, pal_colors: list[str] | None = None, badge: str | None = None,
-          tuned: bool = False, disc: str | None = None, memo: dict | None = None, equalizer: bool = False, fit: float = 0.0):
+          tuned: bool = False, disc: str | None = None, memo: dict | None = None, equalizer: bool = False, fit: float = 0.0,
+          badge_recolor: bool | None = None, cover_recolor: bool | None = None):
     """What a world gets of a song's cover: (the picture behind u_art, the disc's sprite `px` across).
     Every world but one: the cover's square, enlarged, and the cover in the disc. The channel look
     (meta "disc_art": "emblem"): the cover as backdrop() and the emblem in the disc, in the cover's
     colours when the look's palette is "cover" (recolor), in its own otherwise.
-    pal_colors: the look's five colours as hex (colors(), or the named palette's). badge: emblem()'s own.
-    tuned: pal_colors are the song's own colours (look_colors()): the emblem takes them, whatever their source.
+    pal_colors: the look's five colours as hex (colors(), or the named palette's; None: worked out from palette_name).
+    badge: emblem()'s own. tuned: pal_colors are the song's own colours (look_colors()): the emblem takes them,
+    whatever their source.
     disc: the song's own choice for its middle (its tuning's "badge"): "cover" its cover, as it is; "waveform" WaveForm's
     badge; else a picture's path, in place of Settings' badge. None: Settings' in the channel look, the cover in a world.
-    A world shows a badge only when the song picks one (the owner, 2026-12-15), in the badge's own colours: in its disc,
-    or, in a world that paints the cover itself (meta "cover": "world"), where it paints the cover.
+    A world shows a badge only when the song picks one (the owner, 2026-12-15): in its disc, or, in a world that paints
+    the cover itself (meta "cover": "world"), where it paints the cover.
+    badge_recolor: a badge takes the look's colours in every look, as in the Default looks (recolor): the cover's hues
+    (palette "cover"), a named palette's or the song's own; with WaveForm's own ("emblem", "Cyan and violet") it keeps
+    its own. False: its own colours in every look. cover_recolor: the song's cover in the middle (the disc, and the
+    picture a world shows of it) laid into the look's colours (tint()); False: as it is. None, either: as Settings say
+    (config [look] badge_recolor, on unless switched off; cover_recolor, off unless switched on; the owner, 2026-12-20).
+    The Default looks' backdrop is pulled into their colours either way.
     equalizer: the badge's printed equalizer plays the music: the song's own choice (its tuning's "equalizer", the Colors
     sheet; off unless chosen there: WaveForm is not only the owner's, and another badge with bars above and below its
     name must not get the StaticTrapeze layout). With it, a look whose meta has "disc_light" (Glasswing) or "disc_meter" (the other Default looks) gets
@@ -474,6 +515,10 @@ def dress(art: Image.Image, meta: dict, palette_name: str, px: int, pal_colors: 
     fit: how much of the cover the channel look's backdrop shows (backdrop(); the song's own, tuning()'s "fit"). A world
     gets it as u_cover_fit instead (gl.Engine.cover_fit): its picture here is the cover's square whatever it is."""
     memo = {} if memo is None else memo
+    if badge_recolor is None or cover_recolor is None:            # Settings', read now: the keys need them
+        said = _settings_recolor()
+        badge_recolor = said[0] if badge_recolor is None else bool(badge_recolor)
+        cover_recolor = said[1] if cover_recolor is None else bool(cover_recolor)
 
     def kept(key, make):
         if key in memo:
@@ -484,29 +529,56 @@ def dress(art: Image.Image, meta: dict, palette_name: str, px: int, pal_colors: 
                 memo.pop(next(iter(memo)))
         return memo[key]
 
+    def the_colors() -> tuple:
+        return tuple(pal_colors) if pal_colors else tuple(look_colors(art, palette_name)[1])
+
+    def the_cover():
+        """(what its keys add, the picture): the song's cover as this look shows it, as it is or in the look's colours.
+        Its own colours (palette "cover", not the song's own) only calm it, a quarter of the way, as backdrop() does with
+        them; any others take it three quarters of the way, as backdrop() does with WaveForm's own."""
+        if not cover_recolor:
+            return (), art
+        cols, k = the_colors(), 0.25 if palette_name == "cover" and not tuned else 0.75
+        key = ("tint", cols, k)
+        return key, kept(key, lambda: tint(art, list(cols), k))
+
+    def the_badge(b: str):
+        """(key, maker) of the badge b as this look shows it (badge_recolor). One key, one picture, in every look."""
+        if not badge_recolor or (palette_name == "emblem" and not tuned):
+            return ("badge", b, True), lambda: emblem(b)
+        if tuned and pal_colors:
+            cols = tuple(pal_colors)
+            return ("badge", b, "tuned", cols), lambda: recolor(emblem(b), art, palette_hues(list(cols)))
+        if palette_name == "cover":
+            return ("badge", b, False), lambda: recolor(emblem(b), art)
+        cols = the_colors()                                       # a named palette's
+        return ("badge", b, "palette", cols), lambda: recolor(emblem(b), art, palette_hues(list(cols)))
+
     if meta.get("disc_art") != "emblem":
         if disc in (None, "cover"):
-            return kept(("big",), lambda: enlarge(square(art))), kept(("sprite", px), lambda: sprite(art, px))
+            ck, pic = the_cover()
+            return kept(("big",) + ck, lambda: enlarge(square(pic))), kept(("sprite", px) + ck, lambda: sprite(pic, px))
         mine = "" if disc == "waveform" else disc
-        key = ("badge", mine, True)                               # the channel look's own-colour badge, the same picture
-        mark = kept(key, lambda: emblem(mine))
-        # A world that paints the cover itself (meta "cover": "world", no disc) paints the badge in its place
-        big = kept(("big", key), lambda: enlarge(mark)) if meta.get("cover") == "world" else kept(("big",), lambda: enlarge(square(art)))
+        key, make = the_badge(mine)
+        mark = kept(key, make)
+        if meta.get("cover") == "world":                          # a world that paints the cover itself (no disc) paints the badge in its place
+            big = kept(("big", key), lambda: enlarge(mark))
+        else:                                                     # a world with a disc keeps the cover behind it
+            ck, pic = the_cover()
+            big = kept(("big",) + ck, lambda: enlarge(square(pic)))
         return big, kept(("sprite of", key, px, False, False), lambda: sprite(mark, px, rim=0.0))
     own = palette_name != "cover"
     cols = tuple(pal_colors) if pal_colors else None
     back = kept(("backdrop", own, cols, fit), lambda: backdrop(art, pal_colors or (emblem_palette() if own else palette(art)), 0.75 if own else 0.25,
                                                                fit=fit))
     if disc == "cover":
-        return back, kept(("sprite", px), lambda: sprite(art, px))
+        ck, pic = the_cover()
+        return back, kept(("sprite", px) + ck, lambda: sprite(pic, px))
     if disc is not None:
         badge = "" if disc == "waveform" else disc
     if badge is None:                                             # Settings' badge, read now: the key needs its name
         badge = _settings_badge()
-    if tuned and pal_colors:
-        key, make = ("badge", badge, "tuned", cols), lambda: recolor(emblem(badge), art, palette_hues(pal_colors))
-    else:
-        key, make = ("badge", badge, own), lambda: emblem(badge) if own else recolor(emblem(badge), art)
+    key, make = the_badge(badge)
     mark = kept(key, make)
     lit = bool(meta.get("disc_light"))
     play = bool(meta.get("disc_light") or meta.get("disc_meter")) and bool(equalizer)

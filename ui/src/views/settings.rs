@@ -162,8 +162,10 @@ impl App {
 
     // The quality and the videos folder are in the Render column (run.rs render_settings), drops per song in Drops.
     fn settings_left(&mut self, ui: &mut egui::Ui, window: Option<&eframe::Frame>) {
-        Self::section(ui, "Your logo", "The picture in the middle of the Default looks: WaveForm's badge, or your own.", |ui| {
+        Self::section(ui, "Logo and cover", "The picture in the middle of the Default looks: WaveForm's badge, or your own.", |ui| {
             self.badge_rows(ui, window);
+            ui.add_space(6.0);
+            self.middle_colors(ui);
         });
 
         Self::section(ui, "The Default look", "Which version \"Default\" means, and its colors.", |ui| {
@@ -257,6 +259,26 @@ impl App {
         if !badge.is_empty() && !own {
             ui.label(RichText::new("That picture is not there any more: WaveForm's badge is used.").font(theme::small()).color(theme::CAUTION));
         }
+    }
+
+    /// Whether a badge and the song's cover take the colors of the look they are in (the engine's cover.dress): a badge
+    /// does unless switched off, as the Default looks always had it; the cover only when switched on (the owner,
+    /// 2026-12-20: "default on", "default off for cover art").
+    fn middle_colors(&mut self, ui: &mut egui::Ui) {
+        let help = "What is in the middle of a look takes that look's colors, as the Default looks have always done with the logo";
+        Self::row(ui, "Match colors", help, |ui| {
+            for (word, help, key, default) in [
+                ("Logo", "Your logo or WaveForm's badge takes the colors of every look it is in. Off: it keeps its own colors in every look", "badge_recolor", true),
+                ("Cover", "The song's cover, where it is in the middle of a look, takes that look's colors. Off: it is shown as it is", "cover_recolor", false),
+            ] {
+                let mut on = self.get_bool(&["look", key], default);
+                if views::toggle(ui, &mut on, &format!("Match colors: {word}")).on_hover_text(help).changed() {
+                    self.set_setting(&["look", key], json!(on));
+                }
+                ui.label(RichText::new(word).color(TEXT)).on_hover_text(help);
+                ui.add_space(12.0);
+            }
+        });
     }
 
     fn settings_right(&mut self, ui: &mut egui::Ui, window: Option<&eframe::Frame>) {

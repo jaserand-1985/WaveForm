@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.0.74
+
+- Astrolux: the crystal blades round the cover move more with the music. A blade sinks to a sliver while its part of the sound is silent, and each sound sends it further than before, as far in quiet parts as in drops.
+
+## 0.1.0.73
+
+- Astrolux: the crystal blades round the cover stand higher, even when the song is quiet. In its calm parts they reach further with each sound, so voices and quiet instruments show, and they no longer shrink while a drop builds. Drops look as they did, the blades a little taller.
+
+## 0.1.0.72
+
+- The desktop stays smooth while WaveForm makes videos. The graphics card was handed each frame's work in one piece, and some cards (AMD's among them) let nothing else draw until a piece is done: the desktop waited up to 49 ms at a time, for as long as a render ran. The work now goes over in smaller pieces: the longest wait measured is 5.5 ms, and videos look the same to the bit and take as long to make. WaveForm's engine also runs below normal priority now, so the programs you are using come first; the window itself does not.
+- Astrolux: the crystal blades round the cover now follow the music the way the Default looks' bars do, each blade its own part of the sound as it plays, so beats and voices stand out. They followed how loud the song was before. The rest of Astrolux is unchanged.
+- A badge a song picks in Appearance now takes the colors of every look it is in, as it always did in the Default looks: in the other looks it was shown in its own colors whatever the look's colors were. Settings, Logo and cover, **Match colors**: **Logo** (on). Off, a badge keeps its own colors in every look, the Default looks too.
+- **Match colors**: **Cover** (off) lays the song's cover in the middle of a look into that look's colors: with colors of your own from Appearance, or a palette, the cover takes them too, and in the cover's own colors it only calms it a little. Off, the cover is shown as it is.
+
 ## 0.1.0.71
 
 - Look: Astrolux, under Pick. Three rings of light turn round the cover, like an old armillary sphere, above a still black pool that mirrors them. Crystal blades stand round the inner ring, each to a part of the sound from bass to treble. Ribbons of light braid round the two inner rings and carry each note along them, and the outer ring draws the sound wave. The rings draw in while a drop builds and open out when it lands, with a ring of colored light spreading from the cover and a lattice of arcs opening round it like a globe. A jewel circles the cover once per song. The cover glows faintly behind the stars, and its Size and Brightness in Appearance apply.

@@ -23,6 +23,10 @@ use crate::model::{Event, Info};
 use crate::win::Job;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// The engine works below normal priority, and ffmpeg, which it starts, inherits it: a render keeps the processor and
+/// the graphics card busy for hours, and the programs in use come first (the owner, 2026-12-20: the desktop grew less
+/// responsive while WaveForm worked). The window stays at normal priority.
+const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
 
 /// The answer of a timing by listening that was stopped (`stop_listening`): no error to show.
 pub const STOPPED: &str = "Stopped.";
@@ -153,7 +157,7 @@ impl Location {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .creation_flags(CREATE_NO_WINDOW);
+            .creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
         if let Some(ffmpeg) = &self.ffmpeg_dir {
             let path = std::env::var_os("PATH").unwrap_or_default();
             let mut joined = ffmpeg.as_os_str().to_owned();
