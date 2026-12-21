@@ -51,26 +51,49 @@ HOUSE = dict(
 # it comes from u_hits and is untouched.
 KICK_LIGHT = 0.75
 
-_VERT = """#version 330 core
-void main(){ vec2 v = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(v * 2.0 - 1.0, 0.0, 1.0); }"""
+# Every full-screen pass (a scene, the ring layer, bloom, the final picture) is drawn as STRIPS bands across the frame,
+# not as one triangle over all of it, and a scene's bands and its particles are handed to the graphics card a piece at a
+# time (Engine._pass). The card's scheduler gives its time to other programs, the desktop's compositor (DWM) first,
+# between pieces of work it has been handed, not inside one. A frame handed over whole kept every other program waiting
+# for the card up to 49 ms at a time (Gargantua at 4K, on a card whose dxdiag says "Graphics Preemption: Primitive"):
+# the desktop stuttered for as long as a video was being made (the owner, 2026-12-20: "the Windows desktop
+# will become less and less responsive over time"). In pieces it waits 5.5 ms at most, and a frame takes as long as
+# before (Gargantua at 4K: 57 to 62 ms a frame before, 58 after; Voltage 27 to 36, then 28 and 29).
+# Every pixel is still drawn once, by the same arithmetic from gl_FragCoord (no pass reads an interpolated value), and
+# particles in the order they were, so the picture is the same to the bit. The bands' edges fall on even pixels at
+# every frame size the app makes (a 2x2 block of pixels is never split between two of them).
+STRIPS = 4
+FULL = 6 * STRIPS                                         # the vertices of one full-screen pass: two triangles a band
+
+if sys.platform == "win32":                               # glFlush on the current context: moderngl has finish() (it waits), no flush
+    import ctypes
+    _flush = ctypes.windll.opengl32.glFlush
+else:
+    def _flush() -> None:
+        pass
+
+_GRID = f"""
+    int wfB = gl_VertexID / 6, wfK = gl_VertexID - wfB * 6;   // the band, and the corner of its two triangles
+    vec2 wfV = vec2(wfK == 1 || wfK >= 4 ? 1.0 : 0.0, (float(wfB) + (wfK == 2 || wfK == 3 || wfK == 5 ? 1.0 : 0.0)) / {float(STRIPS)});
+    gl_Position = vec4(wfV * 2.0 - 1.0, 0.0, 1.0);"""
+
+_VERT = "#version 330 core\nvoid main(){" + _GRID + "\n}"
 
 # Optional light particles. One program for both draws so that motion blur, the
 # song clock and all texture bindings agree down to the sub-sample. The first
-# three vertices are the usual full-screen triangle. The others emit light only.
+# FULL vertices are the usual full-screen pass. The others emit light only.
 _POINT_VERT = """
 flat out vec4 wfSpot;
 void main(){
     wfSpot = vec4(0.0);
     gl_PointSize = 1.0;
-    if(gl_VertexID < 3){
-        vec2 v = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-        gl_Position = vec4(v * 2.0 - 1.0, 0.0, 1.0);
+    if(gl_VertexID < """ + str(FULL) + "){" + _GRID + """
         return;
     }
     vec2 p;
     float radius;
     vec3 light;
-    particle(gl_VertexID - 3, p, radius, light);
+    particle(gl_VertexID - """ + str(FULL) + """, p, radius, light);
     if(!(radius > 0.0) || any(isnan(p)) || any(isinf(p)) || any(isnan(light)) || any(isinf(light))){
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
@@ -657,6 +680,15 @@ class Engine:
         """Free the GL context and everything in it. Call once per Engine (one per song)."""
         self.ctx.release()
 
+    def _pass(self, vao, mode, first: int, count: int) -> None:
+        """Vertices first .. first + count of vao in STRIPS draws (a scene's full-screen pass: a band each), each handed
+        to the card at once (glFlush), so the desktop gets the card between them (see STRIPS). The pieces keep the one
+        draw's order, so additive blending sums in the same order: the picture is the same to the bit."""
+        step = -(-count // STRIPS)
+        for start in range(first, first + count, step):
+            vao.render(mode, vertices=min(step, first + count - start), first=start)
+            _flush()
+
     # ------------------------------------------------------------------------------ inputs
     def load(self, scene_id: str) -> Scene:
         return Scene(self, scene_meta(scene_id))      # hidden "_" scenes load too, they are just never picked
@@ -860,9 +892,9 @@ class Engine:
                  u_clock=now + off * step)
             if ago is not None:                     # behind this sub-sample's own moment, so its things join up with the frame's
                 ago.write(np.ascontiguousarray((behind + off * step)[:ago.array_length], np.float32).tobytes())
-            sc.vao.render(moderngl.TRIANGLES, vertices=3)
+            self._pass(sc.vao, moderngl.TRIANGLES, 0, FULL)
             if sc.particles:
-                sc.vao.render(moderngl.POINTS, vertices=sc.particles, first=3)
+                self._pass(sc.vao, moderngl.POINTS, FULL, sc.particles)
         if sc.particles:
             c.disable(moderngl.PROGRAM_POINT_SIZE)
         c.disable(moderngl.BLEND)
@@ -881,7 +913,7 @@ class Engine:
             (tr if tr is not None and k == 0 else self.black).use(2)    # circle layer joins in the first pass
             _set(self.p_down, u_mix=m, u_texel=(1 / sa.width, 1 / sa.height), u_inv_dst=(1 / t.width, 1 / t.height),
                  u_threshold=P["threshold"] if k == 0 else -1.0, u_vis_use=vis_use if k == 0 else (0.0, 0.0))
-            self.v_down.render(moderngl.TRIANGLES, vertices=3)
+            self.v_down.render(moderngl.TRIANGLES, vertices=FULL)
             sa = sb = t
             m = 0.0
         c.enable(moderngl.BLEND)                     # ... and lerp each level back into the one above
@@ -891,7 +923,7 @@ class Engine:
             fbo.use()
             s.use(0)
             _set(self.p_up, u_texel=(1 / s.width, 1 / s.height), u_inv_dst=(1 / t.width, 1 / t.height), u_r=0.65)
-            self.v_up.render(moderngl.TRIANGLES, vertices=3)
+            self.v_up.render(moderngl.TRIANGLES, vertices=FULL)
         c.disable(moderngl.BLEND)
 
         self.out.use()
@@ -913,5 +945,5 @@ class Engine:
             self.lyrics.bind(self.p_comp, u["time"], u, self._disc["u_disc"])
         else:
             _set(self.p_comp, u_lyr_on=0.0)
-        self.v_comp.render(moderngl.TRIANGLES, vertices=3)
+        self.v_comp.render(moderngl.TRIANGLES, vertices=FULL)
         return self.out.read(components=3, alignment=1)
