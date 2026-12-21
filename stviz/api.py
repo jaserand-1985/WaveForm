@@ -65,6 +65,8 @@ SETTINGS = {
     ("look", "default"): (str, None),
     ("look", "emblem_colors"): (str, ("cover", "emblem")),
     ("look", "badge"): (str, None),                          # a picture of one's own in the Default looks' disc; "": WaveForm's
+    ("look", "badge_recolor"): (bool, None),                 # a badge in each look's colours (false: its own, everywhere)
+    ("look", "cover_recolor"): (bool, None),                 # the cover in the middle in each look's colours (false: as it is)
     ("look", "circle"): (bool, None),
     ("look", "rings"): (dict, None),                         # {visual id: ring style}: the ring that look is made with;
                                                              # a look not in it gets the one that suits each song

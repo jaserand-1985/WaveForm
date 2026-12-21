@@ -371,6 +371,14 @@ if True:
     assert code == 0 and out[0]["settings"]["look"]["lyrics_room"] is False and out[0]["settings"]["look"]["lyrics_style"] == "cinema", out
     code, out, _ = call("settings", {"look": {"lyrics_style": "halo"}})
     assert code == 2 and "one of" in out[0]["message"], out                   # a style that is not offered is refused
+    # The colours of the middle (Settings, Logo and cover): a badge in each look's colours unless switched off, the cover
+    # only when switched on.
+    code, out, _ = call("settings", {})
+    assert code == 0 and (out[0]["settings"]["look"]["badge_recolor"], out[0]["settings"]["look"]["cover_recolor"]) == (True, False), out
+    code, out, _ = call("settings", {"look": {"badge_recolor": False, "cover_recolor": True}})
+    assert code == 0 and (out[0]["settings"]["look"]["badge_recolor"], out[0]["settings"]["look"]["cover_recolor"]) == (False, True), out
+    code, out, _ = call("settings", {"look": {"cover_recolor": "yes"}})
+    assert code == 2 and "true or false" in out[0]["message"], out
     call("settings", {})
     # A look's own ring (the app's Ring row, [look] rings): refused when not a style's name, saved and listed; its
     # pictures draw it when no ring is asked for, as one asked for with that ring does; let go, the look's first again.

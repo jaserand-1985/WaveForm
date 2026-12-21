@@ -1544,10 +1544,11 @@ mod screen {
         }
     }
 
-    /// Settings' sliders take a click where they are drawn, and a double-click puts one back at 100 %.
+    /// Settings' sliders take a click where they are drawn, and a double-click puts one back at 100 %. In a window tall
+    /// enough to show them without scrolling the sheet (in the 800-point one they are just under its fold).
     #[test]
     fn the_settings_sliders_take_a_click() {
-        let mut s = Screen::new(app());
+        let mut s = Screen::sized(app(), Vec2::new(1280.0, 1000.0));
         s.app.settings_open = true;
         s.settle();
         let at = s.slider_at("Camera movement", 0.5);
@@ -1555,6 +1556,24 @@ mod screen {
         assert_eq!(s.app.get_f64(&["react", "camera"], 1.0), 0.5);
         s.double_click_at(at);
         assert_eq!(s.app.get_f64(&["react", "camera"], 0.0), 1.0);
+    }
+
+    /// Settings' Match colors: the logo takes each look's colors unless switched off, the cover only when switched on (the
+    /// owner, 2026-12-20: "default on", then "default off for cover art"). Either changes the pictures' key.
+    #[test]
+    fn match_colors_is_on_for_the_logo_and_off_for_the_cover() {
+        let mut s = Screen::new(app());
+        s.app.settings_open = true;
+        s.settle();
+        let song = s.app.info.as_ref().and_then(|i| i.songs.first().cloned()).expect("a song");
+        let before = s.app.still(&song, "ocean", Moment::Drop);
+        s.click("Match colors: Logo");
+        assert_eq!(s.app.settings.pointer("/look/badge_recolor"), Some(&serde_json::json!(false)), "on until switched off");
+        let logo_off = s.app.still(&song, "ocean", Moment::Drop);
+        s.click("Match colors: Cover");
+        assert_eq!(s.app.settings.pointer("/look/cover_recolor"), Some(&serde_json::json!(true)), "off until switched on");
+        let cover_on = s.app.still(&song, "ocean", Moment::Drop);
+        assert!(before != logo_off && logo_off != cover_on && before != cover_on, "each switch makes other pictures");
     }
 
     /// Everything in the Colors sheet shows in the window at the size it opens at and at the smallest it can be made:

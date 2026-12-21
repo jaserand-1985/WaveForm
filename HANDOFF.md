@@ -21,6 +21,44 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
+## Desktop smoothness, Astrolux's blades, Match colors (2026-12-20; released in 0.1.0.72)
+
+- **The desktop.** The owner: "when using WaveForm for a while, the Windows desktop will become less and less
+  responsive over time" (another user saw it too), "it seems to affect the desktop window manager". No leak was found
+  by measurement: DWM's memory, handles and GPU memory and the session's window count stayed flat over six cycles of the
+  picture lane's engine (started, 20 looks drawn, killed as the app's Job kills it), three runs of the app, and six
+  engines (GL contexts) made and closed in one process as a batch render does (171 to 175 MB of GPU memory left after
+  each close, not growing). The cause found: the engine handed the card each frame in one piece, and a card that
+  preempts only between primitives (dxdiag "Graphics Preemption: Primitive", hardware scheduling on) let nothing else
+  draw until a piece was done. A probe program (a tiny draw and glFinish, over and over) waited up to 49 ms while
+  Gargantua rendered at 4K (p95 48 ms; Voltage 22 ms; 0.2 ms with the card idle). The render at below-normal GPU
+  priority alone: median 0.4 ms, p95 still 48. The full-screen triangle cut into 8x8 squares alone: no change. What
+  works: every full-screen pass is `gl.STRIPS` (4) bands, and a scene's pass and its particles go to the card in 4
+  draws, each followed by glFlush
+  (`Engine._pass`): worst wait 5.5 ms (Gargantua), 2.9 (Voltage), 2.4 (Astrolux). 104 frames (26 looks, two moments,
+  720p and 1080p) hash the same as with the old `gl.py`; frame times are the same within noise (Gargantua at 4K 57 to 62
+  ms before, 58 after). The app also starts every engine process at `BELOW_NORMAL_PRIORITY_CLASS` (`engine.rs`; ffmpeg
+  inherits it); the window stays at normal priority.
+- **Astrolux's blades** (the owner: the main circle bars are "not expressive enough. It has a hard time capturing the
+  beats and vocals. It seems to want to follow the energy/loudness of the song instead. I think it should behave more
+  like the circle bars on the default visualizations"). `renderCrystalCrown` reads `crownLevel` (`pow(spec(band),
+  1.25)`, as `emblem.glsl`'s bars) where it read `specCurve` (21-point spline of a mip-blurred spectrum), and its height
+  is `0.05 + (CROWN_GAIN 0.24 + CROWN_DROP 0.10 x release) x level`, no longer times section energy and loudness. The
+  sheen and the tip glint take their attack from `crownWas` (where the band stood 60 and 145 ms ago). Only the blades
+  changed: the sparks off their tips (pool B) still read the smoothed level. `preview qa` (flash, over, dark, fog,
+  jump, drop/x): Break The Sky 0.0, 0, 0, 0, 1.6, 1.54; Nova Horizon 0.0, 0, 0, 0, 1.2, 1.49.
+- **Match colors** (the owner: "on some of the visualizations, it doesn't alter the colors of the badge to match the
+  themes like the "default" ones do. Can you make that a toggle option (default on)?", then "default off for cover
+  art"). Settings, Logo and cover, one row: **Logo** (`[look] badge_recolor`, true) and **Cover** (`cover_recolor`,
+  false). `cover.dress`: `the_badge` lays any badge into the look's colours in every look (the cover's hues, a named
+  palette's, the song's own; WaveForm's "emblem" colours keep it as drawn); off, its own colours everywhere, the Default
+  looks too. `the_cover` gives the cover in the middle and what a world shows of it (`u_art`) `tint()`: a quarter of
+  the way to the look's colours when they are the cover's own, three quarters otherwise; its chroma is the blend of the
+  two, so a hue across the wheel does not go grey (`_toward(vivid=True)`; the backdrop's arithmetic is unchanged, checked
+  to the bit). `preview.pictures` gives a world its colours now; the app's still key has both settings. Tests:
+  acceptance 5b, `api_test` (settings), `cargo test` (`match_colors_is_on_for_the_logo_and_off_for_the_cover`; the
+  slider test runs in a 1000-point-high window: the camera slider is just under the fold of an 800-point one).
+
 ## Astrolux, another agent's look (2026-12-20; role `pick`; the owner: "added a new visual, release it", released in 0.1.0.71)
 
 - `shaders/scenes/astrolux.glsl` (its comments say what each part does): three armillary rings round the cover over a

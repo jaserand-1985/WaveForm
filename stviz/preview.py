@@ -378,8 +378,12 @@ def pictures(song: Song, a, h: int, *worlds, memo: dict | None = None):
         name, cols = _pal_hex(song, worlds[0], a) if cover.recolored(own) else ("cover" if a.palette == "cover" else "emblem", None)
         return cover.dress(song.art, meta, name, cover_px(h, *worlds), cols, tuned=cover.recolored(own), disc=(own or {}).get("badge"), memo=memo,
                            equalizer=bool((own or {}).get("equalizer")), fit=cover.framing(own)[0])
-    return cover.dress(song.art, meta, "cover", cover_px(h, *worlds), memo=memo,   # the cover's square enlarged, the cover in the disc
-                       disc=(getattr(a, "tuning", None) or {}).get("badge"))       # or the badge the song picked
+    # The cover's square enlarged and the cover in the disc, or the badge the song picked: in the look's colours when
+    # Settings have them so (cover.dress's badge_recolor and cover_recolor), so they are given.
+    own = getattr(a, "tuning", None)
+    name, cols = _pal_hex(song, worlds[0], a) if meta else ("cover", None)
+    return cover.dress(song.art, meta, name, cover_px(h, *worlds), cols, tuned=cover.recolored(own), memo=memo,
+                       disc=(own or {}).get("badge"))
 
 
 def _show(eng: Engine, back, spr) -> None:

@@ -800,14 +800,45 @@ def test_channel_look():
     assert np.asarray(back, float)[..., 2].mean() > 90, "the cover must be pulled into the emblem's colours"
     art, spr2 = C.dress(red, man["ocean"], "cover", 100)
     assert art.size[0] == art.size[1] >= 2560 and spr2.size == (102, 102), "every other world: the cover's square, the cover in the disc"
-    # A world has a badge in its middle only when the song picks one in its Colors sheet (the owner, 2026-12-15)
-    world, memo = lambda disc, sid="ocean": C.dress(red, man[sid], "cover", 100, disc=disc, memo=memo), {}
+    # A world has a badge in its middle only when the song picks one in its Colors sheet (the owner, 2026-12-15): in the
+    # look's colours, as in the Default looks, unless Settings keep badges in their own (badge_recolor; 2026-12-20)
+    def world(disc, sid="ocean", own=False, **kw):
+        return C.dress(red, man[sid], kw.pop("pal", "cover"), 100, disc=disc, memo=memo, badge_recolor=not own, cover_recolor=False, **kw)
+    memo = {}
     assert world(None)[1] is world("cover")[1] and np.array_equal(np.asarray(world(None)[1]), np.asarray(spr2)), "else the cover"
     badge = np.asarray(C.sprite(C.emblem(""), 100, rim=0.0))
-    assert np.array_equal(np.asarray(world("waveform")[1]), badge), "WaveForm's badge, in its own colours"
+    assert np.array_equal(np.asarray(world("waveform", own=True)[1]), badge), "WaveForm's badge, in its own colours"
+    mine = np.asarray(world("waveform")[1])
+    assert np.array_equal(mine, np.asarray(C.sprite(C.recolor(C.emblem(""), red), 100, rim=0.0))), "in the cover's colours, as the Default looks"
+    assert mine[..., 0].astype(float).sum() > 1.5 * mine[..., 2].astype(float).sum(), "WaveForm's badge in a red cover's red"
+    turned = C.tune(C.palette(red), {"hue": 180.0})                       # the song's own colours
+    assert np.array_equal(np.asarray(world("waveform", pal_colors=turned, tuned=True)[1]),
+                          np.asarray(C.sprite(C.recolor(C.emblem(""), red, C.palette_hues(turned)), 100, rim=0.0))), "in the song's own colours"
+    named = next(iter(gl.palette_hex()))
+    assert np.array_equal(np.asarray(world("waveform", pal=named)[1]),
+                          np.asarray(C.sprite(C.recolor(C.emblem(""), red, C.palette_hues(gl.palette_hex()[named])), 100, rim=0.0))), "a named palette's"
     assert world("waveform")[0] is world(None)[0], "a world with a disc keeps the cover behind it"
-    big = np.asarray(world("waveform", "nebula")[0], float)               # nebula paints the cover itself: the badge there
+    big = np.asarray(world("waveform", "nebula", own=True)[0], float)     # nebula paints the cover itself: the badge there
     assert man["nebula"]["cover"] == "world" and big[..., 2].mean() > 1.5 * big[..., 0].mean(), "the badge, not the red cover"
+    assert np.array_equal(np.asarray(world("waveform", "nebula")[0]), np.asarray(C.enlarge(C.recolor(C.emblem(""), red)))), "its badge, in the look's colours"
+    # The Default looks: the badge in their colours, or with the switch off in its own; and the cover in the middle as it
+    # is, or with Settings' cover_recolor laid into the look's colours (tint: a quarter of the way to its own, three
+    # quarters to any others), in a world's disc and in what it paints of the cover.
+    em_mid = lambda pal, **kw: C.dress(red, man["emblem"], pal, 100, badge="", memo={}, **kw)[1]
+    assert np.array_equal(np.asarray(em_mid("cover", badge_recolor=True)), np.asarray(C.sprite(C.recolor(C.emblem(""), red), 100, rim=0.0)))
+    assert np.array_equal(np.asarray(em_mid("cover", badge_recolor=False)), badge), "the switch off: its own colours, in the Default looks too"
+    assert np.array_equal(np.asarray(em_mid("emblem", badge_recolor=True)), badge), "Cyan and violet: the badge as drawn"
+    calm = C.dress(red, man["ocean"], "cover", 100, memo={}, badge_recolor=True, cover_recolor=True)
+    assert np.array_equal(np.asarray(calm[1]), np.asarray(C.sprite(C.tint(red, C.palette(red), 0.25), 100))), "its own colours: calmed"
+    assert np.array_equal(np.asarray(calm[0]), np.asarray(C.enlarge(C.square(C.tint(red, C.palette(red), 0.25))))), "and what the world shows of it"
+    cyan = np.asarray(C.dress(red, man["ocean"], "cover", 100, turned, memo={}, tuned=True, cover_recolor=True)[1], float)
+    mid = cyan[40:60, 40:60, :3].mean(axis=(0, 1))
+    assert mid[2] > mid[0] + 60 and mid.max() - mid.min() > 60, f"a red cover in turned colours: cyan, not red and not grey: {mid}"
+    assert np.array_equal(np.asarray(world("cover", pal_colors=turned, tuned=True)[1]), np.asarray(spr2)), "off: the cover as it is"
+    em_cover = np.asarray(C.dress(red, man["emblem"], "emblem", 100, disc="cover", memo={}, cover_recolor=True)[1])
+    assert np.array_equal(em_cover, np.asarray(C.sprite(C.tint(red, C.emblem_palette(), 0.75), 100))), "a Default look's cover, in its colours"
+    assert np.array_equal(np.asarray(C.dress(red, man["emblem"], "emblem", 100, disc="cover", memo={}, cover_recolor=False)[1]),
+                          np.asarray(C.sprite(red, 100))), "off: as it is"
 
     # the picture: the emblem in the disc, the cover behind
     f = A.analyze_pcm(A.synth_song(), 30)
@@ -824,8 +855,10 @@ def test_channel_look():
     # the app's pictures of a world (stviz.api stills) take the song's pick too
     from types import SimpleNamespace
     oc = eng.load("ocean")
-    _, mid = importlib.import_module("stviz.preview").pictures(SimpleNamespace(art=red), SimpleNamespace(tuning={"badge": "waveform"}), 180, oc, memo={})
-    assert np.array_equal(np.asarray(mid), np.asarray(C.sprite(C.emblem(""), gl.cover_px(180, oc), rim=0.0))), "a world's still: the badge picked"
+    _, mid = importlib.import_module("stviz.preview").pictures(SimpleNamespace(art=red), SimpleNamespace(tuning={"badge": "waveform"}, palette="cover"),
+                                                               180, oc, memo={})
+    mark = C.recolor(C.emblem(""), red) if C._settings_recolor()[0] else C.emblem("")       # as Settings have it
+    assert np.array_equal(np.asarray(mid), np.asarray(C.sprite(mark, gl.cover_px(180, oc), rim=0.0))), "a world's still: the badge picked"
 
     # The v4 badge is lit in place, never through the cover. A badge's printed equalizer plays the music in every
     # Default look, and only for a song whose colours have it play (the Colors sheet: off unless chosen; others use the app).

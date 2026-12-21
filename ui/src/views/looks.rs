@@ -394,9 +394,11 @@ impl App {
         let root = self.engine.as_ref().map(|e| e.location.root.clone()).unwrap_or_default();
         let setting = |path: &str| self.settings.pointer(path).map_or(String::new(), |v| v.to_string());
         let look = format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             setting("/look/emblem_colors"),
             setting("/look/badge"), // the Default looks' badge
+            setting("/look/badge_recolor"), // a badge in each look's colours, or its own
+            setting("/look/cover_recolor"), // the cover in the middle in each look's colours, or as it is
             setting("/look/circle"),
             setting(&format!("/look/rings/{visual}")), // the ring chosen for this look: its pictures only
             setting("/timing/drops"),

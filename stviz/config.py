@@ -65,6 +65,7 @@ DEFAULTS = {
     "video": {"encoder": "cpu"},                                 # "gpu": the graphics card encodes (stviz/encode.py), when one can
     "react": {"camera": 1.0, "kick_light": 1.0, "flash": 1.0},   # multipliers on the house reactions (gl.HOUSE)
     "look": {"default": "emblem", "emblem_colors": "cover", "badge": "",      # badge: a picture for the Default looks' disc; empty: WaveForm's
+             "badge_recolor": True, "cover_recolor": False,      # the badge, the cover in the middle, in each look's colours (cover.dress)
              "lyrics": True, "lyrics_style": "highlight",        # lyrics in the video, when a song has them (stviz/lyrics.py)
              "lyrics_room": True},                                # and the figure moves up a little to make room for them
     "added_songs": [],                                           # songs from anywhere, beside the songs folder's (the app's drag and drop)
