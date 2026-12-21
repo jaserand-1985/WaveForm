@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+jpeg-encoder = "0.7.1"
 libm = "0.2"
 rand = "0.8"
 rayon = "1"

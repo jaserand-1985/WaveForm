@@ -130,10 +130,7 @@ pub fn inside(path: &Path, folder: &Path) -> bool {
 
 /// True if path has a supported song extension (case-insensitive).
 pub fn is_song_ext(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(|ext| EXTS.iter().any(|allowed| allowed[1..].eq_ignore_ascii_case(ext)))
-        .unwrap_or(false)
+    path.extension().and_then(|e| e.to_str()).map(|ext| EXTS.iter().any(|allowed| allowed[1..].eq_ignore_ascii_case(ext))).unwrap_or(false)
 }
 
 /// Return a file's stem as UTF-8 string.
@@ -269,8 +266,7 @@ pub fn load(overrides: Option<&Value>, root: &Path, include_user: bool) -> Resul
         let user_text = fs::read_to_string(&user_path).map_err(|e| format!("{}: {e}", user_path.display()))?;
         let parsed_user: Value = serde_json::from_str(user_text.strip_prefix('\u{feff}').unwrap_or(&user_text))
             .map_err(|e| format!("{} is damaged ({e}). Reset the settings, or fix or delete that file.", user_path.display()))?;
-        merge(&mut cfg, &parsed_user)
-            .map_err(|e| format!("{} is damaged ({e}). Reset the settings, or fix or delete that file.", user_path.display()))?;
+        merge(&mut cfg, &parsed_user).map_err(|e| format!("{} is damaged ({e}). Reset the settings, or fix or delete that file.", user_path.display()))?;
     }
     if let Some(over) = overrides {
         merge(&mut cfg, over)?;
@@ -305,11 +301,7 @@ pub fn look_names(root: &Path) -> HashSet<String> {
             continue;
         };
         let head: String = content.chars().take(800).collect();
-        let title = re
-            .captures(&head)
-            .and_then(|c| c.get(1).map(|m| m.as_str()))
-            .filter(|t| !t.is_empty())
-            .unwrap_or(&stem);
+        let title = re.captures(&head).and_then(|c| c.get(1).map(|m| m.as_str())).filter(|t| !t.is_empty()).unwrap_or(&stem);
         let cleaned: String = title.chars().filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')).collect();
         let cleaned = cleaned.trim();
         let label = if cleaned.is_empty() { "again" } else { cleaned };

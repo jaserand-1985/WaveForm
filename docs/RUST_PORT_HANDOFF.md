@@ -1,6 +1,6 @@
 # Rust Engine Port Handoff (2026-12-20)
 
-Handoff note for reviewing Phase 1 and continuing the incremental port of `stviz/` (Python) to Rust.
+**Phase 1 passed on Windows.** Next up is Phase 2, audio analysis for `timeline` and `drops`.
 
 ## Start here on the fork
 
@@ -15,26 +15,32 @@ single crate actually on disk. The owner selected **whisper.cpp without Python**
 Use the earlier plan's parity criteria alongside this roadmap. No speech backend has been ported yet.
 The [desktop request flow](AUTHENTICATION.md) still goes through Python.
 
-### Recovery review
+### Phase 1 results
 
-- Matched the settings code in the supplied chat excerpt to [api.rs](../engine/src/api.rs).
-  The UI, installer, Python engine and release workflow are unchanged by the port.
-- Cargo 1.96.0 recognized the library and binary via `cargo metadata --no-deps --format-version 1`.
-  Stable rustfmt parsed the sources and reported formatting differences. The pinned toolchain lacks rustfmt here.
-  Parsing does not establish that the crate builds.
-- Running `cargo test --locked --offline update::` in `ui/` after `vcvars64.bat` failed with
-  `LNK1181` for `kernel32.lib`. The SDK is still required. Rust tests, Clippy and comparisons
-  against the Rust executable are pending.
-- Python scene and configuration checks passed. With temporary synthetic media, Python answered
-  `info`, `settings`, `covers` (cold and cached), `audio`, `colors` and `encoders`. The extracted
-  WAV was 3.5 seconds at 48 kHz, stereo. These are Python baseline results only.
-- The [parity script](../engine/tests/parity_phase1.py) now keeps the gradient within the byte range,
-  checks each settings path against its own fixture directory, sends an explicit empty JSON object
-  for Python's encoder probe and rejects mismatched palette lengths.
-- Review [`run_with_timeout`](../engine/src/encode.rs) before diagnosing cover differences. It waits for
-  the child to exit before draining stdout and stderr. Large FFmpeg image output can fill the pipe
-  and stall until timeout. [`cover::art`](../engine/src/cover.rs) can then fall back to the emblem.
-  Test with output larger than the pipe and check the actual cover image.
+The [Rust CLI](../engine/src/main.rs) builds on Windows x64. It remains separate from the
+desktop app. The UI, Python reference engine, shaders, installer and release workflows are unchanged.
+
+| Check | Result |
+| --- | --- |
+| UI baseline | 99 passed, 7 ignored, 0 failed |
+| Engine | 18 unit tests passed. Formatting and Clippy with warnings denied passed for all targets. |
+| Python baseline | [Acceptance](../tests/acceptance.py) and [API tests](../tests/api_test.py) both passed. |
+| [Phase 1 parity](../engine/tests/parity_phase1.py) | All seven checks passed on temporary synthetic media with 26 visuals and two songs. |
+| Debug executable | MSVC `dumpbin /dependents` listed only Windows DLLs. |
+
+- `info` matched the reference metadata including lyric timestamps and review marks. `settings`
+  preserved per-song keys, rejected invalid edits and backed up a damaged file before resetting.
+- Decoded 160×160 cover thumbnails matched Python exactly on both fixtures, including the
+  fallback badge. The second request reused the JPEG and key files. All five palette stops
+  matched. These results cover the fixtures only. Check more artwork during the graphics port.
+- The extracted 3.5-second, 48 kHz stereo WAV matched sample for sample. Both engines
+  selected NVIDIA H.264 (`h264_nvenc`) on this machine.
+- [FFmpeg handling](../engine/src/encode.rs) drains stdout and stderr concurrently so large
+  frames and encoder listings cannot block the child while it exits. A regression test writes
+  512 KiB to each pipe. [RGB resizing](../engine/src/cover.rs) rounds between bicubic passes,
+  and [thumbnail encoding](../engine/src/api.rs) uses averaged 4:2:0 chroma at quality 88.
+- [Look selection](../engine/src/looks.rs) honors an explicit choice even when a song has
+  a stale scene pin. The `Song` argument groups title, drop presence and mood for later phases.
 
 ## Objective & Owner Decisions
 
@@ -48,12 +54,13 @@ The [desktop request flow](AUTHENTICATION.md) still goes through Python.
 
 ### Toolchain (installed on this machine)
 - `rustup` `1.29.3` installed via `winget` (`%USERPROFILE%\.cargo\bin\rustup.exe`).
-- Rust `1.96.0-x86_64-pc-windows-msvc` + `clippy` installed (matches `ui/rust-toolchain.toml`).
+- Rust `1.96.0-x86_64-pc-windows-msvc` with Clippy and rustfmt.
+- Visual Studio Community 2026, MSVC `14.52.37025` and Windows 11 SDK `10.0.28000.0`. The SDK installation resolved `LNK1181` for `kernel32.lib`.
 
 ### Recovered files
 
 - `.gitignore` — added `/engine/target/`.
-- `engine/Cargo.toml` — standalone crate (`edition = "2024"`, `publish = false`, static CRT release profile matching `ui/Cargo.toml`, deps: `image`, `libm`, `rand`, `rayon`, `regex`, `serde`, `serde_json` with `preserve_order`, `sha1`, `toml`, `windows-sys` `0.101`).
+- `engine/Cargo.toml` — standalone crate (`edition = "2024"`, `publish = false`, static CRT release profile matching `ui/Cargo.toml`, deps: `image`, `jpeg-encoder`, `libm`, `rand`, `rayon`, `regex`, `serde`, `serde_json` with `preserve_order`, `sha1`, `toml`, `windows-sys` `0.101`).
 - `engine/rust-toolchain.toml` — pinned to `1.96.0`, `x86_64-pc-windows-msvc` (copied from `ui/`).
 - `engine/.cargo/config.toml` — `rustflags = ["-C", "target-feature=+crt-static"]` (copied from `ui/`).
 - `engine/rustfmt.toml` — matches `ui/rustfmt.toml`.
@@ -72,42 +79,39 @@ The [desktop request flow](AUTHENTICATION.md) still goes through Python.
 - `engine/tests/parity_phase1.py` compares six commands with Python and runs the Rust-only `checks` command. Python exposes `api.checks()` as a function. Fixtures use temporary project copies, a synthetic WAV and an MP4 with a letterboxed first frame.
 - Upstream already included the identical `shaders/scenes/astrolux.glsl` in v0.1.0.71. The local file and its modification time were preserved.
 
-## Immediate Blocker & First Steps to Unblock
+## Reproduce the checks
 
-1. **Missing Windows 10/11 SDK**:
-   - Visual Studio Community 2026 (`18.13.2`, MSVC `14.52.37025`) is installed, including `link.exe`.
-   - `C:\Program Files (x86)\Windows Kits\` currently only contains `NETFXSDK\4.8` — there is no `Windows Kits\10\Lib`, so linking fails with `LNK1181: cannot open input file 'kernel32.lib'`.
-   - **Action needed (owner)**: Open **Visual Studio Installer** → **Modify** on **Visual Studio Community 2026** → **Individual components** → install the latest **Windows 11 SDK** (or enable **Desktop development with C++**).
-2. **VS 2026 (`18`) auto-detection note**:
-   - Rust `1.96.0` did not auto-locate `link.exe` under VS 2026 (`...\Visual Studio\18\Community\...`). After the Windows 11 SDK is installed, if bare `cargo` still says `linker link.exe not found`, run cargo through `vcvars64.bat`:
-     ```powershell
-     cmd /c "`"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat`" >nul && cd /d ui && `"%USERPROFILE%\.cargo\bin\cargo.exe`" test --locked"
-     ```
-3. **Verify Phase 0 & Phase 1 first** (from the project root in PowerShell):
-   - Baseline `ui/`: `cargo test --locked` inside `ui\` (must pass with exit 0).
-   - `engine/` unit tests + lints:
-     ```powershell
-     Push-Location engine
-     cargo build
-     cargo test
-     cargo clippy -- -D warnings
-     Pop-Location
-     ```
-     Fix any compilation errors, `windows-sys` feature/version issues, or clippy warnings in the untested Phase 1 files.
-   - Python-vs-Rust parity requires the debug binary from `cargo build`, the project virtual environment, FFmpeg and ffprobe.
-     ```powershell
-     .\.venv\Scripts\python.exe engine\tests\parity_phase1.py
-     ```
-     Expected: prints `PHASE 1 PARITY PASSED` with exit 0 (inspect `max_ch_diff` on the synthetic cover palette stops; expected `<= 2`).
+Run from the project root in PowerShell with the project virtual environment prepared
+and `ffmpeg` and `ffprobe` on PATH. Use a Visual Studio x64 Developer PowerShell if
+the MSVC linker is unavailable in your normal terminal. The engine has its own lockfile.
+Run Cargo from each crate directory so its static CRT settings apply.
+
+```powershell
+$env:Path = "$HOME\.cargo\bin;$env:Path"
+Push-Location ui
+cargo test --locked
+Pop-Location
+
+Push-Location engine
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --locked
+cargo test --locked
+Pop-Location
+
+.\.venv\Scripts\python.exe engine\tests\parity_phase1.py
+.\.venv\Scripts\python.exe tests\acceptance.py
+.\.venv\Scripts\python.exe tests\api_test.py
+```
+
+Each command should exit 0. The parity script runs the debug binary produced by
+`cargo build` and prints `PHASE 1 PARITY PASSED` after all comparisons pass.
 
 ## Phase-by-Phase Roadmap
 
-1. **Phase 1 — Core & Metadata API (written, needs compile + review + parity pass)**
-   - `config`, `scenes`, `looks`, `encode`, `cover`, `lyrics` (non-GL), `api` (`info`, `settings`, `covers`, `audio`, `colors`, `encoders`, `checks`).
-   - Quick review items to double-check once it compiles:
-     - `engine/Cargo.toml` uses `windows-sys = "0.101"` and `toml = "0.8"`; verify they resolve cleanly and link with `+crt-static`.
-     - Verify `api::info` `lyrics_stamp` (`i128` cast to `i64`), `settings` preservation of `kept` keys, `covers` cache hit on second run, and `cover::hues` / `palette` parity against Pillow.
-     - Note `cover.rs` currently uses `FilterType::CatmullRom` to approximate Pillow's default bicubic resize and `FilterType::Triangle` for `meter_colors`.
+1. **Phase 1 — Core and metadata API (verified on synthetic fixtures)**
+   - Keep the checks above passing as later phases add commands. The OpenGL preflight probe
+     belongs to Phase 3. The app continues to invoke Python until integration.
 2. **Phase 2 — Audio Analysis, Voltage, Badge, Mood (`timeline`, `drops`)**
    - Port `stviz/analyze.py`, `stviz/voltage.py`, `stviz/badge.py`, `stviz/mood.py`.
    - Crates: `realfft` / `rustfft` + `rayon`.

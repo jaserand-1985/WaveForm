@@ -1,6 +1,7 @@
 //! ffmpeg/ffprobe wrapper, GPU encoder probing, and audio clip cutting (port of `stviz/encode.py` + `api.audio`).
 
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
@@ -30,8 +31,24 @@ pub const GPU_ENCODERS: &[(&str, &str, &[&[&str]])] = &[
         "h264_nvenc",
         &[
             &[
-                "-preset", "p7", "-tune", "hq", "-rc", "constqp", "-qp", "{qp}", "-i_qfactor", "1", "-i_qoffset", "0", "-b_qfactor", "1",
-                "-b_qoffset", "0", "-bf", "2",
+                "-preset",
+                "p7",
+                "-tune",
+                "hq",
+                "-rc",
+                "constqp",
+                "-qp",
+                "{qp}",
+                "-i_qfactor",
+                "1",
+                "-i_qoffset",
+                "0",
+                "-b_qfactor",
+                "1",
+                "-b_qoffset",
+                "0",
+                "-bf",
+                "2",
             ],
             &["-preset", "slow", "-rc", "constqp", "-qp", "{qp}", "-i_qfactor", "1", "-i_qoffset", "0", "-b_qfactor", "1", "-b_qoffset", "0"],
         ],
@@ -62,20 +79,35 @@ pub fn quiet_command(program: &str) -> Command {
     cmd
 }
 
-/// Run a command with a wall-clock timeout, killing the child if it expires.
+fn drain(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<std::io::Result<Vec<u8>>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        pipe.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    })
+}
+
+/// Drain both pipes while waiting. An image or the encoder list can fill a pipe
+/// before FFmpeg exits, in which case waiting for exit first would deadlock.
 pub fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Result<std::process::Output, String> {
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let stdout = drain(child.stdout.take().expect("piped stdout"));
+    let stderr = drain(child.stderr.take().expect("piped stderr"));
     let start = Instant::now();
     loop {
-        match child.try_wait().map_err(|e| e.to_string())? {
-            Some(_) => return child.wait_with_output().map_err(|e| e.to_string()),
-            None if start.elapsed() >= timeout => {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let stdout = stdout.join().map_err(|_| "stdout reader panicked")?.map_err(|e| e.to_string())?;
+                let stderr = stderr.join().map_err(|_| "stderr reader panicked")?.map_err(|e| e.to_string())?;
+                return Ok(std::process::Output { status, stdout, stderr });
+            }
+            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(20)),
+            result => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("timed out".to_string());
+                return Err(result.err().map_or_else(|| "timed out".to_string(), |e| e.to_string()));
             }
-            None => std::thread::sleep(Duration::from_millis(20)),
         }
     }
 }
@@ -83,12 +115,7 @@ pub fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Result<std::proc
 /// Check if an executable is available on `PATH`.
 pub fn which(tool: &str) -> bool {
     let exts: Vec<String> = if cfg!(windows) {
-        std::env::var("PATHEXT")
-            .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())
-            .split(';')
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect()
+        std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string()).split(';').filter(|s| !s.is_empty()).map(str::to_string).collect()
     } else {
         vec![String::new()]
     };
@@ -116,9 +143,7 @@ pub fn which(tool: &str) -> bool {
 pub fn audio_codec(path: &Path) -> String {
     let mut cmd = quiet_command("ffprobe");
     cmd.args(["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0"]).arg(path);
-    run_with_timeout(cmd, Duration::from_secs(30))
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
-        .unwrap_or_default()
+    run_with_timeout(cmd, Duration::from_secs(30)).map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string()).unwrap_or_default()
 }
 
 /// Return a song file's length in seconds via `ffprobe`; `180.0` if unknown.
@@ -192,9 +217,7 @@ pub fn gpu_encoder() -> Option<&'static GpuEncoder> {
         .get_or_init(|| {
             let mut cmd = quiet_command("ffmpeg");
             cmd.args(["-hide_banner", "-encoders"]);
-            let listed = run_with_timeout(cmd, Duration::from_secs(30))
-                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-                .unwrap_or_default();
+            let listed = run_with_timeout(cmd, Duration::from_secs(30)).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
             for (maker, codec, modes) in GPU_ENCODERS {
                 let needle = format!(" {codec} ");
                 if !listed.contains(&needle) {
@@ -217,18 +240,13 @@ pub fn video_args(fps: u32, crf: i64, preset: &str, gpu: Option<&GpuEncoder>, qp
         let mut args = vec!["-c:v".to_string(), g.codec.to_string()];
         args.extend(with_qp(g.args, qp));
         args.extend(
-            [
-                "-profile:v", "high", "-g", &gop, "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv",
-            ]
-            .into_iter()
-            .map(str::to_string),
+            ["-profile:v", "high", "-g", &gop, "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"]
+                .into_iter()
+                .map(str::to_string),
         );
         (args, "nv12")
     } else {
-        let args = ["-c:v", "libx264", "-preset", preset, "-crf", &crf.to_string(), "-g", &gop, "-bf", "2"]
-            .into_iter()
-            .map(str::to_string)
-            .collect();
+        let args = ["-c:v", "libx264", "-preset", preset, "-crf", &crf.to_string(), "-g", &gop, "-bf", "2"].into_iter().map(str::to_string).collect();
         (args, "yuv420p")
     }
 }
@@ -332,32 +350,41 @@ pub fn cut_audio_wav(song: &Path, start: f64, dur: f64, out: &Path) -> Result<(f
     let part = out.with_file_name(format!("{stem}.{}.part.wav", std::process::id()));
     let _guard = PartFileGuard(part.clone());
     let mut cmd = quiet_command("ffmpeg");
-    cmd.args([
-        "-y",
-        "-v",
-        "error",
-        "-ss",
-        &format!("{start:.3}"),
-        "-t",
-        &format!("{dur:.3}"),
-        "-i",
-    ])
-    .arg(song)
-    .args(["-vn", "-ac", "2", "-ar", &rate.to_string(), "-c:a", "pcm_s16le"])
-    .arg(&part);
-    let output = run_with_timeout(cmd, Duration::from_secs(120)).map_err(|e| {
-        if e == "timed out" {
-            "cutting the song took too long: is the drive it is on still there?".to_string()
-        } else {
-            e
-        }
-    })?;
+    cmd.args(["-y", "-v", "error", "-ss", &format!("{start:.3}"), "-t", &format!("{dur:.3}"), "-i"])
+        .arg(song)
+        .args(["-vn", "-ac", "2", "-ar", &rate.to_string(), "-c:a", "pcm_s16le"])
+        .arg(&part);
+    let output = run_with_timeout(cmd, Duration::from_secs(120))
+        .map_err(|e| if e == "timed out" { "cutting the song took too long: is the drive it is on still there?".to_string() } else { e })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let trimmed = stderr.trim();
-        let tail = if trimmed.len() > 300 { &trimmed[trimmed.len() - 300..] } else { trimmed };
+        let tail = &trimmed[trimmed.ceil_char_boundary(trimmed.len().saturating_sub(300))..];
         return Err(format!("ffmpeg could not cut the song: {tail}"));
     }
     crate::config::replace_retry(&part, out, 20).map_err(|e| e.to_string())?;
     Ok((start, dur))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn drains_both_pipes_before_child_exit() {
+        // Use this test binary as a child so the regression test needs no FFmpeg installation.
+        const BYTES: usize = 512 * 1024;
+        if std::env::var_os("WAVEFORM_TEST_WRITE_PIPES").is_some() {
+            std::io::stdout().write_all(&vec![0xab; BYTES]).unwrap();
+            std::io::stderr().write_all(&vec![0xcd; BYTES]).unwrap();
+            return;
+        }
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--exact", "encode::tests::drains_both_pipes_before_child_exit", "--nocapture"]).env("WAVEFORM_TEST_WRITE_PIPES", "1");
+        let output = run_with_timeout(cmd, Duration::from_secs(10)).unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout.iter().filter(|&&b| b == 0xab).count(), BYTES);
+        assert_eq!(output.stderr.iter().filter(|&&b| b == 0xcd).count(), BYTES);
+    }
 }

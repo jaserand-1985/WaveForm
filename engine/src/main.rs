@@ -28,9 +28,7 @@ fn main() -> ExitCode {
             positional.push(arg);
         }
     }
-    let root = root
-        .or_else(|| env::var_os("WAVEFORM_ROOT").map(PathBuf::from))
-        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let root = root.or_else(|| env::var_os("WAVEFORM_ROOT").map(PathBuf::from)).unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let cmd = positional.first().map(String::as_str).unwrap_or("");
     let req: Value = if matches!(cmd, "info" | "checks" | "encoders" | "") {
         json!({})

@@ -1,14 +1,13 @@
 //! Album cover processing, Oklab palette extraction, and per-song color tuning (port of `stviz/cover.py`).
 
 use std::collections::{BTreeMap, HashSet};
-use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use image::imageops::{self, FilterType};
-use image::{DynamicImage, GenericImageView, ImageFormat, Luma, Rgb, RgbImage, Rgba, RgbaImage};
+use image::{DynamicImage, ImageFormat, Luma, Rgb, RgbImage, Rgba, RgbaImage};
 use rayon::prelude::*;
 use serde_json::{Map, Value};
 use sha1::{Digest, Sha1};
@@ -18,17 +17,10 @@ use crate::encode;
 use crate::scenes;
 
 /// Linear sRGB -> LMS (Bjorn Ottosson Oklab).
-const M1: [[f64; 3]; 3] = [
-    [0.4122214708, 0.5363325363, 0.0514459929],
-    [0.2119034982, 0.6806995451, 0.1073969566],
-    [0.0883024619, 0.2817188376, 0.6299787005],
-];
+const M1: [[f64; 3]; 3] = [[0.4122214708, 0.5363325363, 0.0514459929], [0.2119034982, 0.6806995451, 0.1073969566], [0.0883024619, 0.2817188376, 0.6299787005]];
 /// LMS^(1/3) -> Oklab.
-const M2: [[f64; 3]; 3] = [
-    [0.2104542553, 0.7936177850, -0.0040720468],
-    [1.9779984951, -2.4285922050, 0.4505937099],
-    [0.0259040371, 0.7827717662, -0.8086757660],
-];
+const M2: [[f64; 3]; 3] =
+    [[0.2104542553, 0.7936177850, -0.0040720468], [1.9779984951, -2.4285922050, 0.4505937099], [0.0259040371, 0.7827717662, -0.8086757660]];
 
 /// Oklab lightness and chroma of the five stops (background .. hot accent): medians of `palettes.json`.
 pub const LC: [(f64, f64); 5] = [(0.09, 0.033), (0.37, 0.14), (0.70, 0.21), (0.82, 0.16), (0.95, 0.08)];
@@ -43,11 +35,7 @@ pub const REACTIONS: [&str; 3] = ["camera", "kick_light", "flash"];
 pub const CACHE_V: i64 = 19;
 
 fn mul3(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
-    [
-        m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
-        m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
-        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
-    ]
+    [m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2], m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2], m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2]]
 }
 
 fn inv3(m: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
@@ -179,11 +167,50 @@ pub fn square(img: &RgbImage) -> RgbImage {
     imageops::crop_imm(img, x, y, side, side).to_image()
 }
 
+/// Pillow's default RGB resize rounds to bytes after the horizontal pass.
+/// Keeping floating-point intermediates changes the badge edges and palette samples.
+pub fn resize_bicubic(img: &RgbImage, side: u32) -> RgbImage {
+    const ONE: i32 = 1 << 22;
+
+    fn weights(input: u32, output: u32) -> Vec<(u32, Vec<i32>)> {
+        let scale = f64::from(input) / f64::from(output);
+        let width = scale.max(1.0);
+        (0..output)
+            .map(|i| {
+                let center = (f64::from(i) + 0.5) * scale;
+                let start = (center - 2.0 * width + 0.5) as u32;
+                let end = input.min((center + 2.0 * width + 0.5) as u32);
+                let kernel: Vec<f64> = (start..end)
+                    .map(|j| {
+                        let x = ((f64::from(j) + 0.5 - center) / width).abs();
+                        if x < 1.0 { (1.5 * x - 2.5) * x * x + 1.0 } else { ((-0.5 * x + 2.5) * x - 4.0) * x + 2.0 }
+                    })
+                    .collect();
+                let total: f64 = kernel.iter().sum();
+                (start, kernel.iter().map(|w| (w / total * f64::from(ONE)).round() as i32).collect())
+            })
+            .collect()
+    }
+
+    fn sample((start, taps): &(u32, Vec<i32>), pixel: impl Fn(u32) -> Rgb<u8>) -> Rgb<u8> {
+        let mut rgb = [ONE / 2; 3];
+        for (i, &weight) in taps.iter().enumerate() {
+            let p = pixel(*start + i as u32);
+            for c in 0..3 {
+                rgb[c] += i32::from(p[c]) * weight;
+            }
+        }
+        Rgb(rgb.map(|v| (v / ONE).clamp(0, 255) as u8))
+    }
+
+    let xs = weights(img.width(), side);
+    let ys = weights(img.height(), side);
+    let rows = RgbImage::from_fn(side, img.height(), |x, y| sample(&xs[x as usize], |i| *img.get_pixel(i, y)));
+    RgbImage::from_fn(side, side, |x, y| sample(&ys[y as usize], |i| *rows.get_pixel(x, i)))
+}
+
 fn settings_badge(root: &Path) -> String {
-    config::load(None, root, true)
-        .ok()
-        .and_then(|c| c.get("look")?.get("badge")?.as_str().map(str::to_string))
-        .unwrap_or_default()
+    config::load(None, root, true).ok().and_then(|c| c.get("look")?.get("badge")?.as_str().map(str::to_string)).unwrap_or_default()
 }
 
 /// Flatten an arbitrary image onto opaque black RGB and center-crop to a square.
@@ -272,7 +299,6 @@ fn rank_filter(src: &RgbImage, w: usize, is_max: bool) -> RgbImage {
     let m = (w / 2) as i32;
     let raw = src.as_raw();
     let wd_u = wd as usize;
-    let ht_u = ht as usize;
     let mut horiz = vec![0u8; raw.len()];
     horiz.par_chunks_mut(wd_u * 3).enumerate().for_each(|(y, out_row)| {
         let row_off = y * wd_u * 3;
@@ -330,10 +356,7 @@ pub fn enlarge(sq: &RgbImage, side: u32) -> RgbImage {
         let up = imageops::resize(&img, n, n, FilterType::Lanczos3);
         let r = 0.62 * k;
         let w = 2 * (r.ceil() as usize) + 1;
-        let (soft, (lo, hi)) = rayon::join(
-            || imageops::blur(&up, r as f32),
-            || rayon::join(|| rank_filter(&up, w, false), || rank_filter(&up, w, true)),
-        );
+        let (soft, (lo, hi)) = rayon::join(|| imageops::blur(&up, r as f32), || rayon::join(|| rank_filter(&up, w, false), || rank_filter(&up, w, true)));
         let px = up.as_raw();
         let soft_raw = soft.as_raw();
         let lo_raw = lo.as_raw();
@@ -377,11 +400,7 @@ pub fn sprite(img: &RgbImage, diameter_px: u32, rim: f64) -> RgbaImage {
             let r = (p[0] as f64 / 255.0 * shade * a).clamp(0.0, 1.0);
             let g = (p[1] as f64 / 255.0 * shade * a).clamp(0.0, 1.0);
             let b = (p[2] as f64 / 255.0 * shade * a).clamp(0.0, 1.0);
-            out.put_pixel(
-                x,
-                y,
-                Rgba([(r * 255.0 + 0.5) as u8, (g * 255.0 + 0.5) as u8, (b * 255.0 + 0.5) as u8, (a * 255.0 + 0.5) as u8]),
-            );
+            out.put_pixel(x, y, Rgba([(r * 255.0 + 0.5) as u8, (g * 255.0 + 0.5) as u8, (b * 255.0 + 0.5) as u8, (a * 255.0 + 0.5) as u8]));
         }
     }
     out
@@ -439,7 +458,7 @@ fn percentile_linear(vals: &mut [f64], p: f64) -> f64 {
 
 /// `(primary_hue, second_hue, shadow_hue, vividness)` in Oklab radians (`cover.hues`).
 pub fn hues(img: &RgbImage) -> (f64, f64, f64, f64) {
-    let small = imageops::resize(img, 128, 128, FilterType::CatmullRom);
+    let small = resize_bicubic(img, 128);
     let lut = decode_lut();
     let n = (128 * 128) as usize;
     let mut ls = Vec::with_capacity(n);
@@ -452,11 +471,7 @@ pub fn hues(img: &RgbImage) -> (f64, f64, f64, f64) {
         hs.push(lab[2].atan2(lab[1]));
     }
     let any_lit_chroma = ls.iter().zip(cs.iter()).any(|(&l, &c)| l > 0.25 && c > 0.01);
-    let w_lit: Vec<f64> = ls
-        .iter()
-        .zip(cs.iter())
-        .map(|(&l, &c)| if !any_lit_chroma || l > 0.25 { c * c * c } else { 0.0 })
-        .collect();
+    let w_lit: Vec<f64> = ls.iter().zip(cs.iter()).map(|(&l, &c)| if !any_lit_chroma || l > 0.25 { c * c * c } else { 0.0 }).collect();
     let (hp, top) = peak(&hs, &w_lit, None);
     let (mut hs2, second) = peak(&hs, &w_lit, Some(hp));
     if second < 0.25 * top {
@@ -465,11 +480,7 @@ pub fn hues(img: &RgbImage) -> (f64, f64, f64, f64) {
     let w_dark: Vec<f64> = ls.iter().zip(cs.iter()).map(|(&l, &c)| if l < 0.4 { c } else { 0.0 }).collect();
     let dark_sum: f64 = w_dark.iter().sum();
     let hb = if dark_sum > 0.0 { peak(&hs, &w_dark, None).0 } else { hp };
-    let mut lit_c: Vec<f64> = ls
-        .iter()
-        .zip(cs.iter())
-        .filter_map(|(&l, &c)| (!any_lit_chroma || l > 0.25).then_some(c))
-        .collect();
+    let mut lit_c: Vec<f64> = ls.iter().zip(cs.iter()).filter_map(|(&l, &c)| (!any_lit_chroma || l > 0.25).then_some(c)).collect();
     let vivid = (percentile_linear(&mut lit_c, 90.0) / 0.10).clamp(0.05, 1.0);
     (hp, hs2, hb, vivid)
 }
@@ -550,10 +561,7 @@ pub fn backdrop(img: &RgbImage, pal_colors: &[String], strength: f64, size: (u32
         let k = fill + fit * (whole - fill);
         (((img.width() as f64 * k).round_ties_even() as u32).max(1), ((img.height() as f64 * k).round_ties_even() as u32).max(1))
     } else {
-        (
-            size.0.max((img.width() as f64 * fill).round_ties_even() as u32),
-            size.1.max((img.height() as f64 * fill).round_ties_even() as u32),
-        )
+        (size.0.max((img.width() as f64 * fill).round_ties_even() as u32), size.1.max((img.height() as f64 * fill).round_ties_even() as u32))
     };
     let resized = imageops::resize(img, rw, rh, FilterType::Lanczos3);
     let cw = resized.width().min(size.0);
@@ -608,11 +616,7 @@ pub fn backdrop(img: &RgbImage, pal_colors: &[String], strength: f64, size: (u32
         for x in 0..cw {
             let m = ey[y as usize] * ex[x as usize];
             let p = graded.get_pixel(x, y);
-            out.put_pixel(
-                px0 + x,
-                py0 + y,
-                Rgb([(p[0] as f32 * m + 0.5) as u8, (p[1] as f32 * m + 0.5) as u8, (p[2] as f32 * m + 0.5) as u8]),
-            );
+            out.put_pixel(px0 + x, py0 + y, Rgb([(p[0] as f32 * m + 0.5) as u8, (p[1] as f32 * m + 0.5) as u8, (p[2] as f32 * m + 0.5) as u8]));
         }
     }
     out
@@ -639,10 +643,13 @@ pub fn stacked_bars(mark: &RgbImage) -> bool {
                 troughs.push(i);
             }
         }
-        let good = troughs.windows(2).filter(|w| {
-            let d = w[1] - w[0];
-            (5..=11).contains(&d)
-        }).count();
+        let good = troughs
+            .windows(2)
+            .filter(|w| {
+                let d = w[1] - w[0];
+                (5..=11).contains(&d)
+            })
+            .count();
         if good < 5 {
             return false;
         }
@@ -704,16 +711,11 @@ pub fn tuning(root: &Path, given: Option<&Value>) -> Result<Option<Value>, Strin
     let Some(obj) = val.as_object() else {
         return Err("a song's colors must be a table".to_string());
     };
-    let allowed: HashSet<&str> = ["from", "hue", "vivid", "stops", "badge", "equalizer", "react", "fit", "vignette", "brightness"]
-        .into_iter()
-        .collect();
+    let allowed: HashSet<&str> = ["from", "hue", "vivid", "stops", "badge", "equalizer", "react", "fit", "vignette", "brightness"].into_iter().collect();
     let mut unknown: Vec<&str> = obj.keys().filter(|k| !allowed.contains(k.as_str())).map(String::as_str).collect();
     if !unknown.is_empty() {
         unknown.sort_unstable();
-        return Err(format!(
-            "a song's colors have no '{}': from, hue, vivid, stops, badge, equalizer, react, fit, vignette or brightness",
-            unknown[0]
-        ));
+        return Err(format!("a song's colors have no '{}': from, hue, vivid, stops, badge, equalizer, react, fit, vignette or brightness", unknown[0]));
     }
     let mut out = Map::new();
     if let Some(src_v) = obj.get("from")
@@ -730,7 +732,9 @@ pub fn tuning(root: &Path, given: Option<&Value>) -> Result<Option<Value>, Strin
         }
         out.insert("from".to_string(), Value::String(src.to_string()));
     }
-    for (key, lo, hi, same) in [("hue", -180.0, 180.0, 0.0), ("vivid", 0.0, 2.0, 1.0), ("fit", 0.0, 1.0, 0.0), ("vignette", 0.0, 2.0, 1.0), ("brightness", 0.0, 2.0, 1.0)] {
+    for (key, lo, hi, same) in
+        [("hue", -180.0, 180.0, 0.0), ("vivid", 0.0, 2.0, 1.0), ("fit", 0.0, 1.0, 0.0), ("vignette", 0.0, 2.0, 1.0), ("brightness", 0.0, 2.0, 1.0)]
+    {
         if let Some(v) = obj.get(key) {
             let num = v.as_f64().ok_or_else(|| format!("\"{key}\" must be a number from {lo} to {hi}"))?;
             if !(lo..=hi).contains(&num) {
@@ -909,6 +913,16 @@ mod tests {
 
     fn repo_root() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+    }
+
+    #[test]
+    fn bicubic_matches_pillow_on_sharp_edges() {
+        let image = RgbImage::from_fn(7, 7, |x, y| {
+            let i = 7 * y + x;
+            Rgb([(i * 71) as u8, (i * 39) as u8, if i % 3 == 0 { 255 } else { 0 }])
+        });
+        let expected = [108, 40, 81, 136, 131, 85, 109, 205, 91, 110, 79, 85, 155, 175, 85, 118, 129, 85, 164, 122, 91, 132, 176, 85, 84, 60, 81];
+        assert_eq!(resize_bicubic(&image, 3).as_raw(), &expected);
     }
 
     #[test]

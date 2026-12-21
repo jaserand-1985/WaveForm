@@ -2,12 +2,11 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::io::{self, Cursor, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use image::codecs::jpeg::JpegEncoder;
-use image::imageops::{self, FilterType};
+use jpeg_encoder::{ChromaSubsamplingMethod, ColorType, Encoder, SamplingFactor};
 use rayon::prelude::*;
 use serde_json::{Map, Value, json};
 
@@ -80,16 +79,11 @@ const SETTINGS_RULES: &[(&[&str], SettingRule)] = &[
 ];
 
 fn lookup_rule(path: &[String]) -> Option<SettingRule> {
-    SETTINGS_RULES
-        .iter()
-        .find(|(p, _)| p.len() == path.len() && p.iter().zip(path.iter()).all(|(a, b)| *a == b.as_str()))
-        .map(|(_, r)| *r)
+    SETTINGS_RULES.iter().find(|(p, _)| p.len() == path.len() && p.iter().zip(path.iter()).all(|(a, b)| *a == b.as_str())).map(|(_, r)| *r)
 }
 
 fn is_rule_prefix(path: &[String]) -> bool {
-    SETTINGS_RULES
-        .iter()
-        .any(|(p, _)| p.len() > path.len() && p[..path.len()].iter().zip(path.iter()).all(|(a, b)| *a == b.as_str()))
+    SETTINGS_RULES.iter().any(|(p, _)| p.len() > path.len() && p[..path.len()].iter().zip(path.iter()).all(|(a, b)| *a == b.as_str()))
 }
 
 fn insert_nested(root: &mut Map<String, Value>, path: &[String], val: Value) {
@@ -114,9 +108,7 @@ pub fn clean(given: &Value) -> Result<Value, String> {
             if let Some(rule) = lookup_rule(path) {
                 let dotted = path.join(".");
                 let checked = match rule {
-                    SettingRule::Str => {
-                        v.as_str().map(|s| Value::String(s.to_string())).ok_or_else(|| format!("\"{dotted}\" must be text"))?
-                    }
+                    SettingRule::Str => v.as_str().map(|s| Value::String(s.to_string())).ok_or_else(|| format!("\"{dotted}\" must be text"))?,
                     SettingRule::StrEnum(allowed) => {
                         let s = v.as_str().ok_or_else(|| format!("\"{dotted}\" must be text"))?;
                         if !allowed.contains(&s) {
@@ -124,9 +116,7 @@ pub fn clean(given: &Value) -> Result<Value, String> {
                         }
                         Value::String(s.to_string())
                     }
-                    SettingRule::Bool => {
-                        v.as_bool().map(Value::Bool).ok_or_else(|| format!("\"{dotted}\" must be true or false"))?
-                    }
+                    SettingRule::Bool => v.as_bool().map(Value::Bool).ok_or_else(|| format!("\"{dotted}\" must be true or false"))?,
                     SettingRule::FloatRange(lo, hi) => {
                         let num = v.as_f64().ok_or_else(|| format!("\"{dotted}\" must be a number"))?;
                         if !(lo..=hi).contains(&num) {
@@ -244,17 +234,21 @@ fn read_user(root: &Path) -> Result<Map<String, Value>, String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Map::new()),
         Err(e) => return Err(e.to_string()),
     };
-    let parsed: Result<Value, String> = (|| {
+    // A failure reading config.toml says nothing about the user's settings.
+    let mut base = config::load(None, root, false)?;
+    let parsed: Result<Map<String, Value>, String> = (|| {
         let val: Value = serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)).map_err(|e| e.to_string())?;
-        let mut base = config::load(None, root, false)?;
         config::merge(&mut base, &val)?;
-        val.as_object().cloned().ok_or_else(|| "user.json must be a table".to_string())
+        match val {
+            Value::Object(obj) => Ok(obj),
+            _ => Err("user.json must be a table".to_string()),
+        }
     })();
     match parsed {
         Ok(obj) => Ok(obj),
         Err(_) => {
             let backup = path.with_file_name(format!("user.damaged-{}.json", utc_stamp_compact()));
-            let _ = fs::rename(&path, &backup);
+            fs::rename(&path, &backup).map_err(|e| format!("Could not back up {}: {e}", path.display()))?;
             Ok(Map::new())
         }
     }
@@ -293,7 +287,10 @@ fn preflight(root: &Path, cfg: &Value, songs_dir: Option<&Path>, quality: &str, 
         Some(dir) => {
             let out_raw = cfg.get("output_dir").and_then(Value::as_str).unwrap_or("output");
             if config::inside(&config::resolve_output_dir(root, out_raw), dir) {
-                bad.push("The videos folder is the songs folder or inside it, and the songs folder is only read. Choose another videos folder (output_dir).".to_string());
+                bad.push(
+                    "The videos folder is the songs folder or inside it, and the songs folder is only read. Choose another videos folder (output_dir)."
+                        .to_string(),
+                );
             }
         }
     }
@@ -362,10 +359,7 @@ where
     F: Fn(&Path) -> T + Send + Sync,
 {
     let path = root.join(".cache").join(name);
-    let old: HashMap<String, T> = fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
+    let old: HashMap<String, T> = fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let keys: Vec<(PathBuf, String)> = songs
         .iter()
         .map(|s| {
@@ -458,11 +452,7 @@ fn kept_list(song: &Path, cfg: &Value) -> Option<Vec<Value>> {
     if kept.is_empty() {
         return None;
     }
-    Some(
-        kept.into_iter()
-            .map(|(q, (tick, end, nxt))| json!({ "t": q as f64 / 1000.0, "tick": tick, "end": end, "next": nxt }))
-            .collect(),
-    )
+    Some(kept.into_iter().map(|(q, (tick, end, nxt))| json!({ "t": q as f64 / 1000.0, "tick": tick, "end": end, "next": nxt })).collect())
 }
 
 #[cfg(windows)]
@@ -539,11 +529,8 @@ pub fn cmd_info(root: &Path) -> Result<i32, String> {
     } else {
         HashMap::new()
     };
-    let tagged: HashMap<PathBuf, bool> = if !songs.is_empty() && have_ffprobe {
-        per_song_cache(root, "lyric_tags.json", &songs, |s| lyrics::tag_text(s).is_some())
-    } else {
-        HashMap::new()
-    };
+    let tagged: HashMap<PathBuf, bool> =
+        if !songs.is_empty() && have_ffprobe { per_song_cache(root, "lyric_tags.json", &songs, |s| lyrics::tag_text(s).is_some()) } else { HashMap::new() };
     let quality = cfg.get("video").and_then(|v| v.get("quality")).and_then(Value::as_str).unwrap_or("high");
     let mut problems = preflight(root, &cfg, songs_dir.as_deref(), quality, has_added(&songs, songs_dir.as_deref()));
     if problems.is_empty()
@@ -566,11 +553,7 @@ pub fn cmd_info(root: &Path) -> Result<i32, String> {
         .into_iter()
         .filter_map(|vid| {
             let m = man.get(&vid)?;
-            let roles: Vec<&str> = m
-                .get("roles")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_str).collect())
-                .unwrap_or_default();
+            let roles: Vec<&str> = m.get("roles").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
             let kind = if vid == default {
                 "default"
             } else if roles.contains(&"optin") {
@@ -601,11 +584,7 @@ pub fn cmd_info(root: &Path) -> Result<i32, String> {
         ka.cmp(&kb).then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
     });
 
-    let lyrics_off: HashSet<&str> = cfg
-        .get("lyrics_off")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
+    let lyrics_off: HashSet<&str> = cfg.get("lyrics_off").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     let mut rows = Vec::with_capacity(songs.len());
     for s in &songs {
         let title = config::stem_str(s);
@@ -620,11 +599,7 @@ pub fn cmd_info(root: &Path) -> Result<i32, String> {
             })
         });
         let lrc = lyrics::path_for(root, &title);
-        let stamp: i128 = if lrc.is_file() {
-            config::stat_key(&lrc).map(|(_, _, ns)| ns).unwrap_or(0)
-        } else {
-            0
-        };
+        let stamp: i128 = if lrc.is_file() { config::stat_key(&lrc).map(|(_, _, ns)| ns).unwrap_or(0) } else { 0 };
         let mut checks_count = 0usize;
         let mut unmarked = false;
         if stamp != 0
@@ -767,11 +742,14 @@ pub fn cmd_covers(root: &Path, req: &Value) -> Result<i32, String> {
         if !cached {
             let loaded = cover::load(root, s).ok()?;
             let sq = cover::square(&loaded);
-            let small = imageops::resize(&sq, size, size, FilterType::CatmullRom);
-            let mut buf = Cursor::new(Vec::new());
-            let mut enc = JpegEncoder::new_with_quality(&mut buf, 88);
-            enc.encode_image(&small).ok()?;
-            config::write_atomic(&out, buf.get_ref()).ok()?;
+            let small = cover::resize_bicubic(&sq, size);
+            // Pillow's quality-88 JPEGs use 4:2:0 chroma sampling, visible on the saturated badge edges.
+            let mut buf = Vec::new();
+            let mut enc = Encoder::new(&mut buf, 88);
+            enc.set_sampling_factor(SamplingFactor::R_4_2_0);
+            enc.set_chroma_subsampling_method(ChromaSubsamplingMethod::Average);
+            enc.encode(small.as_raw(), size as u16, size as u16, ColorType::Rgb).ok()?;
+            config::write_atomic(&out, &buf).ok()?;
             config::write_atomic(&key, stamp.as_bytes()).ok()?;
         }
         Some(out.to_string_lossy().into_owned())
@@ -796,10 +774,7 @@ fn find_song_path(root: &Path, title: &str) -> Result<PathBuf, String> {
     let cfg = config::load(None, root, true)?;
     let (_, _, songs, _) = config::world(root, &cfg);
     let target = title.to_lowercase();
-    songs
-        .into_iter()
-        .find(|s| config::stem_str(s).to_lowercase() == target)
-        .ok_or_else(|| format!("no song called \"{title}\""))
+    songs.into_iter().find(|s| config::stem_str(s).to_lowercase() == target).ok_or_else(|| format!("no song called \"{title}\""))
 }
 
 pub fn cmd_audio(root: &Path, req: &Value) -> Result<i32, String> {
@@ -857,7 +832,7 @@ pub fn cmd_colors(root: &Path, req: &Value) -> Result<i32, String> {
 pub fn cmd_encoders() -> i32 {
     let gpu = encode::gpu_encoder().map(|g| json!({ "maker": g.maker, "codec": g.codec }));
     say(&json!({ "gpu": gpu }));
-    Ok(0)
+    0
 }
 
 /// Dispatch one CLI command using the JSON-lines API contract.
@@ -870,13 +845,10 @@ pub fn dispatch(root: &Path, cmd: &str, req: &Value) -> i32 {
         "colors" => cmd_colors(root, req),
         "encoders" => Ok(cmd_encoders()),
         "checks" => return cmd_checks(root),
-        "timeline" | "drops" | "still" | "stills" | "render" | "lyrics" | "speech" => {
-            Err(format!("command '{cmd}' is not yet ported to Rust"))
+        "timeline" | "drops" | "still" | "stills" | "render" | "lyrics" | "speech" => Err(format!("command '{cmd}' is not yet ported to Rust")),
+        _ => {
+            Err("say what to do: info, render, still, stills, covers, settings, timeline, drops, audio, lyrics, speech, colors, encoders or checks".to_string())
         }
-        _ => Err(
-            "say what to do: info, render, still, stills, covers, settings, timeline, drops, audio, lyrics, speech, colors, encoders or checks"
-                .to_string(),
-        ),
     };
     match res {
         Ok(code) => code,

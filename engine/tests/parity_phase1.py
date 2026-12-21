@@ -15,6 +15,7 @@ from PIL import Image
 REPO = Path(__file__).resolve().parents[2]
 PY = REPO / ".venv" / "Scripts" / "python.exe"
 RS_BIN = REPO / "engine" / "target" / "debug" / "waveform-engine.exe"
+FIXED_NS = 1_750_000_000_123_456_700
 
 sys.path.insert(0, str(REPO))
 from stviz import analyze as A  # noqa: E402
@@ -56,8 +57,19 @@ def make_copy(base: Path, name: str, wav_bytes: bytes, cover_png: Path) -> Path:
     )
     assert r.returncode == 0, f"ffmpeg failed making synthetic mp4: {r.stderr}"
     toml_text = (root / "config.toml").read_text(encoding="utf-8")
-    toml_text = re.sub(r"^songs_dir\s*=.*$", lambda _: f"songs_dir = '{songs}'", toml_text, count=1, flags=re.M)
+    folder = json.dumps(str(songs), ensure_ascii=False)
+    toml_text, count = re.subn(r"^songs_dir\s*=.*$", lambda _: f"songs_dir = {folder}", toml_text, count=1, flags=re.M)
+    if count != 1:
+        raise RuntimeError("Could not point the test configuration at the synthetic songs")
     (root / "config.toml").write_text(toml_text, encoding="utf-8")
+    lrc = root / "lyrics" / "Parity Wav.lrc"
+    lrc.parent.mkdir()
+    lrc.write_text(
+        "[re:WaveForm, timed automatically (3)]\n[check:1 unheard,2 moved]\n[out:2]\n"
+        "[00:01.00]Line one\n[00:02.00]Line two\n",
+        encoding="utf-8",
+    )
+    os.utime(lrc, ns=(FIXED_NS, FIXED_NS))
     return root
 
 
@@ -77,7 +89,7 @@ def run_py(root: Path, cmd: str, req=None):
 def run_rs(root: Path, cmd: str, req=None):
     r = subprocess.run(
         [str(RS_BIN), "--root", str(root), cmd],
-        input=None if req is None else json.dumps(req).encode("utf-8"),
+        input=json.dumps({} if req is None else req).encode("utf-8"),
         capture_output=True,
         cwd=str(root),
     )
@@ -147,9 +159,22 @@ def main() -> None:
                 assert sp[key] == sr[key], f"song[{sp['title']}][{key}] mismatch: PY={sp[key]} RS={sr[key]}"
             assert abs(sp["seconds"] - sr["seconds"]) <= 0.02, (sp["seconds"], sr["seconds"])
         assert ir["free_bytes"] > 0
+        timed = next(song for song in ir["songs"] if song["title"] == "Parity Wav")
+        assert timed["lyrics_stamp"] == FIXED_NS and timed["lyrics_checks"] == 1, timed
         print(f"info OK ({len(ir['visuals'])} visuals, {len(ir['songs'])} songs)")
 
         # 3. settings
+        per_song = {
+            "drops": {"Parity Wav": [2.5]},
+            "found_drops": {"Parity Wav": []},
+            "lyrics_off": ["Parity Wav"],
+            "lyrics_styles": {"Parity Wav": "rise"},
+            "lyrics_no_parens": ["Parity Wav"],
+            "colors": {"Parity Wav": {"hue": 20.0}},
+        }
+        for root in (py_root, rs_root):
+            (root / "user.json").write_text(json.dumps(per_song), encoding="utf-8")
+        previous = per_song
         for req, expect_code in [
             ({"react": {"camera": 0.5}}, 0),
             ({"video": {"encoder": "gpu"}}, 0),
@@ -169,6 +194,13 @@ def main() -> None:
                 assert fixture_settings(op[0]["settings"], py_root) == fixture_settings(or_[0]["settings"], rs_root), (req, op[0], or_[0])
             else:
                 assert op[0]["event"] == or_[0]["event"] == "error", (req, op, or_)
+            saved = [json.loads((root / "user.json").read_text(encoding="utf-8")) for root in (py_root, rs_root)]
+            assert saved[0] == saved[1], saved
+            assert all(saved[1].get(k) == v for k, v in per_song.items()), saved
+            if expect_code:
+                assert saved[1] == previous, saved
+            previous = saved[1]
+        assert previous == per_song
         print("settings OK")
 
         # 4. covers (cold + cached)
@@ -181,10 +213,18 @@ def main() -> None:
             assert len(op) == len(or_) == 3
             assert [x.get("title") for x in op[:-1]] == [x.get("title") for x in or_[:-1]]
             assert op[-1] == or_[-1] == {"event": "end", "count": 2}
-            for item in or_[:-1]:
-                p = Path(item["path"])
-                assert p.is_file() and Image.open(p).size == (160, 160)
-                assert p.with_suffix(".key").is_file()
+            for py_item, rs_item in zip(op[:-1], or_[:-1], strict=True):
+                p = Path(rs_item["path"])
+                with Image.open(py_item["path"]) as reference, Image.open(p) as actual:
+                    assert reference.size == actual.size == (160, 160)
+                    delta = np.abs(np.asarray(reference, dtype=np.int16) - np.asarray(actual, dtype=np.int16))
+                    print(f"{p.stem} RGB error: mean={delta.mean():.3f}, max={delta.max()}")
+                    assert delta.mean() < 0.25 and delta.max() <= 2, "cover differs from Python"
+                for path in (p, p.with_suffix(".key")):
+                    if pass_name == "cold":
+                        os.utime(path, ns=(FIXED_NS, FIXED_NS))
+                    else:
+                        assert path.stat().st_mtime_ns == FIXED_NS, f"cache miss: {path.name}"
         print("covers OK (cold + cached)")
 
         # 5. audio
@@ -193,7 +233,12 @@ def main() -> None:
         cp, op, ep = run_py(py_root, "audio", {"song": "Parity Wav", "start": 1.0, "seconds": 3.5, "out": str(py_wav)})
         cr, or_, er = run_rs(rs_root, "audio", {"song": "Parity Wav", "start": 1.0, "seconds": 3.5, "out": str(rs_wav)})
         assert cp == cr == 0, (cp, ep, cr, er)
+        for response, path in ((op, py_wav), (or_, rs_wav)):
+            assert response == [{"path": str(path), "start": 1.0, "seconds": 3.5}], response
         assert probe_wav(py_wav) == probe_wav(rs_wav), (probe_wav(py_wav), probe_wav(rs_wav))
+        with wave.open(str(py_wav)) as reference, wave.open(str(rs_wav)) as actual:
+            assert reference.getparams() == actual.getparams()
+            assert reference.readframes(reference.getnframes()) == actual.readframes(actual.getnframes())
         print(f"audio OK {probe_wav(rs_wav)}")
 
         # 6. colors (get on cover mp4, set valid, set invalid, clear)
@@ -230,6 +275,17 @@ def main() -> None:
         cr, or_, er = run_rs(rs_root, "encoders")
         assert cp == cr == 0 and op[0] == or_[0], (op, or_, ep, er)
         print(f"encoders OK {or_[0]}")
+
+        # A reset must preserve the damaged file in a backup.
+        for root, run in ((py_root, run_py), (rs_root, run_rs)):
+            user = root / "user.json"
+            user.write_bytes(b'{"broken":')
+            rc, reply, err = run(root, "settings", {})
+            assert rc == 0, (reply, err)
+            backups = list(root.glob("user.damaged-*.json"))
+            assert len(backups) == 1 and backups[0].read_bytes() == b'{"broken":'
+            assert json.loads(user.read_text(encoding="utf-8")) == {}
+        print("damaged settings recovery OK")
 
     print("PHASE 1 PARITY PASSED")
 

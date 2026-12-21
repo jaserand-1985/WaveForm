@@ -11,15 +11,7 @@ use serde_json::{Map, Value};
 pub const ROLES: [&str; 7] = ["main", "drop", "pick", "test", "optin", "legacy", "circle"];
 pub const DISC: [f64; 3] = [0.0, 0.0, 0.36];
 pub const RINGS: [&str; 5] = ["bars", "wave", "dots", "scope", "spikes"];
-pub const RING_FX_DEFAULTS: [(&str, f64); 7] = [
-    ("shade", 0.6),
-    ("rays", 1.0),
-    ("dust", 1.0),
-    ("shock", 1.0),
-    ("rim", 1.0),
-    ("reach", 1.0),
-    ("pulse", 1.0),
-];
+pub const RING_FX_DEFAULTS: [(&str, f64); 7] = [("shade", 0.6), ("rays", 1.0), ("dust", 1.0), ("shock", 1.0), ("rim", 1.0), ("reach", 1.0), ("pulse", 1.0)];
 
 /// Read `palettes.json` preserving stop order: `{name: ["#rrggbb" x 5]}`.
 pub fn palette_hex(root: &Path) -> Result<Map<String, Value>, String> {
@@ -65,8 +57,10 @@ pub fn scene_meta(root: &Path, scene_id: &str) -> Result<Value, String> {
     Ok(Value::Object(map))
 }
 
+pub type DiscSpec = ([f64; 3], Vec<String>, HashMap<String, f64>);
+
 /// Validate and resolve `(disc, rings, fx)` for a scene meta (`gl.disc_spec`).
-pub fn disc_spec(root: &Path, meta: &Value) -> Result<([f64; 3], Vec<String>, HashMap<String, f64>), String> {
+pub fn disc_spec(root: &Path, meta: &Value) -> Result<DiscSpec, String> {
     let sid = meta.get("id").and_then(Value::as_str).unwrap_or("?");
     let disc = match meta.get("disc") {
         None => DISC,
@@ -94,11 +88,7 @@ pub fn disc_spec(root: &Path, meta: &Value) -> Result<([f64; 3], Vec<String>, Ha
         }
     };
     let scenes_dir = root.join("shaders").join("scenes");
-    let missing: Vec<&str> = rings
-        .iter()
-        .filter(|r| !scenes_dir.join(format!("circle_{r}.glsl")).is_file())
-        .map(String::as_str)
-        .collect();
+    let missing: Vec<&str> = rings.iter().filter(|r| !scenes_dir.join(format!("circle_{r}.glsl")).is_file()).map(String::as_str).collect();
     if rings.is_empty() || !missing.is_empty() {
         let what = if missing.is_empty() { "empty list".to_string() } else { format!("{missing:?}") };
         return Err(format!("{sid}: meta 'rings' names ring styles that do not exist: {what}"));
@@ -136,10 +126,7 @@ pub fn checked_scene(root: &Path, stem: &str, pals: &Map<String, Value>) -> (Opt
         Some(o) => o,
         None => return (None, vec![format!("{stem}: meta must be an object")]),
     };
-    let missing: Vec<&str> = ["title", "family", "roles", "energy", "demo_palette"]
-        .into_iter()
-        .filter(|k| !obj.contains_key(*k))
-        .collect();
+    let missing: Vec<&str> = ["title", "family", "roles", "energy", "demo_palette"].into_iter().filter(|k| !obj.contains_key(*k)).collect();
     if !missing.is_empty() {
         return (Some(meta), vec![format!("{stem}: meta lacks {}", missing.join(", "))]);
     }
@@ -179,10 +166,7 @@ pub fn checked_scene(root: &Path, stem: &str, pals: &Map<String, Value>) -> (Opt
         }
     }
     if let Some(mood) = obj.get("mood") {
-        let ok = mood
-            .as_array()
-            .map(|a| a.len() == 2 && a.iter().all(|x| x.as_f64().map(|v| (0.0..=1.0).contains(&v)).unwrap_or(false)))
-            .unwrap_or(false);
+        let ok = mood.as_array().map(|a| a.len() == 2 && a.iter().all(|x| x.as_f64().map(|v| (0.0..=1.0).contains(&v)).unwrap_or(false))).unwrap_or(false);
         if !ok {
             bad.push(format!("{stem}: mood must be [energy, brightness], each 0..1, not {mood}"));
         }

@@ -52,12 +52,7 @@ pub fn visuals(man: &BTreeMap<String, Value>) -> Vec<String> {
 /// Retired visuals kept for explicit selection (`legacy`).
 pub fn legacy(man: &BTreeMap<String, Value>) -> Vec<String> {
     man.iter()
-        .filter(|(_, m)| {
-            m.get("roles")
-                .and_then(Value::as_array)
-                .map(|roles| roles.iter().any(|r| r.as_str() == Some("legacy")))
-                .unwrap_or(false)
-        })
+        .filter(|(_, m)| m.get("roles").and_then(Value::as_array).map(|roles| roles.iter().any(|r| r.as_str() == Some("legacy"))).unwrap_or(false))
         .map(|(k, _)| k.clone())
         .collect()
 }
@@ -109,11 +104,8 @@ fn draw<R: Rng + ?Sized>(key: &str, candidates: &[String], state: &mut Value, rn
     if candidates.is_empty() {
         return Err(format!("nothing to choose from: check the [look] {key} list in config.toml"));
     }
-    let existing: Vec<String> = state
-        .get(key)
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
-        .unwrap_or_default();
+    let existing: Vec<String> =
+        state.get(key).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
     let mut bag: Vec<String> = existing.iter().filter(|k| candidates.contains(k)).cloned().collect();
     if bag.is_empty() {
         bag = candidates.to_vec();
@@ -137,9 +129,7 @@ fn fresh(k: &str, recent: &[String]) -> f64 {
 }
 
 fn string_vec(val: Option<&Value>) -> Vec<String> {
-    val.and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
-        .unwrap_or_default()
+    val.and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
 }
 
 fn fit_scene<R: Rng + ?Sized>(ids: &[String], man: &BTreeMap<String, Value>, mood: [f64; 2], state: &Value, rng: &mut R) -> String {
@@ -185,9 +175,7 @@ pub fn pick_circle<R: Rng + ?Sized>(
             .collect(),
         None => vec!["circle_none".to_string()],
     };
-    let own = main
-        .and_then(|m| cfg.get("look")?.get("rings")?.get(m)?.as_str())
-        .map(|r| format!("circle_{r}"));
+    let own = main.and_then(|m| cfg.get("look")?.get("rings")?.get(m)?.as_str()).map(|r| format!("circle_{r}"));
     let pick = if ids.len() == 1 {
         ids[0].clone()
     } else if let Some(own_id) = own
@@ -264,24 +252,29 @@ fn pin_for(title: &str, cfg: &Value, man: &BTreeMap<String, Value>) -> Result<Op
     Ok(Some(pin.to_string()))
 }
 
+/// Song properties shared by fresh choices and saved-look re-renders.
+#[derive(Clone, Copy)]
+pub struct Song<'a> {
+    pub title: &'a str,
+    pub has_drops: bool,
+    pub mood: Option<[f64; 2]>,
+}
+
 pub fn choose<R: Rng + ?Sized>(
     root: &Path,
-    title: &str,
-    has_drops: bool,
+    song: Song<'_>,
     cfg: &Value,
     man: &BTreeMap<String, Value>,
     state: &mut Value,
     rng: &mut R,
-    mood: Option<[f64; 2]>,
     want: Option<&str>,
 ) -> Result<Look, String> {
+    let Song { title, has_drops, mood } = song;
     let only = string_vec(cfg.get("look").and_then(|l| l.get("scenes")));
     let allowed = |k: &str| only.is_empty() || only.iter().any(|s| s == k);
     let mains: Vec<String> = man
         .iter()
-        .filter(|(k, m)| {
-            m.get("roles").and_then(Value::as_array).map(|r| r.iter().any(|x| x.as_str() == Some("main"))).unwrap_or(false) && allowed(k)
-        })
+        .filter(|(k, m)| m.get("roles").and_then(Value::as_array).map(|r| r.iter().any(|x| x.as_str() == Some("main"))).unwrap_or(false) && allowed(k))
         .map(|(k, _)| k.clone())
         .collect();
     if mains.is_empty() {
@@ -290,12 +283,14 @@ pub fn choose<R: Rng + ?Sized>(
     let recent = string_vec(state.get("recent"));
     let recent3 = if recent.len() > 3 { &recent[recent.len() - 3..] } else { &recent[..] };
     let title_pairing = cfg.get("look").and_then(|l| l.get("title_pairing")).and_then(Value::as_bool).unwrap_or(false);
-    let paired: Vec<String> = if title_pairing {
-        mains.iter().filter(|k| matches_affinity(&man[*k], title) && fresh(k, recent3) == 1.0).cloned().collect()
-    } else {
-        Vec::new()
+    let paired: Vec<String> =
+        if title_pairing { mains.iter().filter(|k| matches_affinity(&man[*k], title) && fresh(k, recent3) == 1.0).cloned().collect() } else { Vec::new() };
+    let requested = match want {
+        Some(id) if man.contains_key(id) => Some(id.to_owned()),
+        Some(id) => return Err(format!("no visual called \"{id}\"")),
+        None => pin_for(title, cfg, man)?,
     };
-    let main = match want.map(str::to_string).or(pin_for(title, cfg, man)?) {
+    let main = match requested {
         Some(m) => m,
         None => match mood {
             None => {
@@ -350,17 +345,15 @@ pub fn choose<R: Rng + ?Sized>(
 pub fn keep<R: Rng + ?Sized>(
     root: &Path,
     look: &Look,
-    title: &str,
-    has_drops: bool,
+    song: Song<'_>,
     cfg: &Value,
     man: &BTreeMap<String, Value>,
     state: &mut Value,
     rng: &mut R,
-    mood: Option<[f64; 2]>,
 ) -> Result<Look, String> {
-    let pin = pin_for(title, cfg, man)?;
+    let pin = pin_for(song.title, cfg, man)?;
     if !visuals(man).contains(&look.main) || pin.as_deref().is_some_and(|p| p != look.main) {
-        return choose(root, title, has_drops, cfg, man, state, rng, mood, None);
+        return choose(root, song, cfg, man, state, rng, None);
     }
     let drop_chance = cfg.get("look").and_then(|l| l.get("drop_scene_chance")).and_then(Value::as_f64).unwrap_or(0.0);
     let drop = look.drop.clone().filter(|d| drop_chance != 0.0 && man.contains_key(d));
@@ -368,7 +361,7 @@ pub fn keep<R: Rng + ?Sized>(
     let rids = ring_ids(root, &look.main, cfg, man);
     let circle = match &look.circle {
         Some(c) if rids.contains(c) => c.clone(),
-        _ => pick_circle(root, cfg, man, state, rng, mood, Some(&look.main))?,
+        _ => pick_circle(root, cfg, man, state, rng, song.mood, Some(&look.main))?,
     };
     Ok(Look { main: look.main.clone(), drop, palette, seed: look.seed, circle: Some(circle), mood: look.mood })
 }
@@ -390,9 +383,7 @@ pub fn remember(root: &Path, look: &Look, title: &str) -> Result<(), String> {
                         path.display()
                     )
                 })?;
-                let obj = parsed
-                    .as_object()
-                    .ok_or_else(|| format!("{} is not a table of looks; it was left as it is.", path.display()))?;
+                let obj = parsed.as_object().ok_or_else(|| format!("{} is not a table of looks; it was left as it is.", path.display()))?;
                 for (k, v) in obj {
                     book.insert(k.clone(), v.clone());
                 }
@@ -444,11 +435,7 @@ fn parse_look_value(d: &Value) -> Option<Look> {
     let palette = obj.get("palette").and_then(Value::as_str).unwrap_or("cover").to_string();
     let seed = obj.get("seed")?.as_f64()?;
     let circle = obj.get("circle").and_then(Value::as_str).map(str::to_string);
-    let mood = obj
-        .get("mood")
-        .and_then(Value::as_array)
-        .filter(|a| a.len() == 2)
-        .and_then(|a| Some([a[0].as_f64()?, a[1].as_f64()?]));
+    let mood = obj.get("mood").and_then(Value::as_array).filter(|a| a.len() == 2).and_then(|a| Some([a[0].as_f64()?, a[1].as_f64()?]));
     Some(Look { main, drop, palette, seed, circle, mood })
 }
 
@@ -473,11 +460,7 @@ pub fn video_name(base: &Path, look: &Look, man: &BTreeMap<String, Value>) -> Re
 }
 
 pub fn load_state(path: &Path) -> Value {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .filter(Value::is_object)
-        .unwrap_or_else(|| Value::Object(Map::new()))
+    fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(Value::is_object).unwrap_or_else(|| Value::Object(Map::new()))
 }
 
 pub fn save_state(path: &Path, state: &Value) -> Result<(), String> {
@@ -518,6 +501,20 @@ mod tests {
     }
 
     #[test]
+    fn explicit_scene_overrides_a_retired_pin() {
+        let root = repo_root();
+        let man = scenes::manifest(&root);
+        let mut cfg = config::load(None, &root, false).unwrap();
+        cfg["look"]["pin"] = serde_json::json!({"Test": "retired_scene"});
+        let song = Song { title: "Test", has_drops: false, mood: None };
+        let mut state = serde_json::json!({});
+        let mut rng = rand::thread_rng();
+        assert!(choose(&root, song, &cfg, &man, &mut state, &mut rng, None).is_err());
+        let chosen = choose(&root, song, &cfg, &man, &mut state, &mut rng, Some("emblem")).unwrap();
+        assert_eq!(chosen.main, "emblem");
+    }
+
+    #[test]
     fn remember_and_recall_roundtrip() {
         let dir = std::env::temp_dir().join(format!("wf-looks-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -533,14 +530,14 @@ mod tests {
         remember(&dir, &lk, "Test Song").unwrap();
         assert_eq!(recall(&dir, "Test Song"), Some(lk));
         fs::write(looks_path(&dir), b"{broken").unwrap();
-        assert!(remember(&dir, &recall(&dir, "Test Song").unwrap_or(Look {
-            main: "emblem".into(),
-            drop: None,
-            palette: "cover".into(),
-            seed: 0.5,
-            circle: None,
-            mood: None,
-        }), "Another").is_err());
+        assert!(
+            remember(
+                &dir,
+                &recall(&dir, "Test Song").unwrap_or(Look { main: "emblem".into(), drop: None, palette: "cover".into(), seed: 0.5, circle: None, mood: None }),
+                "Another"
+            )
+            .is_err()
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

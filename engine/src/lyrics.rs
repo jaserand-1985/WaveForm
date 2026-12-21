@@ -24,10 +24,9 @@ pub const HAND: &str = "WaveForm, timed by hand";
 
 /// CP1252 mapping for bytes `0x80..=0x9F`.
 const CP1252_HIGH: [char; 32] = [
-    '\u{20AC}', '\u{0081}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
-    '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{008D}', '\u{017D}', '\u{008F}',
-    '\u{0090}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
-    '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}', '\u{0153}', '\u{009D}', '\u{017E}', '\u{0178}',
+    '\u{20AC}', '\u{0081}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}', '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}',
+    '\u{008D}', '\u{017D}', '\u{008F}', '\u{0090}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}', '\u{02DC}', '\u{2122}',
+    '\u{0161}', '\u{203A}', '\u{0153}', '\u{009D}', '\u{017E}', '\u{0178}',
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -110,10 +109,7 @@ pub fn decode_text_any(bytes: &[u8]) -> String {
     if let Ok(s) = std::str::from_utf8(bytes) {
         return s.strip_prefix('\u{feff}').unwrap_or(s).to_string();
     }
-    bytes
-        .iter()
-        .map(|&b| if (0x80..=0x9F).contains(&b) { CP1252_HIGH[(b - 0x80) as usize] } else { b as char })
-        .collect()
+    bytes.iter().map(|&b| if (0x80..=0x9F).contains(&b) { CP1252_HIGH[(b - 0x80) as usize] } else { b as char }).collect()
 }
 
 pub fn read_text_any(path: &Path) -> io::Result<String> {
@@ -222,7 +218,8 @@ pub fn outs_of(src: &str) -> HashSet<usize> {
             let inner = &line[5..line.len() - 1];
             for part in inner.split(',') {
                 let p = part.trim();
-                if !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())
+                if !p.is_empty()
+                    && p.chars().all(|c| c.is_ascii_digit())
                     && let Ok(k) = p.parse::<usize>()
                 {
                     out.insert(k);
@@ -392,14 +389,7 @@ pub fn parse_lrc(src: &str, duration: Option<f64>) -> Vec<Lyric> {
         } else {
             (estimate_words(text, lyr_t0, lyr_t1.min(lyr_t0 + sung * 1.1)), false)
         };
-        out.push(Lyric {
-            t0: lyr_t0,
-            t1: lyr_t1,
-            text: text.clone(),
-            words: lyr_words,
-            timed_words,
-            end: end.map(|e| e - offset),
-        });
+        out.push(Lyric { t0: lyr_t0, t1: lyr_t1, text: text.clone(), words: lyr_words, timed_words, end: end.map(|e| e - offset) });
     }
     out
 }
@@ -502,10 +492,7 @@ pub fn style_for(cfg: &Value, title: &str) -> String {
 }
 
 pub fn skip_parens(cfg: &Value, title: &str) -> bool {
-    cfg.get("lyrics_no_parens")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().any(|x| x.as_str() == Some(title)))
-        .unwrap_or(false)
+    cfg.get("lyrics_no_parens").and_then(Value::as_array).map(|a| a.iter().any(|x| x.as_str() == Some(title))).unwrap_or(false)
 }
 
 pub fn wanted(cfg: &Value, title: &str) -> bool {
