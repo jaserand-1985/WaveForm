@@ -531,8 +531,16 @@ vec3 renderMachinedRing(vec3 lp, float r0, float halfW, float tickN, vec3 pA, ve
 // 2026-12-20: "not expressive enough. It has a hard time capturing the beats and vocals. It seems to want to follow the
 // energy/loudness of the song instead. I think it should behave more like the circle bars on the default
 // visualizations"). Only the blades changed: the sparks off their tips still read the smoothed level.
-const float CROWN_GAIN = 0.24;   // a blade's height at full level, past its foot (0.05), in the crown ring's units (radius 0.5)
+// Then, on a draft of One More Day (the owner, 2026-12-21): "still not expressive enough in quiet parts. they are also too
+// muted in parts before drops. the 'floor' needs to be higher". So a higher foot (it was 0.05), more gain where the song
+// is calm (no drums: u_energy under 0.15, gone by 0.75, and none in a drop, which has CROWN_DROP), and no squeeze while
+// a drop builds (the blades shrank to 0.52 of their height as it built). Measured on that song, against before: calm
+// parts 63% taller and moving 55% more from frame to frame, the 20 s before each drop 51% taller and 37% livelier, the
+// drops as they were but for the foot; the tallest calm blade no taller on screen than a drop's.
+const float CROWN_FOOT = 0.09;   // a blade's height at no level, in the crown ring's units (radius 0.5)
+const float CROWN_GAIN = 0.24;   // and how much more at full level
 const float CROWN_DROP = 0.10;   // and how much more in a drop, as the Default looks' bars grow by 0.10 of 0.25
+const float CROWN_CALM = 0.60;   // the gain 1.6 times as much where the song is calm
 float crownLevel(float band){ return pow(spec(band), 1.25); }
 float crownWas(float band){ return pow(max(specAt(band, 0.014), 0.8 * specAt(band, 0.034)), 1.25); }   // a moment ago
 
@@ -540,9 +548,11 @@ float crownWas(float band){ return pow(max(specAt(band, 0.014), 0.8 * specAt(ban
 vec3 renderCrystalCrown(vec3 lp, float r0, vec3 pA, vec3 pB, vec3 pC, float depthShade, float px){
     float r = length(lp.xy);
     float h = r - r0;
-    if (h < -0.025 || h > 0.46) return vec3(0.0);
+    if (h < -0.025 || h > 0.54) return vec3(0.0);                     // the tallest blade: (0.09 + 1.6 x 0.24) x 1.08, and its glint
 
-    float open = release(), build = tension();
+    float open = release();
+    float calm = (1.0 - smoothstep(0.15, 0.75, u_energy)) * (1.0 - open);
+    float gain = CROWN_GAIN * (1.0 + CROWN_CALM * calm) + CROWN_DROP * open;
     float nB = bladeCount();
     float th = atan(lp.y, lp.x);
     float unit = TAU / nB;
@@ -558,7 +568,7 @@ vec3 renderCrystalCrown(vec3 lp, float r0, vec3 pA, vec3 pB, vec3 pC, float dept
         float attack = smoothstep(0.02, 0.24, lv - crownWas(band));                 // rising past where it just stood: a hit
 
         float cadence = 0.80 + 0.28 * (mod(abs(k), 2.0) < 0.5 ? 1.0 : 0.0);
-        float bladeH = (0.050 + (CROWN_GAIN + CROWN_DROP * open) * lv) * (1.0 - 0.48 * build) * cadence;
+        float bladeH = (CROWN_FOOT + gain * lv) * cadence;
 
         vec2 rel = vec2(lp.x * sin(a) - lp.y * cos(a), lp.x * cos(a) + lp.y * sin(a));
         float x = rel.x;

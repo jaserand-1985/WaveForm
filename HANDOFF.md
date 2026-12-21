@@ -21,6 +21,24 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
+## Astrolux's blades, a higher floor (2026-12-21; released in 0.1.0.73)
+
+- The owner, on a draft of One More Day in Astrolux as 0.1.0.72 made it: "the main circle bars are still not expressive
+  enough in quiet parts. they are also too muted in parts before drops. the 'floor' needs to be higher".
+  `renderCrystalCrown`: the foot is `CROWN_FOOT` 0.09 (it was 0.05); the gain is `CROWN_GAIN` 0.24 x (1 + `CROWN_CALM`
+  0.6 x calm) + `CROWN_DROP` 0.10 x release, calm = (1 - smoothstep(0.15, 0.75, u_energy)) x (1 - release); a build no
+  longer squeezes the blades (they were x (1 - 0.48 tension): 0.52 of their height as a drop built). The early-out is
+  0.54 (the tallest blade, (0.09 + 1.6 x 0.24) x 1.08, and its glint). Only the blades changed: their sparks (pool B)
+  and the rings drawing in before a drop are as they were.
+- Measured on One More Day from its analysis, the blades as the shader draws them (the median blade's height on screen,
+  then its mean change a frame x 1000): calm parts 0.123 to 0.201 and 7.3 to 11.2; the 20 s before each drop 0.148 to
+  0.224 and 9.6 to 13.1; builds 0.121 to 0.213; grooves 0.162 to 0.223; drops 0.246 to 0.287, their motion the same
+  (18.4). The tallest calm blade (99.9th percentile) 0.508, a drop's 0.505. Tried and left: a lower exponent on the
+  level (taller, but it moved less), twice the gain in calm parts (calm peaks over a drop's, 0.59).
+- `preview qa` (flash, over, dark, fog, jump, drop/x): One More Day 0.0, 0, 0, 0, 1.6, 1.52; Break The Sky 0.0, 0, 0,
+  0, 1.8, 1.53; Nova Horizon 0.0, 0, 0, 0, 1.4, 1.47. Drafts for the owner (One More Day, Draft quality, seed 0.37):
+  before this change and after it. Waiting for their word.
+
 ## Desktop smoothness, Astrolux's blades, Match colors (2026-12-20; released in 0.1.0.72)
 
 - **The desktop.** The owner: "when using WaveForm for a while, the Windows desktop will become less and less

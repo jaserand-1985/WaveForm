@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0.73
+
+- Astrolux: the crystal blades round the cover stand higher, even when the song is quiet. In its calm parts they reach further with each sound, so voices and quiet instruments show, and they no longer shrink while a drop builds. Drops look as they did, the blades a little taller.
+
 ## 0.1.0.72
 
 - The desktop stays smooth while WaveForm makes videos. The graphics card was handed each frame's work in one piece, and some cards (AMD's among them) let nothing else draw until a piece is done: the desktop waited up to 49 ms at a time, for as long as a render ran. The work now goes over in smaller pieces: the longest wait measured is 5.5 ms, and videos look the same to the bit and take as long to make. WaveForm's engine also runs below normal priority now, so the programs you are using come first; the window itself does not.
