@@ -197,8 +197,11 @@ Everything is saved as you change it.
 
 ## Updates
 
-WaveForm looks for updates by itself. When one is out, a banner says so: **Install now** downloads it, checks its
-signature, closes WaveForm, installs it and opens WaveForm again. Your settings, queue, drops, lyrics and videos stay.
+WaveForm checks for updates automatically. Before offering **Install now**, it verifies the release's signed
+manifest. It then checks the downloaded installer's size and SHA-256 against that manifest before running it.
+Your settings, queue, drops, lyrics and videos stay. No sign-in is required.
+
+[How WaveForm handles authentication, downloads and release credentials](docs/AUTHENTICATION.md)
 
 ## Good to know
 
