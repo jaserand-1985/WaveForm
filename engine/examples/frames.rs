@@ -12,6 +12,9 @@ use std::{
 };
 use waveform_engine::{
     cover::{self, Dress},
+    lyric_track::{self, Style as Singing},
+    lyrics,
+    overlay::{title_alpha, title_card},
     playback::Playback,
     projection::Track,
     render::{Renderer, Shot},
@@ -38,8 +41,29 @@ struct Case {
     /// The title's RGBA, as large as the frame.
     #[serde(default)]
     title: Option<PathBuf>,
+    /// The title card and when it shows, instead of `title` and each frame's `overlay`.
+    #[serde(default)]
+    card: Option<Card>,
+    #[serde(default)]
+    lyrics: Option<Sung>,
     frames: Vec<Ask>,
     out: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct Card {
+    title: String,
+    artist: String,
+    mode: String,
+}
+
+#[derive(Deserialize)]
+struct Sung {
+    /// An LRC file's text.
+    lrc: String,
+    style: String,
+    /// The figure makes room.
+    room: bool,
 }
 
 #[derive(Deserialize)]
@@ -88,10 +112,21 @@ fn main() -> Result<(), String> {
             draw.set_overlay(&RgbaImage::from_raw(w, h, rgba).ok_or("the title's size")?)?;
         }
         let palette = scenes::hex_to_linear(&colors).try_into().map_err(|_| "a look has five colors")?;
+        if let Some(card) = &case.card {
+            draw.set_overlay(&title_card(w, h, &card.title, &card.artist, "")?)?;
+        }
+        if let Some(sung) = &case.lyrics {
+            let world = main.meta.get("disc_art").and_then(Value::as_str) != Some("emblem");
+            let lines = lyrics::parse_lrc(&sung.lrc, Some(show.at(0).duration));
+            draw.set_lyrics(Some(lyric_track::Track::new(lines, Singing::named(&sung.style), &palette, "", world, (w, h))?));
+            draw.layout = if sung.room { lyrics::LAYOUT } else { (0., 1.) };
+        }
         let ready = started.elapsed();
         let mut out = Vec::new();
         for ask in &case.frames {
-            let shot = Shot { palette, seed: case.seed, mix: ask.mix, fade: ask.fade, overlay: ask.overlay };
+            let t = show.at(ask.i).time;
+            let overlay = case.card.as_ref().map_or(ask.overlay, |c| title_alpha(t, &c.mode) * (1. - draw.lyrics_presence(t)));
+            let shot = Shot { palette, seed: case.seed, mix: ask.mix, fade: ask.fade, overlay };
             let rgb = draw.frame(&show, ask.i, &mut main, drop.as_mut(), ring.as_mut(), &shot)?;
             if ask.keep {
                 out.extend(rgb);

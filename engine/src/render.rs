@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::cover::Middle;
 use crate::gpu::{Blend, Context, Format, Program, Target, Texture};
+use crate::lyric_track::{Now, Track};
 use crate::playback::{CLOCKS, HISTORY, Moment, Pace, Playback, SPECTRUM, WAVE};
 use crate::sampling::Stream;
 use crate::scenes;
@@ -170,6 +171,9 @@ pub struct Renderer {
     up: Program,
     composite: Program,
     pub react: React,
+    lyrics: Option<Track>,
+    /// How far the Default looks' figure moves up and how large it stays, to make room for lyrics (`lyrics::LAYOUT`).
+    pub layout: (f64, f64),
     /// The song's own framing (`cover::framing`): how much of the cover shows behind a look, its vignette, its light.
     pub framing: (f64, f64, f64),
 }
@@ -227,6 +231,8 @@ impl Renderer {
             up,
             composite,
             react: React::default(),
+            lyrics: None,
+            layout: (0., 1.),
             framing: (0., 1., 1.),
             context,
         })
@@ -322,6 +328,18 @@ impl Renderer {
         Ok(())
     }
 
+    /// The song's lyrics from here on, over everything else, or none.
+    pub fn set_lyrics(&mut self, track: Option<Track>) {
+        if let Some(mut old) = std::mem::replace(&mut self.lyrics, track) {
+            old.release(&self.context);
+        }
+    }
+
+    /// 0 to 1: how much of the title's place the lyrics take at `t` (`Track::presence`).
+    pub fn lyrics_presence(&self, t: f64) -> f64 {
+        self.lyrics.as_ref().map_or(0., |l| l.presence(t))
+    }
+
     /// Draw video frame `i`: width x height x 3 bytes of RGB, the top row first.
     ///
     /// `drop` is the scene a drop brings in, `shot.mix` how much of it shows. A scene that does not show is not drawn,
@@ -349,7 +367,11 @@ impl Renderer {
         let between = |a: &[f64], b: &[f64], k: usize| lerp(a[k], b[k], mix);
         let fx: [f64; 7] = std::array::from_fn(|k| between(&main.fx, &other.fx, k));
         let [x, y, rest] = [0, 1, 2].map(|k| between(&main.disc, &other.disc, k));
-        let disc = Disc { place: [x, y, show.radius(i, rest, fx[6])], rest, fx };
+        let mut disc = Disc { place: [x, y, show.radius(i, rest, fx[6])], rest, fx };
+        if self.layout != (0., 1.) && main.meta.get("disc_art").and_then(Value::as_str) == Some("emblem") {
+            let ((lift, scale), [x, y, r]) = (self.layout, disc.place);
+            (disc.place, disc.rest) = ([x * scale, y * scale + lift, r * scale], disc.rest * scale);
+        }
 
         // The ring comes first, because a scene may mirror it.
         let ringed = ring.map(|r| self.draw(show, &now, r, shot, &disc, kick_light, None)).transpose()?;
@@ -370,7 +392,9 @@ impl Renderer {
             }
         }
         let shown = [a.or(b), b.or(a)].map(|t| t.expect("the main scene shows unless the drop's does"));
-        self.finish(&now, shown, sides, mix, &post, shot, &disc, kick_light, ringed)
+        let (kick, impact) = (f64::from(now.kick) * f64::from(now.big), f64::from(now.impact));
+        let lyrics = self.lyrics.as_mut().map(|l| l.at(&self.context, now.time, kick, impact)).transpose()?;
+        self.finish(&now, shown, sides, mix, &post, shot, &disc, kick_light, ringed, lyrics.as_ref())
     }
 
     /// Draw a full-screen pass or particles in pieces, each handed over at once (see `shaders::STRIPS`). The pieces keep
@@ -475,6 +499,7 @@ impl Renderer {
         disc: &Disc,
         kick_light: f64,
         ring: Option<Texture>,
+        lyrics: Option<&Now>,
     ) -> Result<Vec<u8>, String> {
         let gpu = &self.context;
         let texel = |w: u32, h: u32| [1. / f64::from(w), 1. / f64::from(h)];
@@ -522,8 +547,8 @@ impl Renderer {
         let React { camera, flash, .. } = self.react;
         let kick = kick_light * kick;
         let hit = flash * impact;
-        gpu.start(&self.composite)
-            .set("u_res", [f64::from(self.size.0), f64::from(self.size.1)])
+        let run = gpu.start(&self.composite);
+        run.set("u_res", [f64::from(self.size.0), f64::from(self.size.1)])
             .set("u_mix", mix)
             .set("u_frame", now.index as f64)
             .set("u_fade", shot.fade)
@@ -547,6 +572,9 @@ impl Renderer {
             .set("u_flash", house::FLASH * post.flash * flash * impact.powi(6))
             .set("u_punch", camera * (post.punch * house::PUNCH * zoom * big + post.punch_impact * house::PUNCH_IMPACT * impact * song))
             .set("u_lyr_on", 0.);
+        if let (Some(track), Some(now)) = (&self.lyrics, lyrics) {
+            track.send(now, gpu, &run, 6, black);
+        }
         gpu.triangles(0..FULL);
         gpu.read(&self.out)
     }

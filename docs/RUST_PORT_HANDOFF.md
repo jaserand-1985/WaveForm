@@ -2,10 +2,10 @@
 
 **Phase 2 analysis is implemented in Rust, and Phase 3 now draws finished video frames.** The library
 computes mood, badge motion, Voltage, rings, camera movement and impacts, and draws every scene with
-bloom and the final pass as Python does. The Rust CLI supports automatic drop detection, the editor
-timeline and manual drop editing. It has no `still`, `stills` or `render` command yet: lyrics, the title
-card and the video pipeline are not ported. The historical 37-song benchmark remains unverified. The
-desktop app still calls Python.
+bloom, the title card, lyrics and the final pass as Python does. The Rust CLI supports automatic drop
+detection, the editor timeline and manual drop editing. It has no `still`, `stills` or `render` command yet:
+the video pipeline is not ported. The historical 37-song benchmark remains unverified. The desktop app still
+calls Python.
 
 ## Start here on the fork
 
@@ -209,10 +209,45 @@ All 44 Rust engine tests, the parity scripts, the UI tests and the Python accept
 
 The engine's debug build now uses `opt-level = 1`. Its checks stay on. Dressing covers was the slowest part of these tests.
 
-**Next:** the title card and lyrics overlay (`stviz/text.py`, `stviz/overlay.py` and the drawing half of
-`stviz/lyrics.py`). `Renderer` takes a finished title through `set_overlay`, but always tells the final pass that
-lyrics are off, and the Default looks do not make room for them (`Engine.layout`). After that come `still`,
-`stills` and `render`, with the flash check.
+### Phase 3 so far: the title card and lyrics
+
+- [`font::Font`](../engine/src/font.rs) is one font file at one size and weight, and does what Pillow does with it: hinted
+  letters at whole pixels, their advances, ascent and descent, and the old `kern` table inside a string.
+  `File::kerning` reads the GPOS pair kerning. A variable font's weight is found by its name.
+- [`text::Face`](../engine/src/text.rs) ports `stviz/text.py`: `layout`, `render` and `fit`, with the same fallback fonts.
+- [`overlay`](../engine/src/overlay.rs) has `title_card` and `title_alpha`. Hand the card to `Renderer::set_overlay`.
+- [`lyric_track::Track`](../engine/src/lyric_track.rs) ports the drawing half of `stviz/lyrics.py`: line pictures, `presence`
+  and the four styles. Give it to `Renderer::set_lyrics`, and set `Renderer::layout` to `lyrics::LAYOUT` when the figure
+  makes room. The renderer applies the layout to Default looks only. The title gives way when the caller multiplies
+  `title_alpha` by `1 - lyrics_presence(t)`, as the frames example does.
+- `pillow::gaussian_blur` now takes grey pictures too.
+
+**How letters are drawn, and why.** Pillow draws with FreeType and hinting, so an unhinted rasterizer gets most advances and
+6 to 29 % of the pixels wrong. [`skrifa`](https://crates.io/crates/skrifa) 0.49, which the desktop app already ships through egui,
+runs the same hinting in Rust, without a C library to build. Its outlines are filled by [`raster.rs`](../engine/src/raster.rs), which
+follows FreeType's smooth rasterizer in whole numbers. Other rasterizers were a level or two off on 2 to 8 % of the pixels. Two more
+differences are put right in `font.rs`: the last bit of a weight's place on its axis, which changes the hinting of
+SemiBold, and the parts of composite letters (é, "), which FreeType 2.14 moves to whole pixels in fonts hinted for ClearType.
+`cosmic-text`, `rustybuzz` and `swash` are not needed. When the engine ships (Phase 5), add skrifa and FreeType to the third-party notices.
+
+[Text parity](../engine/tests/parity_text.py) compares both engines with 13 Windows fonts at 12 sizes from 8 to 216 px. All advances, line
+metrics, 82,134 kerning pairs, 216 fitted texts and the word positions of 96 lyrics lines are equal. At most 0.1 % of a font's
+inked pixels differ, by up to 8 levels of 255, where the two hinters disagree by 1/64 pixel. Lyrics pictures differ
+by up to 4 levels and title cards by up to 2. The limits are 0.2 % and 10 levels.
+
+Frame parity now has 18 lyrics cases: the four styles on Default looks and worlds, with and without room made, on one and two
+rows, over a crossfade, at 1080p, and with more lines than are kept as pictures. Their 249 frames follow a line in, through
+being sung, out, across a pause and past the title card. At most 0.063 % of a frame differs, by 1 or 2 levels. These cases are
+held to 0.1 % of the pixels changed and 0.002 % by over 2 levels. 18 deliberate mistakes, such as a glow blurred 5 % wider or a title
+giving way 0.05 s late, all exceeded that. On `ocean`, which is not among them, the lyrics match and the water's edges differ
+as they do without lyrics. The whole script has 89 cases and 712 frames.
+All 53 Rust engine tests and the ignored one, every parity script, the UI tests and the Python acceptance and API suites passed.
+
+Known difference: Calibri, Cambria, MS Gothic and SimSun carry small bitmap letters. Pillow uses those at their sizes, up to 19 px
+(22 for MS Gothic), and Rust draws the outline. It only shows when one of them is the title font and the letters are that small.
+
+**Next:** the `still`, `stills` and `render` commands (`stviz/preview.py`, `stviz/pipeline.py` and their handlers in `stviz/api.py`), with the
+flash check on every render. The [frames example](../engine/examples/frames.rs) shows how a look, its title and its lyrics are set up.
 
 ### Remaining Phase 2 work
 
@@ -330,6 +365,7 @@ Pop-Location
 .\.venv\Scripts\python.exe engine\tests\parity_timeline.py
 .\.venv\Scripts\python.exe engine\tests\parity_projection.py
 .\.venv\Scripts\python.exe engine\tests\parity_effects.py
+.\.venv\Scripts\python.exe engine\tests\parity_text.py
 .\.venv\Scripts\python.exe engine\tests\parity_cover.py
 .\.venv\Scripts\python.exe engine\tests\parity_shaders.py
 .\.venv\Scripts\python.exe engine\tests\parity_frames.py
@@ -344,7 +380,8 @@ Each command should exit 0. The Phase 1 script runs the debug binary and prints
 automatic finder in each engine and finishes with `TIMELINE PARITY PASSED`.
 The projection test uses the [project example](../engine/examples/project.rs) and finishes
 with `PROJECTION PARITY PASSED`. The effects test uses the `effects` example and finishes
-with `EFFECTS PARITY PASSED`. The cover test uses the `dress` example and finishes with
+with `EFFECTS PARITY PASSED`. The text test uses the `text` example and the fonts of Windows, and finishes with
+`TEXT PARITY PASSED`. The cover test uses the `dress` example and finishes with
 `COVER PARITY PASSED`. The shader test uses the `shaders` example, needs a graphics card with
 OpenGL 3.3, as does the ignored Rust test, and finishes with `SHADER PARITY PASSED`. The frame test uses
 the `frames` example and the graphics card, and finishes with `FRAME PARITY PASSED`. Add `--only voltage`
@@ -365,8 +402,8 @@ for the cases with that in their name, and `--keep <folder>` to save pairs to lo
    - Both `timeline` and `drops` are available in `engine/src/api.rs`.
 3. **Phase 3 — GPU Renderer, Text, Lyrics Overlay & Video Pipeline (`still`, `stills`, `render`)**
    - Port `stviz/gl.py`, `stviz/text.py`, `stviz/overlay.py`, GL parts of `stviz/lyrics.py`, `stviz/preview.py`, `stviz/pipeline.py`.
-   - Crates: `glow` (already used by `ui/`) + headless WGL OpenGL 3.3 Core context (including `WF_PARTICLES` point pass, bloom pyramid, composite); `cosmic-text` or `rustybuzz` + `swash` for variable-font kerning/fallback (replacing manual GPOS parsing in `text.py`).
-   - The context, shader assembly, the OpenGL 3.3 probe in `api::preflight()` and frame drawing are done.
+   - Crates: `glow` (already used by `ui/`) + headless WGL OpenGL 3.3 Core context (including `WF_PARTICLES` point pass, bloom pyramid, composite); `skrifa` for fonts.
+   - The context, shader assembly, the OpenGL 3.3 probe in `api::preflight()`, frame drawing, the title card and lyrics are done.
    - Verify visual parity against Python stills across scenes & palettes, `preview qa` flash limit (≤3 flashes/s over a quarter of the frame), and `tests/acceptance.py` equivalence.
 4. **Phase 4 — Lyric Auto-Timing (`lyrics`, `speech`)**
    - Port `stviz/timing.py` replacing `faster-whisper` / `ctranslate2` with **`whisper.cpp`** (`whisper-rs` or on-demand `whisper-cli.exe` + GGML `large-v3-turbo` model downloaded on demand to `%LOCALAPPDATA%\WaveForm\speech`, SHA-256 verified before use).

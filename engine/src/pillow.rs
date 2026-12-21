@@ -111,50 +111,66 @@ pub fn resize<P: Pixel<Subpixel = u8>>(img: &ImageBuffer<P, Vec<u8>>, width: u32
     ImageBuffer::from_raw(width, height, down).expect("the buffer has the new size")
 }
 
-/// One pass of Pillow's box blur along rows of RGB. The two pixels just outside the box count in part.
-fn box_blur(px: &[u8], width: usize, radius: f32) -> Vec<u8> {
+/// One pass of Pillow's box blur along rows of pixels of `ch` bytes. The two pixels just outside the box count in part.
+fn box_blur(px: &[u8], width: usize, ch: usize, radius: f32) -> Vec<u8> {
     let whole = radius as usize;
     let inner = (16_777_216.0f32 / (radius * 2.0 + 1.0)) as u32;
     let outer = ((1 << 24) - (whole as u32 * 2 + 1) * inner) / 2;
     let mut out = vec![0u8; px.len()];
-    out.par_chunks_mut(width * 3).zip(px.par_chunks(width * 3)).for_each(|(row, src)| {
-        for c in 0..3 {
-            let at = |x: isize| u32::from(src[x.clamp(0, width as isize - 1) as usize * 3 + c]);
+    out.par_chunks_mut(width * ch).zip(px.par_chunks(width * ch)).for_each(|(row, src)| {
+        for c in 0..ch {
+            let at = |x: isize| u32::from(src[x.clamp(0, width as isize - 1) as usize * ch + c]);
             let r = whole as isize;
             let mut sum: u32 = (-r - 1..r).map(at).sum();
             for x in 0..width as isize {
                 sum = sum + at(x + r) - at(x - r - 1);
                 let v = sum * inner + (at(x - r - 1) + at(x + r + 1)) * outer;
-                row[x as usize * 3 + c] = ((v + (1 << 23)) >> 24) as u8;
+                row[x as usize * ch + c] = ((v + (1 << 23)) >> 24) as u8;
             }
         }
     });
     out
 }
 
-fn transposed(px: &[u8], width: usize) -> Vec<u8> {
-    let height = px.len() / 3 / width;
+fn transposed(px: &[u8], width: usize, ch: usize) -> Vec<u8> {
+    let height = px.len() / ch / width;
     let mut out = vec![0u8; px.len()];
-    out.par_chunks_mut(height * 3).enumerate().for_each(|(x, col)| {
-        for (y, p) in col.chunks_mut(3).enumerate() {
-            p.copy_from_slice(&px[(y * width + x) * 3..][..3]);
+    out.par_chunks_mut(height * ch).enumerate().for_each(|(x, col)| {
+        for (y, p) in col.chunks_mut(ch).enumerate() {
+            p.copy_from_slice(&px[(y * width + x) * ch..][..ch]);
         }
     });
     out
 }
 
 /// `ImageFilter.GaussianBlur`: three box blurs along each axis.
-pub fn gaussian_blur(img: &RgbImage, sigma: f32) -> RgbImage {
+pub fn gaussian_blur<P: Pixel<Subpixel = u8>>(img: &ImageBuffer<P, Vec<u8>>, sigma: f32) -> ImageBuffer<P, Vec<u8>> {
+    let ch = P::CHANNEL_COUNT as usize;
     let variance = sigma * sigma / 3.0;
     let length = (12.0 * f64::from(variance) + 1.0).sqrt() as f32;
     let whole = ((f64::from(length) - 1.0) / 2.0).floor() as f32;
     let part = (2.0 * whole + 1.0) * (whole * (whole + 1.0) - 3.0 * variance) / (6.0 * (variance - (whole + 1.0) * (whole + 1.0)));
     let radius = whole + part;
     let (width, height) = (img.width() as usize, img.height() as usize);
-    let three = |px: Vec<u8>, width| (0..3).fold(px, |px, _| box_blur(&px, width, radius));
+    let three = |px: Vec<u8>, width| (0..3).fold(px, |px, _| box_blur(&px, width, ch, radius));
     let across = three(img.as_raw().clone(), width);
-    let down = three(transposed(&across, width), height);
-    RgbImage::from_raw(img.width(), img.height(), transposed(&down, height)).expect("the size is unchanged")
+    let down = three(transposed(&across, width, ch), height);
+    ImageBuffer::from_raw(img.width(), img.height(), transposed(&down, height, ch)).expect("the size is unchanged")
+}
+
+/// `a * b / 255`, rounded.
+pub fn muldiv255(a: u8, b: u8) -> u8 {
+    divided(u32::from(a) * u32::from(b))
+}
+
+fn divided(v: u32) -> u8 {
+    let v = v + 128;
+    (((v >> 8) + v) >> 8) as u8
+}
+
+/// `over` on `under` as far as `mask` lets it through.
+pub fn blend(mask: u8, under: u8, over: u8) -> u8 {
+    divided(u32::from(under) * u32::from(255 - mask) + u32::from(over) * u32::from(mask))
 }
 
 /// `Image.convert("L")`.

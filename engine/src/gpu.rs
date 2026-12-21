@@ -173,6 +173,16 @@ impl Context {
         }
     }
 
+    /// Read a mipmapped texture that is seen smaller one way than the other at up to `most` places along the long side, so
+    /// it stays sharp.
+    pub fn sharpen(&self, texture: Texture, most: f32) {
+        unsafe {
+            let able = self.gl.get_parameter_f32(glow::MAX_TEXTURE_MAX_ANISOTROPY);
+            self.gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            self.gl.tex_parameter_f32(glow::TEXTURE_2D, glow::TEXTURE_MAX_ANISOTROPY, most.min(able).max(1.));
+        }
+    }
+
     /// A cube of RGBA bytes that repeats.
     pub fn cube(&self, side: u32, data: &[u8]) -> Result<Texture, String> {
         assert_eq!(data.len(), 4 * (side as usize).pow(3), "a cube's size");

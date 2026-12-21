@@ -18,7 +18,7 @@ from PIL import Image
 
 from parity_cover import barred_badge, synthetic_cover
 from parity_phase2 import REPO, analyze as A, write_song
-from stviz import cover, gl, mood
+from stviz import cover, gl, lyrics, mood, overlay
 
 EXE = REPO / "engine/target/debug/examples/frames.exe"
 TITLE = "Frames"
@@ -27,7 +27,18 @@ WORKERS = 3                                                 # pairs of engines a
 # 255, and the edges of ray-marched shapes (cubes, blob, ocean) by more: Python's own frames move further when its inputs
 # are changed by one part in a million. So these are the shares of one frame's pixels that may differ at all, and by over 2.
 CHANGED, OVER = 0.02, 0.0005
+# Lyrics take little of a frame and are drawn here on looks without such shapes, so these cases are held to less.
+SUNG = 0.001, 0.00002
 PINS = [9.0, "17 soft"]
+# One row and two, word times and none, a pause after which the screen is clear, letters the font lacks.
+LRC = """[00:04.00]Take me to your light
+[00:06.00]<00:06.00>Don't <00:06.50>ever <00:06.90>look <00:07.30>away <00:07.80>
+[00:08.60]And every signal that we ever sent is falling back to where the silence always used to be, and still we send
+[00:12.30]We are waves tonight
+[00:14.60]
+[00:19.00]Déjà vu, 夢の中で
+[00:21.50]To the last light
+"""
 SCENES = sorted(p.stem for p in (REPO / "shaders/scenes").glob("*.glsl"))
 RINGS = [s for s in SCENES if s.startswith("circle_")]
 WORLDS = [s for s in SCENES if not s.startswith("circle_")]
@@ -97,6 +108,23 @@ def cases(badge: str, title: str) -> list[dict]:
         case("1080p world", "voltage", "circle_spikes", size=(1920, 1080), fps=60, frames=shots(60, 9.0, 12.55)),
         case("1080p particles", "magnetar", size=(1920, 1080), fps=60, frames=shots(60, 9.0, 12.55)),
     ]
+    # the title giving way, a line coming in, being sung, giving way to the next, a drop, two rows, a pause, the end
+    sung = (3.2, 4.05, 5.2, 6.1, 7.1, 8.75, 9.0, 10.2, 11.8, 12.45, 14.7, 17.0, 17.65, 17.9, 19.1, 20.3, 24.2)
+    card = dict(title="Night Drive", artist="Some Artist", mode="always")
+    for k, style in enumerate(lyrics.STYLES):
+        for look, room, size in ((["default_v3", "default_v4"][k % 2], True, (640, 360)), (["saturn", "aurora", "bokeh", "crystal"][k], True, (640, 360)),
+                                 ("default_v4", False, (333, 187))):
+            named = f"lyrics {style}, {look}{'' if room else ', no room made'}"
+            out.append(case(named, look, "circle_none" if look.startswith("default") else "circle_bars", size=size, card=card,
+                            lyrics=dict(lrc=LRC, style=style, room=room), frames=shots(30, *sung)))
+        out.append(case(f"lyrics {style}, 1080p", ["default_v4", "voltage"][k % 2], size=(1920, 1080), fps=60, card=card,
+                        lyrics=dict(lrc=LRC, style=style, room=True), frames=shots(60, 7.1, 10.2, 11.8, 12.4)))
+    # more lines than either engine keeps pictures of, then the first ones again
+    many = "\n".join(f"[00:{k:02}.00]Line number {k}" for k in range(1, 24))
+    out.append(case("lyrics of many lines", "aurora", "circle_dots", lyrics=dict(lrc=many, style="karaoke", room=True),
+                    frames=shots(30, *(k + 0.2 for k in range(1, 24)), 1.2, 2.5)))
+    out.append(case("lyrics over a drop scene", "default_v4", "circle_none", "clouds", size=(640, 360),
+                    lyrics=dict(lrc=LRC, style="highlight", room=True), frames=shots(30, *at, **fades)))
     return out
 
 
@@ -125,9 +153,17 @@ def reference(case: dict, heard, part, art: Image.Image) -> np.ndarray:
         if case.get("title"):
             eng.set_overlay(Image.frombytes("RGBA", (w, h), Path(case["title"]).read_bytes()))
         pal = gl.hex_to_linear(colors)
+        card, sung = case.get("card"), case.get("lyrics")
+        if card:
+            eng.set_overlay(overlay.title_card(w, h, card["title"], card["artist"]))
+        if sung:                                            # as pipeline._render does
+            eng.lyrics = lyrics.Track(eng, lyrics.parse_lrc(sung["lrc"], f.duration), sung["style"], pal, world=a.meta.get("disc_art") != "emblem")
+            eng.layout = lyrics.LAYOUT if sung["room"] else (0.0, 1.0)
         out = []
         for s in case["frames"]:
-            px = eng.frame(f, s["i"], a, b, s["mix"], pal=pal, seed=case["seed"], fade=s["fade"], overlay=s["overlay"], circle=ring)
+            t = s["i"] / f.fps
+            title = overlay.title_alpha(t, f.duration, card["mode"]) * (1.0 - eng.lyrics.presence(t)) if card else s["overlay"]
+            px = eng.frame(f, s["i"], a, b, s["mix"], pal=pal, seed=case["seed"], fade=s["fade"], overlay=title, circle=ring)
             if s["keep"]:
                 out.append(np.frombuffer(px, np.uint8).reshape(h, w, 3))
         return np.stack(out)
@@ -191,7 +227,8 @@ def main() -> None:
         print(f"{r['name']:40} max {r['worst']:3} at {r['at']:5.2f} s  changed {100 * r['changed']:7.3f} %  over 2 {100 * r['over']:7.4f} %"
               + (f"  nearly flat: {', '.join(f'{t:.2f} s' for t in r['flat'])}" if r["flat"] else ""))
     print(rows[todo[0]["name"]]["card"])
-    bad = [n for n, r in rows.items() if r["changed"] > CHANGED or r["over"] > OVER]
+    limits = {c["name"]: SUNG if c.get("lyrics") else (CHANGED, OVER) for c in todo}
+    bad = [n for n, r in rows.items() if r["changed"] > limits[n][0] or r["over"] > limits[n][1]]
     print(f"{len(rows)} cases, {sum(r['frames'] for r in rows.values())} frames; in the worst frame {100 * max(r['changed'] for r in rows.values()):.2f} % "
           f"of the pixels differ and {100 * max(r['over'] for r in rows.values()):.3f} % by over 2 of 255; {time.perf_counter() - started:.0f} s")
     assert not bad, f"too far apart: {', '.join(bad)}"
