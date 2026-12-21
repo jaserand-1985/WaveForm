@@ -1,8 +1,9 @@
 # Rust Engine Port Handoff (2026-12-21)
 
-**Phase 2 analysis is implemented in Rust.** The library computes mood, badge motion,
+**Phase 2 analysis is implemented in Rust, and Phase 3 has begun.** The library computes mood, badge motion,
 Voltage, rings, camera movement and impacts for video frames. The Rust CLI supports
-automatic drop detection, the editor timeline and manual drop editing. The historical
+automatic drop detection, the editor timeline and manual drop editing. Rust also opens its own
+OpenGL context and compiles every scene. It does not draw video frames yet. The historical
 37-song benchmark remains unverified. The desktop app still calls Python.
 
 ## Start here on the fork
@@ -165,10 +166,29 @@ All 42 Rust engine tests, formatting and strict Clippy passed after merging v0.1
 analysis, timeline, projection, effects and cover parity scripts passed, along with the UI tests
 (100 passed, 7 ignored) and the Python acceptance and API suites.
 
+### Phase 3 so far: the OpenGL context and the shaders
+
+- [`gpu::Context`](../engine/src/gpu.rs) opens an OpenGL 3.3 core context on a window that is never
+  shown. It stays current on the thread that opened it. `program` compiles and links a shader pair
+  and lists the uniforms the driver kept, with their array lengths. `scene` does so for a scene's meta.
+- [`shaders::Source`](../engine/src/shaders.rs) assembles the text of each scene and post pass,
+  including the particle variant. `STRIPS` and `FULL` carry over the four bands that v0.1.0.72 draws
+  each full-screen pass in. Draw the bands and the particles in pieces with a flush after each, as
+  `Engine._pass` does, so the desktop stays responsive.
+- `info` now reports a graphics card that cannot start the renderer, in Python's words. `gpu::probe`
+  opens a context and compiles the three post passes.
+- [Shader parity](../engine/tests/parity_shaders.py) compiled 53 scenes and three passes in both
+  engines on an NVIDIA card. The shader text matched exactly, as did all 1,139 active uniforms.
+  An ignored Rust test draws the four bands and checks that they cover every pixel once.
+
+**Next:** port `Engine.frame`. It needs the textures and targets, `_draw`, the bloom pyramid, the
+composite pass and the readback. The CPU inputs exist already: `Frames`, the hit table, `Track::badge`,
+`Track::voltage` and `Dress::pictures`. Two are missing: the scene clock (`clock`, `clock_ago`) and the
+noise texture, which needs NumPy's `default_rng(7)` integers. Compare whole frames with Python for each scene.
+
 ### Remaining Phase 2 work
 
-The remaining validation is the original music benchmark. The Rust GPU renderer and
-pixel comparisons belong to Phase 3. Keep desktop integration for Phase 5.
+The remaining validation is the original music benchmark. Keep desktop integration for Phase 5.
 
 The historical 37-song score is unverified. Reproducing it requires the original audio and
 91 reviewed marks. The [timing review](AUDIO_TIMING_REVIEW.md) describes the two audio folders
@@ -252,7 +272,6 @@ desktop app. The UI, Python reference engine, shaders, installer and release wor
 - `engine/src/api.rs` — JSON-lines API handlers for:
   - Implemented: `info`, `settings`, `covers`, `audio`, `colors`, `encoders`, `checks`.
   - Phase 2 adds `drops` and `timeline`. Deferred commands are `still`, `stills`, `render`, `lyrics` and `speech`.
-  - Note: `preflight()` inside `api.rs` has a `// Phase 3: OpenGL 3.3 probe.` placeholder comment.
 - `engine/tests/parity_phase1.py` compares six commands with Python and runs the Rust-only `checks` command. Python exposes `api.checks()` as a function. Fixtures use temporary project copies, a synthetic WAV and an MP4 with a letterboxed first frame.
 - Upstream already included the identical `shaders/scenes/astrolux.glsl` in v0.1.0.71. The local file and its modification time were preserved.
 
@@ -275,6 +294,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo build --locked
 cargo build --locked --examples
 cargo test --locked
+cargo test --locked --lib -- --ignored
 Pop-Location
 
 .\.venv\Scripts\python.exe engine\tests\parity_phase1.py
@@ -283,6 +303,7 @@ Pop-Location
 .\.venv\Scripts\python.exe engine\tests\parity_projection.py
 .\.venv\Scripts\python.exe engine\tests\parity_effects.py
 .\.venv\Scripts\python.exe engine\tests\parity_cover.py
+.\.venv\Scripts\python.exe engine\tests\parity_shaders.py
 .\.venv\Scripts\python.exe -m stviz.analyze --selftest
 .\.venv\Scripts\python.exe tests\acceptance.py
 .\.venv\Scripts\python.exe tests\api_test.py
@@ -295,13 +316,14 @@ automatic finder in each engine and finishes with `TIMELINE PARITY PASSED`.
 The projection test uses the [project example](../engine/examples/project.rs) and finishes
 with `PROJECTION PARITY PASSED`. The effects test uses the `effects` example and finishes
 with `EFFECTS PARITY PASSED`. The cover test uses the `dress` example and finishes with
-`COVER PARITY PASSED`. The examples are test drivers outside the desktop API.
+`COVER PARITY PASSED`. The shader test uses the `shaders` example, needs a graphics card with
+OpenGL 3.3, as does the ignored Rust test, and finishes with `SHADER PARITY PASSED`. The examples are test drivers outside the desktop API.
 
 ## Phase-by-Phase Roadmap
 
 1. **Phase 1 — Core and metadata API (verified on synthetic fixtures)**
-   - Keep the checks above passing as later phases add commands. The OpenGL preflight probe
-     belongs to Phase 3. The app continues to invoke Python until integration.
+   - Keep the checks above passing as later phases add commands. The app continues to invoke
+     Python until integration.
 2. **Phase 2 — Audio Analysis, Voltage, Badge, Mood (`timeline`, `drops`)**
    - The Rust analysis, Voltage, badge and mood modules are available for Phase 3.
    - Crates: `realfft` / `rustfft` + `rayon`.
@@ -313,7 +335,7 @@ with `EFFECTS PARITY PASSED`. The cover test uses the `dress` example and finish
 3. **Phase 3 — GPU Renderer, Text, Lyrics Overlay & Video Pipeline (`still`, `stills`, `render`)**
    - Port `stviz/gl.py`, `stviz/text.py`, `stviz/overlay.py`, GL parts of `stviz/lyrics.py`, `stviz/preview.py`, `stviz/pipeline.py`.
    - Crates: `glow` (already used by `ui/`) + headless WGL OpenGL 3.3 Core context (including `WF_PARTICLES` point pass, bloom pyramid, composite); `cosmic-text` or `rustybuzz` + `swash` for variable-font kerning/fallback (replacing manual GPOS parsing in `text.py`).
-   - Add the OpenGL 3.3 probe to `api::preflight()`.
+   - The context, shader assembly and the OpenGL 3.3 probe in `api::preflight()` are done.
    - Verify visual parity against Python stills across scenes & palettes, `preview qa` flash limit (≤3 flashes/s over a quarter of the frame), and `tests/acceptance.py` equivalence.
 4. **Phase 4 — Lyric Auto-Timing (`lyrics`, `speech`)**
    - Port `stviz/timing.py` replacing `faster-whisper` / `ctranslate2` with **`whisper.cpp`** (`whisper-rs` or on-demand `whisper-cli.exe` + GGML `large-v3-turbo` model downloaded on demand to `%LOCALAPPDATA%\WaveForm\speech`, SHA-256 verified before use).

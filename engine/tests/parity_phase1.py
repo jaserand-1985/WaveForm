@@ -289,6 +289,18 @@ def main() -> None:
             assert json.loads(user.read_text(encoding="utf-8")) == {}
         print("damaged settings recovery OK")
 
+        # A graphics card that cannot start the renderer is one of info's problems. A pass that does not compile stands in for it.
+        said = []
+        for root, run in ((py_root, run_py), (rs_root, run_rs)):
+            (root / "shaders" / "post" / "down.glsl").write_text("#version 330 core\nvoid main(){ nothing(); }\n", encoding="utf-8")
+            rc, reply, err = run(root, "info")
+            assert rc == 0, (reply, err)
+            (problem,) = reply[0]["problems"]
+            said.append(problem.partition("Details: "))
+        assert said[0][:2] == said[1][:2] and said[0][1], said
+        assert all("nothing" in details for _, _, details in said), said
+        print("graphics check OK")
+
     print("PHASE 1 PARITY PASSED")
 
 

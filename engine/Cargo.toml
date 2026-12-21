@@ -14,6 +14,7 @@ name = "waveform-engine"
 path = "src/main.rs"
 
 [dependencies]
+glow = "0.17"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 jpeg-encoder = "0.7.1"
 libm = "0.2"
@@ -29,7 +30,11 @@ toml = "0.8"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_OpenGL",
     "Win32_Storage_FileSystem",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [profile.release]

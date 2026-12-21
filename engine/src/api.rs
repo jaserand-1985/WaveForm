@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 use crate::config;
 use crate::cover;
 use crate::encode;
+use crate::gpu;
 use crate::looks;
 use crate::lyrics;
 use crate::scenes;
@@ -351,7 +352,11 @@ fn preflight(root: &Path, cfg: &Value, songs_dir: Option<&Path>, quality: &str, 
     if !matches!(pal_src, "cover" | "random") {
         bad.push(format!("config.toml [look] palette_source must be \"cover\" or \"random\", not \"{pal_src}\""));
     }
-    // Phase 3: OpenGL 3.3 probe.
+    if let Err(e) = gpu::probe(root) {
+        bad.push(format!(
+            "Could not start OpenGL 3.3 on the graphics card. This happens over Remote Desktop or with a missing graphics driver.\n   Details: {e}"
+        ));
+    }
     bad
 }
 
