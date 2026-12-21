@@ -1,8 +1,8 @@
-//! Reproduce the fixed NumPy default_rng sequences used by mood and Voltage.
-//! One PCG64 stream for spectral sampling, then one for each cage arc.
+//! Reproduce the fixed NumPy default_rng sequences used by mood, Voltage and the noise texture.
+//! One PCG64 stream for spectral sampling, one for each cage arc, then one for the noise.
 //! Pairs are (state, inc) from np.random.PCG64(seed).state["state"] for
-//! seed 0 followed by 734..746 (exclusive). No runtime Python dependency.
-const INITIAL: [(u128, u128); 13] = [
+//! seed 0, 734..746 (exclusive) and 7. No runtime Python dependency.
+const INITIAL: [(u128, u128); 14] = [
     (35399562948360463058890781895381311971, 87136372517582989555478159403783844777),
     (8748813787431083740341915124882884121, 86861737308978800839845225803890102953),
     (55523985016013397001864607869163130878, 192189468348739510965840292855984969917),
@@ -16,6 +16,7 @@ const INITIAL: [(u128, u128); 13] = [
     (49915690850737664174717962227744484143, 234090984769477342796371258065792167809),
     (97703313116278786227721349061355592426, 44276293374793883254600208589307765759),
     (81524060912170244184103522784371245087, 89997498020241343054962874179417171323),
+    (208745520555909116978795849195383758904, 261136684632268670825940853076396136793),
 ];
 
 pub(crate) struct Stream {
@@ -30,6 +31,9 @@ impl Stream {
     pub fn arc(slot: usize) -> Self {
         Self::new(1 + slot)
     }
+    pub fn noise() -> Self {
+        Self::new(INITIAL.len() - 1)
+    }
     fn new(i: usize) -> Self {
         let (state, inc) = INITIAL[i];
         Self { state, inc, high: None }
@@ -41,6 +45,10 @@ impl Stream {
     }
     pub fn uniform(&mut self, low: f64, high: f64) -> f64 {
         low + (high - low) * ((self.next() >> 11) as f64 / (1_u64 << 53) as f64)
+    }
+    /// Whole random bytes, as `integers(0, 256, dtype=uint8)` gives them.
+    pub fn bytes(&mut self, count: usize) -> Vec<u8> {
+        (0..count.div_ceil(8)).flat_map(|_| self.next().to_le_bytes()).take(count).collect()
     }
     pub fn index(&mut self, width: u32) -> usize {
         if width <= 1 {
@@ -71,5 +79,9 @@ mod tests {
         for want in [0.71634426, 0.93343907, 0.56873888] {
             assert!((arc.uniform(0., 1.) - want).abs() < 1e-8);
         }
+        let noise = Stream::noise().bytes(64 * 64 * 64 * 4);
+        assert_eq!(noise[..12], [139, 74, 229, 241, 169, 65, 6, 160, 149, 106, 38, 175]);
+        assert_eq!(noise[noise.len() - 4..], [30, 32, 217, 21]);
+        assert_eq!(noise.iter().map(|&b| u64::from(b)).sum::<u64>(), 133663105);
     }
 }

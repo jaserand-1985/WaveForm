@@ -1,12 +1,15 @@
-//! A hidden OpenGL 3.3 core context and the programs compiled in it (the start of `stviz/gl.py`'s Engine).
+//! A hidden OpenGL 3.3 core context and what is made in it: programs, textures and the targets drawn into.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::path::Path;
 
 use glow::HasContext;
 use serde_json::Value;
 
 use crate::shaders::Source;
+
+pub use glow::Texture;
 
 /// An OpenGL context without a visible window, current on the thread that opened it until it is dropped. It cannot move
 /// to another thread. Opening a second one on the same thread takes over from the first.
@@ -32,6 +35,9 @@ impl Context {
             // OpenGL draws nothing in a core context without a vertex array, though every shader here makes its own vertices.
             let vertices = gl.create_vertex_array()?;
             gl.bind_vertex_array(Some(vertices));
+            // Rows of pixels follow each other without padding, both ways.
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+            gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
             Ok(Self { gl, renderer, version, _window: window })
         }
     }
@@ -81,6 +87,267 @@ impl Context {
         let id = meta.get("id").and_then(Value::as_str).unwrap_or("?");
         self.program(&Source::scene(root, meta)?).map_err(|e| format!("scene '{id}' failed to compile (line numbers are for {id}.glsl):\n{e}"))
     }
+}
+
+/// What a texture holds.
+#[derive(Clone, Copy)]
+pub enum Format {
+    Grey,
+    Rgba,
+    /// Two floats, for the waveform.
+    Pair,
+    /// Four half floats, for light.
+    Light,
+}
+
+impl Format {
+    /// Internal format, format, type.
+    fn names(self) -> (u32, u32, u32) {
+        match self {
+            Self::Grey => (glow::R8, glow::RED, glow::UNSIGNED_BYTE),
+            Self::Rgba => (glow::RGBA8, glow::RGBA, glow::UNSIGNED_BYTE),
+            Self::Pair => (glow::RG32F, glow::RG, glow::FLOAT),
+            Self::Light => (glow::RGBA16F, glow::RGBA, glow::HALF_FLOAT),
+        }
+    }
+}
+
+/// A texture that can be drawn into.
+pub struct Target {
+    pub texture: Texture,
+    framebuffer: glow::Framebuffer,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Clone, Copy)]
+pub enum Blend {
+    Off,
+    /// Light adds up.
+    Add,
+    /// The new color covers the old by its alpha.
+    Over,
+}
+
+// SAFETY for every block below: the context is current on this thread for as long as `self` lives, the objects were made
+// by it, and each slice handed to the driver is checked against the size it is told.
+impl Context {
+    /// A texture read with linear filtering that stops at its edges. `data` is its rows, or `None` for a blank one.
+    pub fn texture(&self, width: u32, height: u32, format: Format, data: Option<&[u8]>) -> Result<Texture, String> {
+        let (inside, outside, kind) = format.names();
+        check(width, height, format, data);
+        unsafe {
+            let texture = self.gl.create_texture()?;
+            self.gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            let pixels = glow::PixelUnpackData::Slice(data);
+            self.gl.tex_image_2d(glow::TEXTURE_2D, 0, inside as i32, width as i32, height as i32, 0, outside, kind, pixels);
+            for (key, value) in [
+                (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
+                (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+            ] {
+                self.gl.tex_parameter_i32(glow::TEXTURE_2D, key, value as i32);
+            }
+            Ok(texture)
+        }
+    }
+
+    /// Replace everything in a texture.
+    pub fn write(&self, texture: Texture, width: u32, height: u32, format: Format, data: &[u8]) {
+        let (_, outside, kind) = format.names();
+        check(width, height, format, Some(data));
+        unsafe {
+            self.gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            let pixels = glow::PixelUnpackData::Slice(Some(data));
+            self.gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, width as i32, height as i32, outside, kind, pixels);
+        }
+    }
+
+    /// Work out a texture's smaller sizes from what it holds now, and read it with them.
+    pub fn mipmap(&self, texture: Texture) {
+        unsafe {
+            self.gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            self.gl.generate_mipmap(glow::TEXTURE_2D);
+            self.gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR as i32);
+        }
+    }
+
+    /// A cube of RGBA bytes that repeats.
+    pub fn cube(&self, side: u32, data: &[u8]) -> Result<Texture, String> {
+        assert_eq!(data.len(), 4 * (side as usize).pow(3), "a cube's size");
+        unsafe {
+            let texture = self.gl.create_texture()?;
+            self.gl.bind_texture(glow::TEXTURE_3D, Some(texture));
+            let (n, pixels) = (side as i32, glow::PixelUnpackData::Slice(Some(data)));
+            self.gl.tex_image_3d(glow::TEXTURE_3D, 0, glow::RGBA8 as i32, n, n, n, 0, glow::RGBA, glow::UNSIGNED_BYTE, pixels);
+            for key in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
+                self.gl.tex_parameter_i32(glow::TEXTURE_3D, key, glow::LINEAR as i32);
+            }
+            Ok(texture)
+        }
+    }
+
+    pub fn free(&self, texture: Texture) {
+        unsafe { self.gl.delete_texture(texture) }
+    }
+
+    /// Have the shaders' texture unit `unit` read this texture.
+    pub fn bind(&self, unit: u32, texture: Texture) {
+        self.bind_as(glow::TEXTURE_2D, unit, texture);
+    }
+
+    pub fn bind_cube(&self, unit: u32, texture: Texture) {
+        self.bind_as(glow::TEXTURE_3D, unit, texture);
+    }
+
+    fn bind_as(&self, kind: u32, unit: u32, texture: Texture) {
+        unsafe {
+            self.gl.active_texture(glow::TEXTURE0 + unit);
+            self.gl.bind_texture(kind, Some(texture));
+        }
+    }
+
+    /// A black target.
+    pub fn target(&self, width: u32, height: u32, format: Format) -> Result<Target, String> {
+        let texture = self.texture(width, height, format, None)?;
+        let framebuffer = unsafe {
+            let framebuffer = self.gl.create_framebuffer()?;
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
+            self.gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(texture), 0);
+            let status = self.gl.check_framebuffer_status(glow::FRAMEBUFFER);
+            if status != glow::FRAMEBUFFER_COMPLETE {
+                return Err(format!("the graphics card cannot draw into a {width}x{height} picture (status {status:#x})"));
+            }
+            framebuffer
+        };
+        let target = Target { texture, framebuffer, width, height };
+        self.clear(&target);
+        Ok(target)
+    }
+
+    /// Draw into `target` from here on.
+    pub fn aim(&self, target: &Target) {
+        unsafe {
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(target.framebuffer));
+            self.gl.viewport(0, 0, target.width as i32, target.height as i32);
+        }
+    }
+
+    /// Aim at `target` and make it black and transparent.
+    pub fn clear(&self, target: &Target) {
+        self.aim(target);
+        unsafe {
+            self.gl.clear_color(0., 0., 0., 0.);
+            self.gl.clear(glow::COLOR_BUFFER_BIT);
+        }
+    }
+
+    pub fn blend(&self, how: Blend) {
+        unsafe {
+            match how {
+                Blend::Off => return self.gl.disable(glow::BLEND),
+                Blend::Add => self.gl.blend_func(glow::ONE, glow::ONE),
+                Blend::Over => self.gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA),
+            }
+            self.gl.enable(glow::BLEND);
+        }
+    }
+
+    /// Let the vertex shader choose how large a point is.
+    pub fn sized_points(&self, on: bool) {
+        unsafe { if on { self.gl.enable(glow::PROGRAM_POINT_SIZE) } else { self.gl.disable(glow::PROGRAM_POINT_SIZE) } }
+    }
+
+    pub fn triangles(&self, vertices: Range<usize>) {
+        unsafe { self.gl.draw_arrays(glow::TRIANGLES, vertices.start as i32, vertices.len() as i32) }
+    }
+
+    pub fn points(&self, vertices: Range<usize>) {
+        unsafe { self.gl.draw_arrays(glow::POINTS, vertices.start as i32, vertices.len() as i32) }
+    }
+
+    /// Hand the work so far to the graphics card without waiting for it.
+    pub fn flush(&self) {
+        unsafe { self.gl.flush() }
+    }
+
+    /// Wait for `target` and read its RGB bytes, the bottom row first.
+    pub fn read(&self, target: &Target) -> Result<Vec<u8>, String> {
+        let mut out = vec![0; 3 * target.width as usize * target.height as usize];
+        unsafe {
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(target.framebuffer));
+            let pixels = glow::PixelPackData::Slice(Some(&mut out));
+            self.gl.read_pixels(0, 0, target.width as i32, target.height as i32, glow::RGB, glow::UNSIGNED_BYTE, pixels);
+            match self.gl.get_error() {
+                glow::NO_ERROR => Ok(out),
+                code => Err(format!("the graphics card reported error {code:#x}")),
+            }
+        }
+    }
+
+    /// Use a program from here on. Its uniforms can be set until another one is used.
+    pub fn start<'a>(&'a self, program: &'a Program) -> Running<'a> {
+        unsafe { self.gl.use_program(Some(program.id)) }
+        Running { gl: &self.gl, program }
+    }
+}
+
+fn check(width: u32, height: u32, format: Format, data: Option<&[u8]>) {
+    let bytes = match format {
+        Format::Grey => 1,
+        Format::Rgba => 4,
+        Format::Pair | Format::Light => 8,
+    };
+    assert!(data.is_none_or(|d| d.len() == bytes * width as usize * height as usize), "a {width}x{height} picture's size");
+}
+
+/// The program in use.
+pub struct Running<'a> {
+    gl: &'a glow::Context,
+    program: &'a Program,
+}
+
+impl Running<'_> {
+    /// Set a uniform. One the driver left out, because the shader never reads it, is skipped.
+    pub fn set(&self, name: &str, value: impl Uniformable) -> &Self {
+        if let Some(uniform) = self.program.uniforms.get(name) {
+            // SAFETY: the program is in use, and `len` keeps an array within what the driver kept of it.
+            unsafe { value.send(self.gl, uniform) }
+        }
+        self
+    }
+}
+
+/// A value a uniform can take.
+pub trait Uniformable {
+    /// # Safety
+    /// The uniform's program must be in use in `gl`.
+    unsafe fn send(self, gl: &glow::Context, to: &Uniform);
+}
+
+macro_rules! uniformable {
+    ($($kind:ty: |$gl:ident, $at:ident, $len:ident, $v:ident| $call:expr;)*) => {$(
+        impl Uniformable for $kind {
+            unsafe fn send(self, $gl: &glow::Context, to: &Uniform) {
+                let ($at, $len, $v) = (Some(&to.location), to.len, self);
+                let _ = $len;
+                unsafe { $call }
+            }
+        }
+    )*};
+}
+
+uniformable! {
+    i32: |gl, at, len, v| gl.uniform_1_i32(at, v);
+    f32: |gl, at, len, v| gl.uniform_1_f32(at, v);
+    f64: |gl, at, len, v| gl.uniform_1_f32(at, v as f32);
+    [f64; 2]: |gl, at, len, v| gl.uniform_2_f32(at, v[0] as f32, v[1] as f32);
+    [f64; 3]: |gl, at, len, v| gl.uniform_3_f32(at, v[0] as f32, v[1] as f32, v[2] as f32);
+    [f64; 4]: |gl, at, len, v| gl.uniform_4_f32(at, v[0] as f32, v[1] as f32, v[2] as f32, v[3] as f32);
+    &[f32]: |gl, at, len, v| gl.uniform_1_f32_slice(at, &v[..len.min(v.len())]);
+    &[[f32; 3]]: |gl, at, len, v| gl.uniform_3_f32_slice(at, v[..len.min(v.len())].as_flattened());
+    &[[f32; 4]]: |gl, at, len, v| gl.uniform_4_f32_slice(at, v[..len.min(v.len())].as_flattened());
 }
 
 /// A linked program and the uniforms the driver kept. It lives as long as its context.
@@ -269,41 +536,17 @@ mod tests {
             source.fragment =
                 "#version 330 core\nout vec4 c;\nvoid main(){ c = vec4(mod(floor(gl_FragCoord.xy), 128.0) / 255.0, 10.0 / 255.0, 0.0); }".to_string();
             let program = context.program(&source).unwrap();
-            let gl = &context.gl;
-            let mut px = vec![0u8; w * h * 4];
-            // SAFETY: the context is current and `px` holds the whole picture.
-            unsafe {
-                let texture = gl.create_texture().unwrap();
-                gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-                gl.tex_image_2d(
-                    glow::TEXTURE_2D,
-                    0,
-                    glow::RGBA8 as i32,
-                    w as i32,
-                    h as i32,
-                    0,
-                    glow::RGBA,
-                    glow::UNSIGNED_BYTE,
-                    glow::PixelUnpackData::Slice(None),
-                );
-                let target = gl.create_framebuffer().unwrap();
-                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(target));
-                gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(texture), 0);
-                gl.viewport(0, 0, w as i32, h as i32);
-                gl.clear(glow::COLOR_BUFFER_BIT);
-                gl.enable(glow::BLEND);
-                gl.blend_func(glow::ONE, glow::ONE);
-                gl.use_program(Some(program.id));
-                let step = FULL / STRIPS;
-                for band in 0..STRIPS {
-                    gl.draw_arrays(glow::TRIANGLES, (band * step) as i32, step as i32);
-                }
-                gl.read_pixels(0, 0, w as i32, h as i32, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px)));
-                assert_eq!(gl.get_error(), glow::NO_ERROR);
+            let target = context.target(w, h, Format::Rgba).unwrap();
+            context.blend(Blend::Add);
+            context.start(&program);
+            for band in (0..FULL).step_by(FULL / STRIPS) {
+                context.triangles(band..band + FULL / STRIPS);
             }
+            let px = context.read(&target).unwrap();
             // Blending adds, so a pixel drawn twice would hold double and a missed one zero.
-            for (i, p) in px.chunks(4).enumerate() {
-                assert_eq!(p, [(i % w % 128) as u8, (i / w % 128) as u8, 10, 0], "{w}x{h}, pixel {i}");
+            for (i, p) in px.chunks(3).enumerate() {
+                let (x, y) = (i as u32 % w, i as u32 / w);
+                assert_eq!(p, [(x % 128) as u8, (y % 128) as u8, 10], "{w}x{h}, pixel {i}");
             }
         }
     }

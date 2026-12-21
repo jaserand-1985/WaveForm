@@ -16,6 +16,7 @@ pub struct Track {
     pub(crate) pcm: Vec<[f32; 2]>,
     pub(crate) punch: OnceLock<Result<crate::badge::Punch, String>>,
     pub(crate) tone: OnceLock<Result<f64, String>>,
+    pub(crate) peak: OnceLock<f32>,
 }
 
 impl Track {
@@ -26,7 +27,7 @@ impl Track {
     pub fn listen(pcm: Vec<[f32; 2]>, trim: bool) -> Result<Self, String> {
         let signal: Vec<_> = pcm.iter().copied().map(crate::analyze::mono).collect();
         let analysis = Analysis::listen(&signal, trim)?;
-        Ok(Self { analysis, pcm, punch: OnceLock::new(), tone: OnceLock::new() })
+        Ok(Self { analysis, pcm, punch: OnceLock::new(), tone: OnceLock::new(), peak: OnceLock::new() })
     }
 }
 

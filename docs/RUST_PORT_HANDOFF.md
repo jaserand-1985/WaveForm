@@ -1,10 +1,11 @@
 # Rust Engine Port Handoff (2026-12-21)
 
-**Phase 2 analysis is implemented in Rust, and Phase 3 has begun.** The library computes mood, badge motion,
-Voltage, rings, camera movement and impacts for video frames. The Rust CLI supports
-automatic drop detection, the editor timeline and manual drop editing. Rust also opens its own
-OpenGL context and compiles every scene. It does not draw video frames yet. The historical
-37-song benchmark remains unverified. The desktop app still calls Python.
+**Phase 2 analysis is implemented in Rust, and Phase 3 now draws finished video frames.** The library
+computes mood, badge motion, Voltage, rings, camera movement and impacts, and draws every scene with
+bloom and the final pass as Python does. The Rust CLI supports automatic drop detection, the editor
+timeline and manual drop editing. It has no `still`, `stills` or `render` command yet: lyrics, the title
+card and the video pipeline are not ported. The historical 37-song benchmark remains unverified. The
+desktop app still calls Python.
 
 ## Start here on the fork
 
@@ -181,10 +182,37 @@ analysis, timeline, projection, effects and cover parity scripts passed, along w
   engines on an NVIDIA card. The shader text matched exactly, as did all 1,139 active uniforms.
   An ignored Rust test draws the four bands and checks that they cover every pixel once.
 
-**Next:** port `Engine.frame`. It needs the textures and targets, `_draw`, the bloom pyramid, the
-composite pass and the readback. The CPU inputs exist already: `Frames`, the hit table, `Track::badge`,
-`Track::voltage` and `Dress::pictures`. Two are missing: the scene clock (`clock`, `clock_ago`) and the
-noise texture, which needs NumPy's `default_rng(7)` integers. Compare whole frames with Python for each scene.
+### Phase 3 so far: finished frames
+
+- [`playback::Playback`](../engine/src/playback.rs) holds what the shaders are told about one song, and
+  needs no graphics card. `Playback::new(&track, &events, fps, style, &main.meta)` takes the song's own style
+  (`Style::from_mood`) and adds what the main scene asks of its hits and rings. It supplies the spectrum
+  history, the waveform held still on a rising zero crossing, each scene's own clock, and Voltage's table.
+- [`render::Renderer`](../engine/src/render.rs) ports `Engine`: `scene`, `set_art`, `set_cover`, `set_overlay`
+  and `frame`. `frame` returns RGB rows from the top, ready for FFmpeg. Set `react` and `framing` from
+  `cover::reacting` and `cover::framing`. Make one renderer per song, as `pipeline.py` does. Scenes live until it is dropped.
+- [`gpu.rs`](../engine/src/gpu.rs) has the textures, targets and uniforms the renderer uses.
+- The [frames example](../engine/examples/frames.rs) sets up a look the way `pipeline._render` does. Start from it for `render`.
+
+[Frame parity](../engine/tests/parity_frames.py) draws 71 cases with both engines on a synthetic song: all 47
+worlds, the six rings, crossfades with feedback scenes on either side, a title, an equalizer badge, a song's own
+colors and framing, changed reactions, 24, 30 and 60 fps, one to four samples, and three looks at 1080p.
+It compares 463 frames, including the frame a drop lands on and a soft drop's rise.
+
+On an NVIDIA RTX 2060 SUPER, under 1 % of the pixels differed in any frame, nearly all by one level of 255.
+At most 0.03 % of a frame differed by over 2 levels, on the edges of ray-marched shapes in `cubes`, `ocean`, `blob`,
+`_kifs` and `_tunnel`. The two analyses differ in the sixth digit, which is enough to move those edges: Python's own
+frames moved further when its inputs were changed by one part in a million. The limits in the script are 2 % and 0.05 % of each frame.
+Eleven small deliberate mistakes, such as a waveform one sample late or a kick 5 % weaker, all exceeded them.
+Frames have not been compared on an AMD or Intel card, or with real songs.
+All 44 Rust engine tests, the parity scripts, the UI tests and the Python acceptance and API suites passed with it.
+
+The engine's debug build now uses `opt-level = 1`. Its checks stay on. Dressing covers was the slowest part of these tests.
+
+**Next:** the title card and lyrics overlay (`stviz/text.py`, `stviz/overlay.py` and the drawing half of
+`stviz/lyrics.py`). `Renderer` takes a finished title through `set_overlay`, but always tells the final pass that
+lyrics are off, and the Default looks do not make room for them (`Engine.layout`). After that come `still`,
+`stills` and `render`, with the flash check.
 
 ### Remaining Phase 2 work
 
@@ -304,6 +332,7 @@ Pop-Location
 .\.venv\Scripts\python.exe engine\tests\parity_effects.py
 .\.venv\Scripts\python.exe engine\tests\parity_cover.py
 .\.venv\Scripts\python.exe engine\tests\parity_shaders.py
+.\.venv\Scripts\python.exe engine\tests\parity_frames.py
 .\.venv\Scripts\python.exe -m stviz.analyze --selftest
 .\.venv\Scripts\python.exe tests\acceptance.py
 .\.venv\Scripts\python.exe tests\api_test.py
@@ -317,7 +346,9 @@ The projection test uses the [project example](../engine/examples/project.rs) an
 with `PROJECTION PARITY PASSED`. The effects test uses the `effects` example and finishes
 with `EFFECTS PARITY PASSED`. The cover test uses the `dress` example and finishes with
 `COVER PARITY PASSED`. The shader test uses the `shaders` example, needs a graphics card with
-OpenGL 3.3, as does the ignored Rust test, and finishes with `SHADER PARITY PASSED`. The examples are test drivers outside the desktop API.
+OpenGL 3.3, as does the ignored Rust test, and finishes with `SHADER PARITY PASSED`. The frame test uses
+the `frames` example and the graphics card, and finishes with `FRAME PARITY PASSED`. Add `--only voltage`
+for the cases with that in their name, and `--keep <folder>` to save pairs to look at. The examples are test drivers outside the desktop API.
 
 ## Phase-by-Phase Roadmap
 
@@ -335,7 +366,7 @@ OpenGL 3.3, as does the ignored Rust test, and finishes with `SHADER PARITY PASS
 3. **Phase 3 — GPU Renderer, Text, Lyrics Overlay & Video Pipeline (`still`, `stills`, `render`)**
    - Port `stviz/gl.py`, `stviz/text.py`, `stviz/overlay.py`, GL parts of `stviz/lyrics.py`, `stviz/preview.py`, `stviz/pipeline.py`.
    - Crates: `glow` (already used by `ui/`) + headless WGL OpenGL 3.3 Core context (including `WF_PARTICLES` point pass, bloom pyramid, composite); `cosmic-text` or `rustybuzz` + `swash` for variable-font kerning/fallback (replacing manual GPOS parsing in `text.py`).
-   - The context, shader assembly and the OpenGL 3.3 probe in `api::preflight()` are done.
+   - The context, shader assembly, the OpenGL 3.3 probe in `api::preflight()` and frame drawing are done.
    - Verify visual parity against Python stills across scenes & palettes, `preview qa` flash limit (≤3 flashes/s over a quarter of the frame), and `tests/acceptance.py` equivalence.
 4. **Phase 4 — Lyric Auto-Timing (`lyrics`, `speech`)**
    - Port `stviz/timing.py` replacing `faster-whisper` / `ctranslate2` with **`whisper.cpp`** (`whisper-rs` or on-demand `whisper-cli.exe` + GGML `large-v3-turbo` model downloaded on demand to `%LOCALAPPDATA%\WaveForm\speech`, SHA-256 verified before use).

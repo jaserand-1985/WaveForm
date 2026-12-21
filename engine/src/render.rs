@@ -1,0 +1,553 @@
+//! Draws one frame: the scenes, the ring layer, bloom and the final pass, to RGB bytes ready for ffmpeg (`Engine` in
+//! `stviz/gl.py`). The look itself lives in `shaders/`. This file moves data in and pixels out.
+
+use std::path::{Path, PathBuf};
+
+use image::{RgbImage, RgbaImage};
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::cover::Middle;
+use crate::gpu::{Blend, Context, Format, Program, Target, Texture};
+use crate::playback::{CLOCKS, HISTORY, Moment, Pace, Playback, SPECTRUM, WAVE};
+use crate::sampling::Stream;
+use crate::scenes;
+use crate::shaders::{self, FULL, STRIPS, Source};
+
+/// A scene's settings for the passes after it. Its meta "post" overrides any of these.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(default)]
+struct Post {
+    bloom: f64,
+    threshold: f64,
+    exposure: f64,
+    vignette: f64,
+    ca: f64,
+    grain: f64,
+    sat: f64,
+    contrast: f64,
+    /// The zoom on each kick, times this, then the same for a drop's zoom and its white flash.
+    punch: f64,
+    punch_impact: f64,
+    flash: f64,
+}
+
+impl Default for Post {
+    fn default() -> Self {
+        Self { bloom: 0.9, threshold: 0.7, exposure: 1., vignette: 0.35, ca: 1., grain: 1., sat: 1., contrast: 1., punch: 1., punch_impact: 1., flash: 1. }
+    }
+}
+
+impl Post {
+    fn mix(self, to: Self, k: f64) -> Self {
+        let at = |a: f64, b: f64| lerp(a, b, k);
+        Self {
+            bloom: at(self.bloom, to.bloom),
+            threshold: at(self.threshold, to.threshold),
+            exposure: at(self.exposure, to.exposure),
+            vignette: at(self.vignette, to.vignette),
+            ca: at(self.ca, to.ca),
+            grain: at(self.grain, to.grain),
+            sat: at(self.sat, to.sat),
+            contrast: at(self.contrast, to.contrast),
+            punch: at(self.punch, to.punch),
+            punch_impact: at(self.punch_impact, to.punch_impact),
+            flash: at(self.flash, to.flash),
+        }
+    }
+}
+
+/// Reactions every scene gets for free (`gl.HOUSE`, where the owner's reasons for these numbers are kept).
+mod house {
+    /// Zoom on a kick at full size and on a drop, as a fraction of the frame.
+    pub const PUNCH: f64 = 0.0124;
+    pub const PUNCH_IMPACT: f64 = 0.045;
+    pub const FLASH: f64 = 1.0;
+    /// Color fringe at the corners: at rest, on a kick, on a drop.
+    pub const CA: f64 = 0.0015;
+    pub const CA_KICK: f64 = 0.006;
+    pub const CA_IMPACT: f64 = 0.02;
+    pub const BLOOM_KICK: f64 = 0.14;
+    pub const BLOOM_IMPACT: f64 = 0.8;
+    pub const BUILD_DIM: f64 = 0.12;
+    pub const BUILD_VIGNETTE: f64 = 0.25;
+    pub const BUILD_DESAT: f64 = 0.15;
+    pub const GRAIN: f64 = 0.018;
+    pub const COVER_HAZE: f64 = 0.3;
+    /// How much of a kick's light a scene shows unless its meta "kick_light" says.
+    pub const KICK_LIGHT: f64 = 0.75;
+}
+
+/// The share of a frame its sub-frames are spread over.
+const SHUTTER: f64 = 0.5;
+
+/// The strength of the house reactions, 1 as WaveForm has them (`config.toml` [react], or the song's own).
+#[derive(Clone, Copy, Deserialize)]
+#[serde(default)]
+pub struct React {
+    pub camera: f64,
+    pub kick_light: f64,
+    pub flash: f64,
+}
+
+impl Default for React {
+    fn default() -> Self {
+        Self { camera: 1., kick_light: 1., flash: 1. }
+    }
+}
+
+/// A compiled scene and the pictures it draws into.
+pub struct Scene {
+    pub id: String,
+    pub meta: Value,
+    program: Program,
+    post: Post,
+    kick_light: f64,
+    /// Centre and resting radius.
+    pub disc: [f64; 3],
+    /// Shade, rays, dust, shock, rim, reach, pulse.
+    fx: [f64; 7],
+    particles: usize,
+    pace: Pace,
+    /// The scene reads its own last frame, so it has two pictures and draws into them in turn.
+    feedback: bool,
+    pictures: Vec<Target>,
+    next: usize,
+}
+
+impl Scene {
+    fn has(&self, key: &str) -> bool {
+        self.meta.get(key).and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    fn reads(&self, uniform: &str) -> bool {
+        self.program.uniforms.contains_key(uniform)
+    }
+}
+
+/// What the video decides about one frame.
+pub struct Shot {
+    /// Five colors in linear light, background to hot accent.
+    pub palette: [[f32; 3]; 5],
+    /// 0 to 1, the same for a whole render.
+    pub seed: f64,
+    /// How much of the drop's scene is on screen.
+    pub mix: f64,
+    /// 0 is black.
+    pub fade: f64,
+    /// Opacity of the title.
+    pub overlay: f64,
+}
+
+/// The disc and ring settings of one frame, shared by every scene in it.
+struct Disc {
+    place: [f64; 3],
+    rest: f64,
+    fx: [f64; 7],
+}
+
+pub struct Renderer {
+    context: Context,
+    root: PathBuf,
+    size: (u32, u32),
+    /// Sub-frames averaged into each frame, for smooth edges and motion blur.
+    samples: usize,
+    spectrum: Texture,
+    wave: Texture,
+    noise: Texture,
+    black: Texture,
+    art: Option<Texture>,
+    overlay: Option<Texture>,
+    cover: Option<Texture>,
+    /// The disc's diameter as a share of its picture's side.
+    cover_k: f64,
+    badge_light: u8,
+    meter_colors: ([f64; 3], [f64; 3]),
+    /// Half size, quarter size and so on.
+    bloom: Vec<Target>,
+    out: Target,
+    down: Program,
+    up: Program,
+    composite: Program,
+    pub react: React,
+    /// The song's own framing (`cover::framing`): how much of the cover shows behind a look, its vignette, its light.
+    pub framing: (f64, f64, f64),
+}
+
+fn lerp(a: f64, b: f64, k: f64) -> f64 {
+    (1. - k) * a + k * b
+}
+
+fn halton(mut i: usize, base: usize) -> f64 {
+    let (mut step, mut sum) = (1., 0.);
+    while i > 0 {
+        step /= base as f64;
+        sum += step * (i % base) as f64;
+        i /= base;
+    }
+    sum
+}
+
+impl Renderer {
+    pub fn new(root: &Path, width: u32, height: u32, samples: usize) -> Result<Self, String> {
+        if height < 32 || width < 2 || samples == 0 {
+            return Err(format!("cannot draw {width}x{height} with {samples} samples"));
+        }
+        let context = Context::open()?;
+        let post = |name: &str| context.program(&Source::post(root, name)?).map_err(|e| format!("{name}.glsl: {e}"));
+        let (down, up, composite) = (post("down")?, post("up")?, post("composite")?);
+        context.start(&down).set("u_a", 0).set("u_b", 1).set("u_r", 2);
+        let last = context.start(&composite);
+        for (unit, name) in ["u_a", "u_b", "u_bloom", "u_overlay", "u_cover", "u_r", "u_l0", "u_l1", "u_l2"].into_iter().enumerate() {
+            last.set(name, unit as i32);
+        }
+        let mut bloom = Vec::new();
+        let (mut w, mut h) = (width / 2, height / 2);
+        while h >= 16 && bloom.len() < 7 {
+            bloom.push(context.target(w, h, Format::Light)?);
+            (w, h) = (w / 2, h / 2);
+        }
+        Ok(Self {
+            root: root.to_path_buf(),
+            size: (width, height),
+            samples,
+            spectrum: context.texture(SPECTRUM as u32, HISTORY as u32, Format::Grey, None)?,
+            wave: context.texture(WAVE as u32, 1, Format::Pair, None)?,
+            noise: context.cube(64, &Stream::noise().bytes(4 * 64 * 64 * 64))?,
+            black: context.texture(1, 1, Format::Rgba, Some(&[0; 4]))?,
+            art: None,
+            overlay: None,
+            cover: None,
+            cover_k: 1.,
+            badge_light: 0,
+            meter_colors: Default::default(),
+            bloom,
+            out: context.target(width, height, Format::Rgba)?,
+            down,
+            up,
+            composite,
+            react: React::default(),
+            framing: (0., 1., 1.),
+            context,
+        })
+    }
+
+    /// The graphics card and driver, for the log.
+    pub fn card(&self) -> String {
+        format!("{} | {}", self.context.renderer, self.context.version)
+    }
+
+    pub fn scene(&self, id: &str) -> Result<Scene, String> {
+        let meta = scenes::scene_meta(&self.root, id)?;
+        let (disc, _, fx) = scenes::disc_spec(&self.root, &meta)?;
+        let program = self.context.scene(&self.root, &meta)?;
+        let running = self.context.start(&program);
+        for (unit, name) in ["u_spec", "u_wave", "u_prev", "u_art", "u_noise", "u_ring"].into_iter().enumerate() {
+            running.set(name, unit as i32);
+        }
+        let ask = |key: &str| meta.get(key).filter(|v| !v.is_null()).cloned();
+        let wrong = |key: &str, e: serde_json::Error| format!("{id}: meta '{key}': {e}");
+        let feedback = ask("feedback").and_then(|v| v.as_bool()).unwrap_or(false);
+        let (w, h) = self.size;
+        Ok(Scene {
+            id: id.to_string(),
+            post: ask("post").map(serde_json::from_value).transpose().map_err(|e| wrong("post", e))?.unwrap_or_default(),
+            pace: ask("clock").map(serde_json::from_value).transpose().map_err(|e| wrong("clock", e))?,
+            kick_light: ask("kick_light").and_then(|v| v.as_f64()).unwrap_or(house::KICK_LIGHT),
+            fx: ["shade", "rays", "dust", "shock", "rim", "reach", "pulse"].map(|k| fx[k]),
+            particles: shaders::particles(&meta),
+            pictures: (0..if feedback { 2 } else { 1 }).map(|_| self.context.target(w, h, Format::Light)).collect::<Result<_, _>>()?,
+            disc,
+            program,
+            feedback,
+            next: 0,
+            meta,
+        })
+    }
+
+    /// Forget a feedback scene's past, for when it comes back on screen.
+    pub fn reset(&self, scene: &Scene) {
+        for picture in &scene.pictures {
+            self.context.clear(picture);
+        }
+    }
+
+    fn picture(&self, width: u32, height: u32, rgba: &[u8], old: Option<Texture>) -> Result<Texture, String> {
+        if let Some(old) = old {
+            self.context.free(old);
+        }
+        self.context.texture(width, height, Format::Rgba, Some(rgba))
+    }
+
+    /// The picture behind the scenes (`Dress::pictures`).
+    pub fn set_art(&mut self, img: &RgbImage) -> Result<(), String> {
+        let rgba: Vec<u8> = img.pixels().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        let old = self.art.take();
+        let texture = self.picture(img.width(), img.height(), &rgba, old)?;
+        self.context.mipmap(texture);
+        self.art = Some(texture);
+        Ok(())
+    }
+
+    /// The title, as large as the frame, with premultiplied alpha. It may be set again every frame.
+    pub fn set_overlay(&mut self, img: &RgbaImage) -> Result<(), String> {
+        if img.dimensions() != self.size {
+            return Err("the title must match the frame size".into());
+        }
+        let old = self.overlay.take();
+        self.overlay = Some(self.picture(img.width(), img.height(), img.as_raw(), old)?);
+        Ok(())
+    }
+
+    /// The disc's picture (`Dress::pictures`), or nothing in the disc.
+    pub fn set_cover(&mut self, middle: Option<&Middle>) -> Result<(), String> {
+        let old = self.cover.take();
+        let Some(middle) = middle else {
+            if let Some(old) = old {
+                self.context.free(old);
+            }
+            (self.cover_k, self.badge_light) = (1., 0);
+            return Ok(());
+        };
+        let (w, h) = middle.sprite.dimensions();
+        if w != h {
+            return Err("the disc's picture must be square".into());
+        }
+        let texture = self.picture(w, h, middle.sprite.as_raw(), old)?;
+        self.context.mipmap(texture);
+        self.cover = Some(texture);
+        self.cover_k = f64::from(w - 2) / f64::from(w);
+        self.badge_light = middle.badge_light;
+        self.meter_colors = middle.meter_colors.unwrap_or_default();
+        Ok(())
+    }
+
+    /// Draw video frame `i`: width x height x 3 bytes of RGB, the top row first.
+    ///
+    /// `drop` is the scene a drop brings in, `shot.mix` how much of it shows. A scene that does not show is not drawn,
+    /// unless it reads its own last frame: that one keeps going so it is alive when it comes in. `ring` is the ring
+    /// layer drawn over both. The disc is the main scene's, moving to the drop scene's by the mix.
+    pub fn frame(
+        &mut self,
+        show: &Playback,
+        i: usize,
+        main: &mut Scene,
+        drop: Option<&mut Scene>,
+        ring: Option<&mut Scene>,
+        shot: &Shot,
+    ) -> Result<Vec<u8>, String> {
+        self.context.write(self.spectrum, SPECTRUM as u32, HISTORY as u32, Format::Grey, &show.spectrum(i));
+        self.context.mipmap(self.spectrum);
+        let wave: Vec<u8> = show.wave(i).as_flattened().iter().flat_map(|v| v.to_le_bytes()).collect();
+        self.context.write(self.wave, WAVE as u32, 1, Format::Pair, &wave);
+
+        let now = show.at(i);
+        let mix = if drop.is_some() { shot.mix } else { 0. };
+        let other: &Scene = drop.as_deref().unwrap_or(main);
+        let kick_light = lerp(main.kick_light, other.kick_light, mix) * self.react.kick_light;
+        let post = main.post.mix(other.post, mix);
+        let between = |a: &[f64], b: &[f64], k: usize| lerp(a[k], b[k], mix);
+        let fx: [f64; 7] = std::array::from_fn(|k| between(&main.fx, &other.fx, k));
+        let [x, y, rest] = [0, 1, 2].map(|k| between(&main.disc, &other.disc, k));
+        let disc = Disc { place: [x, y, show.radius(i, rest, fx[6])], rest, fx };
+
+        // The ring comes first, because a scene may mirror it.
+        let ringed = ring.map(|r| self.draw(show, &now, r, shot, &disc, kick_light, None)).transpose()?;
+        let a = if mix < 0.999 || main.feedback { Some(self.draw(show, &now, main, shot, &disc, kick_light, ringed)?) } else { None };
+        // A feedback scene keeps its state in alpha, so there alpha is not how much of the disc shows. An opaque ring
+        // hides the scene under the badge, and a look can light the badge from there.
+        let light = |s: &Scene| ringed.is_some() && self.badge_light != 0 && (s.has("disc_light") || self.badge_light == 2 && s.has("disc_meter"));
+        let about = |s: &Scene| [f64::from(!s.feedback), f64::from(light(s))];
+        let mut sides = [about(main); 2];
+        let mut b = None;
+        if let Some(drop) = drop {
+            sides[1] = about(drop);
+            if a.is_none() {
+                sides[0] = sides[1];
+            }
+            if mix > 0.001 || drop.feedback {
+                b = Some(self.draw(show, &now, drop, shot, &disc, kick_light, ringed)?);
+            }
+        }
+        let shown = [a.or(b), b.or(a)].map(|t| t.expect("the main scene shows unless the drop's does"));
+        self.finish(&now, shown, sides, mix, &post, shot, &disc, kick_light, ringed)
+    }
+
+    /// Draw a full-screen pass or particles in pieces, each handed over at once (see `shaders::STRIPS`). The pieces keep
+    /// the order of a single draw, so the picture is the same.
+    fn in_pieces(&self, first: usize, count: usize, draw: impl Fn(std::ops::Range<usize>)) {
+        let end = first + count;
+        for start in (first..end).step_by(count.div_ceil(STRIPS)) {
+            draw(start..end.min(start + count.div_ceil(STRIPS)));
+            self.context.flush();
+        }
+    }
+
+    /// Draw one scene into its own picture. `ring` is this frame's ring layer, for a scene that shows it a second time.
+    #[allow(clippy::too_many_arguments)]
+    fn draw(
+        &self,
+        show: &Playback,
+        now: &Moment,
+        scene: &mut Scene,
+        shot: &Shot,
+        disc: &Disc,
+        kick_light: f64,
+        ring: Option<Texture>,
+    ) -> Result<Texture, String> {
+        let gpu = &self.context;
+        let current = scene.next;
+        scene.next = (current + 1) % scene.pictures.len();
+        let picture = &scene.pictures[current];
+        let before = if scene.feedback { scene.pictures[scene.next].texture } else { self.black };
+        gpu.clear(picture);
+        for (unit, texture) in [self.spectrum, self.wave, before, self.art.unwrap_or(self.black)].into_iter().enumerate() {
+            gpu.bind(unit as u32, texture);
+        }
+        gpu.bind_cube(4, self.noise);
+        gpu.bind(5, ring.unwrap_or(self.black));
+
+        let (fit, _, light) = self.framing;
+        let [shade, rays, dust, shock, rim, reach, _] = disc.fx;
+        let run = gpu.start(&scene.program);
+        run.set("u_res", [f64::from(self.size.0), f64::from(self.size.1)])
+            .set("u_dt", now.step)
+            .set("u_dur", now.duration)
+            .set("u_seed", shot.seed)
+            .set("u_has_art", f64::from(u8::from(self.art.is_some())))
+            .set("u_big", now.big)
+            .set("u_kick_push", now.push)
+            .set("u_badge_light", if ring.is_some() { i32::from(self.badge_light) } else { 0 })
+            .set("u_cover_fit", fit)
+            .set("u_cover_light", if scene.has("backdrop") { light } else { 1. })
+            .set("u_disc", disc.place)
+            .set("u_disc0", disc.rest)
+            .set("u_fx", [shade, rays, dust, shock])
+            .set("u_fx2", [rim, reach, 0.])
+            .set("u_pal", &shot.palette[..])
+            .set("u_hits", &now.rings[..])
+            .set("u_soft", now.soft)
+            .set("u_kick", f64::from(now.kick) * kick_light);
+        for (name, value) in now.plain {
+            run.set(name, value);
+        }
+        if scene.reads("u_discharge") {
+            run.set("u_discharge", &show.discharge(now.index)?[..]);
+        }
+        let clock = (scene.reads("u_clock") || scene.reads("u_clock_ago")).then(|| show.clock(now.index, scene.pace));
+
+        gpu.blend(Blend::Add);
+        gpu.sized_points(scene.particles > 0);
+        // Sub-frames apart in space and time, averaged by adding them up. A feedback scene is smooth in time already.
+        let samples = if scene.feedback { 1 } else { self.samples };
+        for s in 0..samples {
+            let off = ((s as f64 + 0.5) / samples as f64 - 0.5) * SHUTTER;
+            let jitter = if samples > 1 { [halton(s + 1, 2) - 0.5, halton(s + 1, 3) - 0.5] } else { [0.; 2] };
+            run.set("u_time", now.time + off * now.step)
+                .set("u_flow", now.flow.0 + off * now.flow.1)
+                .set("u_jitter", jitter)
+                .set("u_weight", 1. / samples as f64);
+            if let Some(clock) = &clock {
+                let ago: [f32; CLOCKS] = clock.behind.map(|v| (v + off * clock.step) as f32);
+                run.set("u_clock", clock.now + off * clock.step).set("u_clock_ago", &ago[..]);
+            }
+            self.in_pieces(0, FULL, |r| gpu.triangles(r));
+            if scene.particles > 0 {
+                self.in_pieces(FULL, scene.particles, |r| gpu.points(r));
+            }
+        }
+        gpu.sized_points(false);
+        gpu.blend(Blend::Off);
+        Ok(picture.texture)
+    }
+
+    /// Bloom, then the final picture. `sides` holds, for each of the two scenes, whether its alpha says how much of the
+    /// disc shows, and whether it lights the badge.
+    #[allow(clippy::too_many_arguments)]
+    fn finish(
+        &self,
+        now: &Moment,
+        shown: [Texture; 2],
+        sides: [[f64; 2]; 2],
+        mix: f64,
+        post: &Post,
+        shot: &Shot,
+        disc: &Disc,
+        kick_light: f64,
+        ring: Option<Texture>,
+    ) -> Result<Vec<u8>, String> {
+        let gpu = &self.context;
+        let texel = |w: u32, h: u32| [1. / f64::from(w), 1. / f64::from(h)];
+        let alpha = [sides[0][0], sides[1][0]];
+        let ring = ring.unwrap_or(self.black);
+
+        // Down the sizes, the ring joining in the first ...
+        let run = gpu.start(&self.down);
+        let (mut from, mut size) = (shown, self.size);
+        for (k, to) in self.bloom.iter().enumerate() {
+            let first = k == 0;
+            gpu.aim(to);
+            gpu.bind(0, from[0]);
+            gpu.bind(1, from[1]);
+            gpu.bind(2, if first { ring } else { self.black });
+            run.set("u_mix", if first { mix } else { 0. })
+                .set("u_texel", texel(size.0, size.1))
+                .set("u_inv_dst", texel(to.width, to.height))
+                .set("u_threshold", if first { post.threshold } else { -1. })
+                .set("u_vis_use", if first { alpha } else { [0.; 2] });
+            gpu.triangles(0..FULL);
+            (from, size) = ([to.texture; 2], (to.width, to.height));
+        }
+        // ... and back up, each blended into the one above.
+        gpu.blend(Blend::Over);
+        let run = gpu.start(&self.up);
+        for pair in self.bloom.windows(2).rev() {
+            let (to, from) = (&pair[0], &pair[1]);
+            gpu.aim(to);
+            gpu.bind(0, from.texture);
+            run.set("u_texel", texel(from.width, from.height)).set("u_inv_dst", texel(to.width, to.height)).set("u_r", 0.65);
+            gpu.triangles(0..FULL);
+        }
+        gpu.blend(Blend::Off);
+
+        gpu.aim(&self.out);
+        let black = self.black;
+        for (unit, texture) in
+            [shown[0], shown[1], self.bloom[0].texture, self.overlay.unwrap_or(black), self.cover.unwrap_or(black), ring].into_iter().enumerate()
+        {
+            gpu.bind(unit as u32, texture);
+        }
+        let [kick, zoom, impact, build, big] = [now.kick, now.zoom, now.impact, now.build, now.big].map(f64::from);
+        let song = f64::from(now.song);
+        let React { camera, flash, .. } = self.react;
+        let kick = kick_light * kick;
+        let hit = flash * impact;
+        gpu.start(&self.composite)
+            .set("u_res", [f64::from(self.size.0), f64::from(self.size.1)])
+            .set("u_mix", mix)
+            .set("u_frame", now.index as f64)
+            .set("u_fade", shot.fade)
+            .set("u_overlay_a", shot.overlay)
+            .set("u_disc_light", [sides[0][1], sides[1][1]])
+            .set("u_meter_left", self.meter_colors.0)
+            .set("u_meter_right", self.meter_colors.1)
+            .set("u_disc", disc.place)
+            .set("u_cover_k", self.cover_k)
+            .set("u_vis_use", alpha)
+            .set("u_cover_haze", house::COVER_HAZE)
+            .set("u_bloom_k", post.bloom * (1. + house::BLOOM_KICK * kick * (0.2 + 0.8 * big) + house::BLOOM_IMPACT * hit))
+            .set("u_exposure", post.exposure * (1. - house::BUILD_DIM * build))
+            .set("u_vignette", post.vignette + house::BUILD_VIGNETTE * build)
+            .set("u_vignette_k", self.framing.1)
+            .set("u_ca", post.ca * (house::CA + house::CA_KICK * kick * big + house::CA_IMPACT * hit))
+            .set("u_grain", post.grain * house::GRAIN)
+            .set("u_sat", post.sat * (1. - house::BUILD_DESAT * build))
+            .set("u_contrast", post.contrast)
+            // About five frames: a flash, not a fog.
+            .set("u_flash", house::FLASH * post.flash * flash * impact.powi(6))
+            .set("u_punch", camera * (post.punch * house::PUNCH * zoom * big + post.punch_impact * house::PUNCH_IMPACT * impact * song))
+            .set("u_lyr_on", 0.);
+        gpu.triangles(0..FULL);
+        gpu.read(&self.out)
+    }
+}

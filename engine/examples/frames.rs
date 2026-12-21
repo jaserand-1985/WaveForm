@@ -1,0 +1,104 @@
+//! Draw frames of one song with many looks, for parity testing.
+//! Arguments: the project folder, the song and its cover. Each input line is a JSON object; the RGB of the frames it
+//! asks to keep is written to its `out` path, one after another.
+use image::RgbaImage;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{self, BufRead},
+    path::PathBuf,
+    time::Instant,
+};
+use waveform_engine::{
+    cover::{self, Dress},
+    playback::Playback,
+    projection::Track,
+    render::{Renderer, Shot},
+    rings::Style,
+    scenes,
+};
+
+#[derive(Deserialize)]
+struct Case {
+    size: (u32, u32),
+    samples: usize,
+    fps: usize,
+    config: Value,
+    main: String,
+    drop: Option<String>,
+    ring: Option<String>,
+    palette: String,
+    #[serde(default)]
+    tuning: Option<Value>,
+    seed: f64,
+    /// Leave the cover out, behind the look and in the disc.
+    #[serde(default)]
+    bare: bool,
+    /// The title's RGBA, as large as the frame.
+    #[serde(default)]
+    title: Option<PathBuf>,
+    frames: Vec<Ask>,
+    out: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct Ask {
+    i: usize,
+    mix: f64,
+    fade: f64,
+    overlay: f64,
+    keep: bool,
+}
+
+fn main() -> Result<(), String> {
+    let mut args = std::env::args_os().skip(1).map(PathBuf::from);
+    let mut path = || args.next().ok_or("expected the project folder, a song and a cover");
+    let (root, song, art) = (path()?, path()?, path()?);
+    let art = image::open(&art).map_err(|e| e.to_string())?.to_rgb8();
+    let track = Track::decode(&song, true)?;
+    for line in io::stdin().lock().lines() {
+        let case: Case = serde_json::from_str(&line.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let ((w, h), started) = (case.size, Instant::now());
+        let mut draw = Renderer::new(&root, w, h, case.samples)?;
+        let mut main = draw.scene(&case.main)?;
+        let mut drop = case.drop.as_deref().map(|id| draw.scene(id)).transpose()?;
+        let mut ring = case.ring.as_deref().map(|id| draw.scene(id)).transpose()?;
+
+        let events = track.analysis.events(&song, &case.config)?;
+        let style = Style::from_mood(Some(track.mood(&events, &art)?.place()));
+        let show = Playback::new(&track, &events, case.fps, style, &main.meta)?;
+
+        let own = cover::tuning(&root, case.tuning.as_ref())?;
+        let react = cover::reacting(case.config.get("react"), own.as_ref());
+        draw.react = serde_json::from_value(json!(react)).map_err(|e| e.to_string())?;
+        draw.framing = cover::framing(own.as_ref());
+        let (name, colors) = cover::look_colors(&root, &art, &case.palette, own.as_ref())?;
+        if !case.bare {
+            let shown = cover::recolored(own.as_ref()) || name == "cover" || name == "emblem";
+            let rest = drop.as_ref().map_or(0., |d| d.disc[2]).max(main.disc[2]);
+            let px = ((rest * f64::from(h) * 1.06).ceil() as u32).max(8);
+            let look = Dress::new(&case.config, own.as_ref(), &name, shown.then_some(&colors[..]));
+            let (behind, middle) = look.pictures(&root, &art, &main.meta, px)?;
+            draw.set_art(&behind)?;
+            draw.set_cover(Some(&middle))?;
+        }
+        if let Some(title) = &case.title {
+            let rgba = fs::read(title).map_err(|e| e.to_string())?;
+            draw.set_overlay(&RgbaImage::from_raw(w, h, rgba).ok_or("the title's size")?)?;
+        }
+        let palette = scenes::hex_to_linear(&colors).try_into().map_err(|_| "a look has five colors")?;
+        let ready = started.elapsed();
+        let mut out = Vec::new();
+        for ask in &case.frames {
+            let shot = Shot { palette, seed: case.seed, mix: ask.mix, fade: ask.fade, overlay: ask.overlay };
+            let rgb = draw.frame(&show, ask.i, &mut main, drop.as_mut(), ring.as_mut(), &shot)?;
+            if ask.keep {
+                out.extend(rgb);
+            }
+        }
+        fs::write(&case.out, out).map_err(|e| e.to_string())?;
+        println!("{}", json!({"card": draw.card(), "ready": ready.as_secs_f64(), "seconds": started.elapsed().as_secs_f64()}));
+    }
+    Ok(())
+}

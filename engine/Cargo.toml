@@ -42,3 +42,7 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# The tests and parity scripts run this build. Its checks stay on, and floating point gives the same results.
+[profile.dev]
+opt-level = 1
