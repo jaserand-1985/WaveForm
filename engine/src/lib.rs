@@ -2,6 +2,7 @@
 
 pub mod analyze;
 pub mod api;
+pub mod badge;
 pub mod beats;
 pub mod config;
 pub mod cover;
@@ -10,9 +11,12 @@ pub mod encode;
 pub mod hits;
 pub mod looks;
 pub mod lyrics;
+pub mod mood;
 pub mod onsets;
 pub mod projection;
 pub mod rings;
+mod sampling;
 pub mod scenes;
 mod structure;
 pub mod timeline;
+pub mod voltage;

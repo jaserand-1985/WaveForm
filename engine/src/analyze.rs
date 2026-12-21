@@ -15,7 +15,7 @@ pub(crate) fn tick_seconds(tick: usize) -> f64 {
     (tick as f64 * 1000. / RATE as f64).round() / 1000.
 }
 
-pub fn decode_mono(path: &Path) -> Result<Vec<f32>, String> {
+fn decode_bytes(path: &Path) -> Result<Vec<u8>, String> {
     let mut cmd = encode::quiet_command("ffmpeg");
     cmd.args(["-v", "error", "-i"]).arg(path).args(["-vn", "-ac", "2", "-ar", "48000", "-f", "f32le", "-"]);
     let out = encode::run_with_timeout(cmd, Duration::from_secs(300))?;
@@ -25,7 +25,23 @@ pub fn decode_mono(path: &Path) -> Result<Vec<f32>, String> {
     if out.stdout.is_empty() || out.stdout.len() % 8 != 0 {
         return Err("expected stereo PCM samples".into());
     }
-    Ok(out.stdout.chunks_exact(8).map(|p| (f32::from_le_bytes(p[..4].try_into().unwrap()) + f32::from_le_bytes(p[4..].try_into().unwrap())) * 0.5).collect())
+    Ok(out.stdout)
+}
+
+fn stereo(p: &[u8]) -> [f32; 2] {
+    [f32::from_le_bytes(p[..4].try_into().unwrap()), f32::from_le_bytes(p[4..].try_into().unwrap())]
+}
+
+pub fn decode_stereo(path: &Path) -> Result<Vec<[f32; 2]>, String> {
+    Ok(decode_bytes(path)?.chunks_exact(8).map(stereo).collect())
+}
+
+pub(crate) fn mono([l, r]: [f32; 2]) -> f32 {
+    (l + r) * 0.5
+}
+
+pub fn decode_mono(path: &Path) -> Result<Vec<f32>, String> {
+    Ok(decode_bytes(path)?.chunks_exact(8).map(|p| mono(stereo(p))).collect())
 }
 
 pub struct Levels {

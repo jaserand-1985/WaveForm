@@ -33,7 +33,7 @@ fn percussion(mono: &[f32], n: usize) -> Result<Vec<f32>, String> {
     Ok(out)
 }
 
-fn ease(t: f64) -> f64 {
+pub(crate) fn ease(t: f64) -> f64 {
     let u = t.clamp(0., 1.);
     u * u * (3. - 2. * u)
 }

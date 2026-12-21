@@ -1,8 +1,9 @@
 # Rust Engine Port Handoff (2026-12-21)
 
-**Phase 2 is in progress.** The Rust library projects hits and drops to video frames and
-computes ring, camera and impact inputs. The Rust CLI supports automatic drop detection,
-the editor timeline and manual drop editing. The desktop app still calls Python.
+**Phase 2 analysis is implemented in Rust.** The library computes mood, badge motion,
+Voltage, rings, camera movement and impacts for video frames. The Rust CLI supports
+automatic drop detection, the editor timeline and manual drop editing. The historical
+37-song benchmark remains unverified. The desktop app still calls Python.
 
 ## Start here on the fork
 
@@ -97,14 +98,57 @@ GPU drawing. Saving the automatic list preserved the full Rust result at every r
 A separate Rust test checks all 89 default marks in `config.toml` (78 main and 11 soft)
 across the same five rates on neutral curves. All 445 placements matched the expected
 start frames, impact peaks and main-ring decisions. This checks saved timing independently
-of automatic detection. All 35 Rust engine tests, formatting and strict Clippy passed.
-The Phase 1, analysis, timeline and projection parity scripts passed, along with the
-Python acceptance and API suites.
+of automatic detection.
+
+### Mood, badge motion and Voltage
+
+The [effects example](../engine/examples/effects.rs) shows how to prepare a song for
+the renderer. Use [`Track::decode`](../engine/src/projection.rs) once for the track.
+It keeps stereo samples for panning and shares the mono analysis with the drop finder.
+The editor still uses the lighter mono path. Resolve `track.analysis.events(song, cfg)`
+again when pins change. The following calls use those exact events.
+
+1. [`track.mood(&events, &art)`](../engine/src/mood.rs) measures kick and hit rates,
+   drop duration as a fraction of the song, average energy, spectral centroid and Oklab
+   cover lightness. It uses 60 Hz timing at every output quality. Pass the result of
+   `measures.place()` to `looks::Song` and `Style::from_mood(Some(mood))`. This maps
+   energy and brightness to the catalogue scale and sets kick gain and softness.
+   Rust uses a centered, zero-padded window if the clip is too short for Python's
+   five-second sampling offset. Python fails to measure tone in that case.
+2. Call `track.analysis.project(&events, fps)` and `frames.hit_table(style)`. Then
+   [`track.badge(&frames, &events, &table.rows)`](../engine/src/badge.rs) returns
+   motion and attack weights. It softens held bass, preserves quick runs and main
+   arrivals, and requires two distinct kick matches to recover a quieter attack.
+   Recovered attacks leave the camera, light and ring rows intact. Use
+   `badge.radius(&frames, &table, style, i, rest, pulse)` for the disc, including
+   the contraction before an isolated kick.
+3. For Voltage, [`track.voltage(&frames, &badge)`](../engine/src/voltage.rs) computes
+   the 60 Hz sequence and indexes it at the requested video frames. Each frame has
+   43 four-float rows for [`u_discharge`](../shaders/lib/common.glsl). Rows 0–3 hold
+   levels and attacks, 4–27 describe 12 arcs and their destinations, 28–37 hold sky
+   bolts and 38–42 track five notes with stereo position. [Fixed random streams](../engine/src/sampling.rs)
+   reproduce Python's tone sampling and independent arc timing without Python at runtime.
+
+[Effects parity](../engine/tests/parity_effects.py) compared ten combinations of synthetic
+audio and frame rate on Windows x64. Mood coordinates and badge attack frames matched
+Python exactly. The test checks all six mood measurements, attack weights, motion and
+the disc radius from Python's scene inputs. The badge recovered the quiet kick at
+2.23 seconds only with both references. A main drop preserved the held attack at
+4 seconds when the pins changed on the same track.
+
+All 43 Voltage rows matched within 0.00002 per component. The largest absolute error
+was 0.00001586. Arc and sky bolt IDs matched exactly, including the start and end
+frames. Alternating left and right notes exercised panning at 24, 25, 30, 50 and 60 fps.
+Silence produced no arcs, bolts or notes. These comparisons cover the shader inputs.
+
+All 41 Rust engine tests, formatting and strict Clippy passed. The Phase 1, analysis,
+timeline, projection and effects parity scripts passed, along with the Python
+acceptance and API suites.
 
 ### Remaining Phase 2 work
 
-Badge motion, Voltage and mood remain open. The Rust GPU renderer and pixel comparisons
-belong to Phase 3. Keep desktop integration for Phase 5.
+The remaining validation is the original music benchmark. The Rust GPU renderer and
+pixel comparisons belong to Phase 3. Keep desktop integration for Phase 5.
 
 The historical 37-song score is unverified. Reproducing it requires the original audio and
 91 reviewed marks. The [timing review](AUDIO_TIMING_REVIEW.md) describes the two audio folders
@@ -217,6 +261,7 @@ Pop-Location
 .\.venv\Scripts\python.exe engine\tests\parity_phase2.py
 .\.venv\Scripts\python.exe engine\tests\parity_timeline.py
 .\.venv\Scripts\python.exe engine\tests\parity_projection.py
+.\.venv\Scripts\python.exe engine\tests\parity_effects.py
 .\.venv\Scripts\python.exe -m stviz.analyze --selftest
 .\.venv\Scripts\python.exe tests\acceptance.py
 .\.venv\Scripts\python.exe tests\api_test.py
@@ -227,7 +272,8 @@ Each command should exit 0. The Phase 1 script runs the debug binary and prints
 `Level and drop editing parity passed`. The separate timeline comparison runs the
 automatic finder in each engine and finishes with `TIMELINE PARITY PASSED`.
 The projection test uses the [project example](../engine/examples/project.rs) and finishes
-with `PROJECTION PARITY PASSED`. This example is a test driver outside the desktop API.
+with `PROJECTION PARITY PASSED`. The effects test uses the `effects` example and finishes
+with `EFFECTS PARITY PASSED`. Both examples are test drivers outside the desktop API.
 
 ## Phase-by-Phase Roadmap
 
@@ -235,7 +281,7 @@ with `PROJECTION PARITY PASSED`. This example is a test driver outside the deskt
    - Keep the checks above passing as later phases add commands. The OpenGL preflight probe
      belongs to Phase 3. The app continues to invoke Python until integration.
 2. **Phase 2 — Audio Analysis, Voltage, Badge, Mood (`timeline`, `drops`)**
-   - Port `stviz/analyze.py`, `stviz/voltage.py`, `stviz/badge.py`, `stviz/mood.py`.
+   - The Rust analysis, Voltage, badge and mood modules are available for Phase 3.
    - Crates: `realfft` / `rustfft` + `rayon`.
    - Keep Python as oracle. Must pass `stviz/analyze.py --selftest` parity and `tools/drop_score.py` targets (from `CLAUDE.md`):
      - Source & 60 fps: 74/76 main drops with ring, ≤3 false rings, 12/15 soft drops.

@@ -7,8 +7,28 @@ use serde_json::Value;
 use std::path::Path;
 use std::sync::OnceLock;
 
-const FINE: usize = 240;
-const EXACT: usize = 3000;
+pub(crate) const FINE: usize = 240;
+pub(crate) const EXACT: usize = 3000;
+
+/// Retain both channels for scene effects. The editor can use Analysis alone.
+pub struct Track {
+    pub analysis: Analysis,
+    pub(crate) pcm: Vec<[f32; 2]>,
+    pub(crate) punch: OnceLock<Result<crate::badge::Punch, String>>,
+    pub(crate) tone: OnceLock<Result<f64, String>>,
+}
+
+impl Track {
+    pub fn decode(path: &Path, trim: bool) -> Result<Self, String> {
+        Self::listen(crate::analyze::decode_stereo(path)?, trim)
+    }
+
+    pub fn listen(pcm: Vec<[f32; 2]>, trim: bool) -> Result<Self, String> {
+        let signal: Vec<_> = pcm.iter().copied().map(crate::analyze::mono).collect();
+        let analysis = Analysis::listen(&signal, trim)?;
+        Ok(Self { analysis, pcm, punch: OnceLock::new(), tone: OnceLock::new() })
+    }
+}
 
 /// Integer nearest frame. Exactly half a frame goes to the later frame.
 pub(crate) fn frame_at(tick: usize, rate: usize, fps: usize) -> usize {
@@ -50,7 +70,7 @@ fn events_on(source: &[ExactEvent], fps: usize, n: usize) -> Vec<Event> {
 /// Audio-rate data retained across changes to quality, settings and manual pins.
 pub struct Analysis {
     pub(crate) levels: Levels,
-    music: structure::Music,
+    pub(crate) music: structure::Music,
     pub(crate) hits: Vec<[f32; 6]>,
     high: Vec<(usize, f32)>,
     pub found: Vec<drops::Found>,
@@ -214,7 +234,7 @@ fn impulses(n: usize, fps: usize, peaks: &[(usize, f32)], tau: f64) -> (Vec<f32>
     (impulse, acc)
 }
 
-fn drop_curves(events: &[Event], n: usize, fps: usize) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+pub(crate) fn drop_curves(events: &[Event], n: usize, fps: usize) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
     let mut mask = vec![0.; n];
     let mut build = vec![0.; n];
     let mut impact = vec![0.; n];
