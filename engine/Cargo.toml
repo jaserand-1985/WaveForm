@@ -19,6 +19,7 @@ jpeg-encoder = "0.7.1"
 libm = "0.2"
 rand = "0.8"
 rayon = "1"
+realfft = "3.5.1"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

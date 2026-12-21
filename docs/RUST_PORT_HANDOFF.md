@@ -1,6 +1,6 @@
 # Rust Engine Port Handoff (2026-12-20)
 
-**Phase 1 passed on Windows.** Next up is Phase 2, audio analysis for `timeline` and `drops`.
+**Phase 2 is in progress.** The Rust CLI supports manual drop editing. Work on automatic detection and the desktop timeline continues below.
 
 ## Start here on the fork
 
@@ -14,6 +14,32 @@ schedule and a CTranslate2 speech helper. This handoff uses the later five-phase
 single crate actually on disk. The owner selected **whisper.cpp without Python** for lyric timing.
 Use the earlier plan's parity criteria alongside this roadmap. No speech backend has been ported yet.
 The [desktop request flow](AUTHENTICATION.md) still goes through Python.
+
+### Phase 2 checkpoint
+
+- [Analysis](../engine/src/analyze.rs) decodes 48 kHz stereo with FFmpeg and measures four
+  levels on centered Hann-windowed FFTs at 60 Hz. It applies Python's percentile normalization,
+  attack and release, and two-second silence-tail rule. The drop editor caches the last
+  valid millisecond under `.cache/analysis-rs` by path, file size, modification time and trim setting.
+- [Onsets](../engine/src/onsets.rs) computes high-frequency onsets and the four-column drum
+  candidate table used by the automatic finder. [Beat estimation](../engine/src/beats.rs)
+  scans those candidates for a steady period, phase and step.
+- [The drops handler](../engine/src/api.rs) sorts manual main and soft drops, validates their
+  millisecond positions, and writes the list and retained finder ticks together. Clearing an
+  override restores the configured list. A changed source file invalidates retained ticks.
+- [Phase 2 parity](../engine/tests/parity_phase2.py) compares Rust and Python on the 56-second
+  synthetic song, a shorter recording with a silent tail and a fully silent recording. It
+  compares analysis ticks, curves, drum rows, onsets, the steady beat grid and the last accepted
+  millisecond. The CLI tests compare replies and on-disk settings, including rejected edits,
+  retained snapshots, cache reuse and replacement of a song file.
+- On Windows x64, the 56-second fixture produced 3,121 trimmed ticks, 99 drum candidates and
+  a 120 BPM grid. All candidate ticks matched Python. Across the four analysis runs, the
+  maximum absolute level error was 0.0000032 (tolerance 0.0002). The Python self-test,
+  all 18 engine unit tests and strict Clippy passed.
+- **Next implementation work** includes the 240 Hz picture-hit detector, adaptive beat map,
+  section and drop selection, event projection, and assembling `timeline`. Badge motion,
+  Voltage and mood remain open. The 37-song benchmark needs the original media, frozen labels
+  and a native finder to score. The synthetic tests exercise the components listed above.
 
 ### Phase 1 results
 
@@ -74,7 +100,7 @@ desktop app. The UI, Python reference engine, shaders, installer and release wor
 - `engine/src/lyrics.rs` — port of non-GL `stviz/lyrics.py` + metadata helpers from `stviz/timing.py` (`decode_text_any` with CP1252 high-byte table, `parse_lrc`, `editor_lines`, `checks_of`, `outs_of`, `written_lines`, `tag_text`, `written`, `is_lrc`, `is_auto`, `is_hand`, `rules_of`, `style_for`, `skip_parens`, `wanted`).
 - `engine/src/api.rs` — JSON-lines API handlers for:
   - Implemented: `info`, `settings`, `covers`, `audio`, `colors`, `encoders`, `checks`.
-  - Deferred (return exit code `2` with `"command '<cmd>' is not yet ported to Rust"`): `timeline`, `drops`, `still`, `stills`, `render`, `lyrics`, `speech`.
+  - Phase 2 adds `drops`. Deferred commands are `timeline`, `still`, `stills`, `render`, `lyrics` and `speech`.
   - Note: `preflight()` inside `api.rs` has a `// Phase 3: OpenGL 3.3 probe.` placeholder comment.
 - `engine/tests/parity_phase1.py` compares six commands with Python and runs the Rust-only `checks` command. Python exposes `api.checks()` as a function. Fixtures use temporary project copies, a synthetic WAV and an MP4 with a letterboxed first frame.
 - Upstream already included the identical `shaders/scenes/astrolux.glsl` in v0.1.0.71. The local file and its modification time were preserved.
@@ -96,10 +122,12 @@ Push-Location engine
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo build --locked
+cargo build --locked --example levels
 cargo test --locked
 Pop-Location
 
 .\.venv\Scripts\python.exe engine\tests\parity_phase1.py
+.\.venv\Scripts\python.exe engine\tests\parity_phase2.py
 .\.venv\Scripts\python.exe tests\acceptance.py
 .\.venv\Scripts\python.exe tests\api_test.py
 ```

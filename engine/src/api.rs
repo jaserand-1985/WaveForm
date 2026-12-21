@@ -829,6 +829,93 @@ pub fn cmd_colors(root: &Path, req: &Value) -> Result<i32, String> {
     Ok(0)
 }
 
+fn drop_entry(value: &Value, seconds: f64, last_ms: i64) -> Result<(i64, Value), String> {
+    let (time, soft) = if let Some(t) = value.as_f64() {
+        (t, false)
+    } else if let Some(text) = value.as_str() {
+        let lower = text.trim().to_lowercase();
+        let time =
+            lower.replace("soft", "").trim().parse::<f64>().map_err(|_| format!("\"{text}\" is not a drop: a time in seconds, or \"<seconds> soft\""))?;
+        (time, lower.ends_with("soft"))
+    } else {
+        return Err("a drop is a time in seconds, or \"<seconds> soft\"".into());
+    };
+    let ms = (time * 1000.).round_ties_even() as i64;
+    if !time.is_finite() || ms <= 0 || time >= seconds {
+        return Err(format!("a drop at {time:.3} s is outside the song (0 to {seconds:.1} s)"));
+    }
+    if ms > last_ms {
+        return Err(format!("a drop at {time:.3} s is after the music ends: the last place a drop can start is {:.3} s", last_ms as f64 / 1000.));
+    }
+    let t = ms as f64 / 1000.;
+    Ok((
+        ms,
+        if soft {
+            let digits = if ms % 10 == 0 { 2 } else { 3 };
+            json!(format!("{t:.digits$} soft"))
+        } else {
+            json!(t)
+        },
+    ))
+}
+
+fn cmd_drops(root: &Path, req: &Value) -> Result<i32, String> {
+    let song = find_song_path(root, req.get("song").and_then(Value::as_str).ok_or("missing: 'song'")?)?;
+    let title = config::stem_str(&song);
+    let cfg = config::load(None, root, true)?;
+    let want = req.get("drops").unwrap_or(&Value::Null);
+    let mut saved = None;
+    let mut snapshot = None;
+    if !want.is_null() {
+        let entries = want.as_array().ok_or("\"drops\" must be a list of drops ([] for none), or null")?;
+        let mut times = Vec::new();
+        if !entries.is_empty() {
+            let seconds = encode::duration(&song);
+            let trim = cfg["timing"]["trim_silence"].as_bool().unwrap_or(true);
+            let last = crate::analyze::last_start_ms(root, &song, trim)?;
+            for value in entries {
+                times.push(drop_entry(value, seconds, last)?);
+            }
+            times.sort_by_key(|entry| entry.0);
+        }
+        let list: Vec<_> = times.into_iter().map(|entry| entry.1).collect();
+        if let Some(id) = file_id(&song)
+            && req.get("file").is_none_or(|v| v.is_null() || v.as_str() == Some(&id))
+            && let Some(candidates) = req.get("kept").and_then(Value::as_array)
+        {
+            let proposed = json!({"drops": {&title: &list}, "found_drops": {&title: {"file": &id,"rate":RATE,"drops":candidates}}});
+            if let Some(kept) = kept_list(&song, &proposed) {
+                snapshot = Some(json!({"file":id, "rate":RATE, "drops":kept}));
+            }
+        }
+        saved = Some(json!(list));
+    }
+    let mut user = read_user(root)?;
+    for (key, value) in [("drops", saved), ("found_drops", snapshot)] {
+        let table = user.entry(key).or_insert_with(|| json!({})).as_object_mut().ok_or_else(|| format!("{key} must be a table"))?;
+        if let Some(v) = value {
+            table.insert(title.clone(), v);
+        } else {
+            table.remove(&title);
+        }
+        if table.is_empty() {
+            user.remove(key);
+        }
+    }
+    // Validate the resulting configuration before changing the persisted overrides.
+    let merged = config::load(Some(&Value::Object(user.clone())), root, false)?;
+    write_user(root, &user)?;
+    let source = if !want.is_null() {
+        Some("app")
+    } else if merged["drops"].get(&title).is_some() {
+        Some("config")
+    } else {
+        None
+    };
+    say(&json!({"saved":root.join("user.json"),"pinned":merged["drops"].get(&title),"kept":kept_list(&song,&merged),"source":source}));
+    Ok(0)
+}
+
 pub fn cmd_encoders() -> i32 {
     let gpu = encode::gpu_encoder().map(|g| json!({ "maker": g.maker, "codec": g.codec }));
     say(&json!({ "gpu": gpu }));
@@ -845,7 +932,8 @@ pub fn dispatch(root: &Path, cmd: &str, req: &Value) -> i32 {
         "colors" => cmd_colors(root, req),
         "encoders" => Ok(cmd_encoders()),
         "checks" => return cmd_checks(root),
-        "timeline" | "drops" | "still" | "stills" | "render" | "lyrics" | "speech" => Err(format!("command '{cmd}' is not yet ported to Rust")),
+        "drops" => cmd_drops(root, req),
+        "timeline" | "still" | "stills" | "render" | "lyrics" | "speech" => Err(format!("command '{cmd}' is not yet ported to Rust")),
         _ => {
             Err("say what to do: info, render, still, stills, covers, settings, timeline, drops, audio, lyrics, speech, colors, encoders or checks".to_string())
         }
