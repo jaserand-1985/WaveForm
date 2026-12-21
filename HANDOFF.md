@@ -21,6 +21,16 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
+## Astrolux, another agent's look (2026-12-20; role `pick`; the owner: "added a new visual, release it", released in 0.1.0.71)
+
+- `shaders/scenes/astrolux.glsl` (its comments say what each part does): three armillary rings round the cover over a
+  mirror pool, crystal blades to the spectrum, braided ribbons carrying the notes (`clock_age`), the waveform on the
+  outer ring, a shockwave and a globe lattice on drops, a jewel once round per song. 733,184 particles. The cover is in
+  the disc (not a badge look) and behind (`cover_stage`, so Size and Brightness apply). Released as it came: nothing in
+  it was changed here.
+- Checked before it was committed: stills (calm, groove, drop, the channel's palette), acceptance, API; `preview qa`
+  (flash, over, dark, fog, jump, drop/x): Break The Sky 0.0, 0, 0, 0, 2.1, 1.56; Nova Horizon 0.0, 0, 0, 0, 1.0, 1.50.
+
 ## Gargantua and Eclipse II (2026-12-19; role `pick`; the owner: "push new look updates", released in 0.1.0.70)
 
 - **Gargantua**, `shaders/scenes/periapsis.glsl` (its comments say what each part does), Codex's black hole, finished by

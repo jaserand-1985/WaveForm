@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0.71
+
+- Look: Astrolux, under Pick. Three rings of light turn round the cover, like an old armillary sphere, above a still black pool that mirrors them. Crystal blades stand round the inner ring, each to a part of the sound from bass to treble. Ribbons of light braid round the two inner rings and carry each note along them, and the outer ring draws the sound wave. The rings draw in while a drop builds and open out when it lands, with a ring of colored light spreading from the cover and a lattice of arcs opening round it like a globe. A jewel circles the cover once per song. The cover glows faintly behind the stars, and its Size and Brightness in Appearance apply.
+
 ## 0.1.0.70
 
 - Look: Gargantua, under Pick. A black hole hangs over a mountain inlet at night, its disk of glowing gas bent up over it and down under it by its gravity. A note lights its own stream of gas, then lifts it, and its light travels out through the disk. A fine line just inside the bright ring draws the sound wave. Bass runs along the front of the disk and across the water, and high notes make the stars glint. The gas shines more in loud parts, and a drop sends a wave of light out through the disk and over the mountains and the water. A small craft flies across the valley once per song. The cover glows behind the stars, and its Size and Brightness in Appearance apply.

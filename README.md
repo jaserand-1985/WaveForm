@@ -82,6 +82,11 @@ edge, bass at the sides and treble above and below, and each note travels outwar
 edge, each to a note of its own. The light draws in while a drop builds and bursts outward when it lands, with a shell
 of sparks. A bright bead of sunlight circles the badge once per song.
 
+**Astrolux**, under **Pick**, turns three rings of light round the cover, like an old armillary sphere, above a still
+black pool that mirrors them. Crystal blades stand round the inner ring, each to a part of the sound, ribbons of light
+braid round the two inner rings and carry each note along them, and the outer ring draws the sound wave. On drops the
+rings open out, a ring of colored light spreads from the cover and a lattice of arcs opens round it like a globe.
+
 If your logo has an equalizer printed above and below its name, a song's **Appearance** sheet has **Play its
 equalizer** beside its badge: its bars then light up with that song's music in the Default looks, Glasswing,
 Cymatics, Voltage, Magnetar, Mandala II and Eclipse II. It is off until you switch it on for a song, and it only shows
@@ -95,8 +100,8 @@ Settings (your logo in the looks made round a logo, the cover in the others), or
 WaveForm's badge or a picture of your own. It also chooses how its picture reacts: camera movement, kick brightness
 and drop flash of its own, in place of Settings' (each slider is as in Settings until you move it; **Use Settings'**
 or a double-click gives it back). Under **The cover behind**, the looks that spread the cover behind them (the Default
-looks, Glasswing, Cymatics, Voltage, Magnetar, Mandala II, Aurora II, Gargantua and Eclipse II) can show more of it:
-**Size** goes from **Fill** (the cover fills the picture and its top and bottom are cut, as the looks were made) to
+looks, Glasswing, Cymatics, Voltage, Magnetar, Mandala II, Aurora II, Gargantua, Eclipse II and Astrolux) can show
+more of it: **Size** goes from **Fill** (the cover fills the picture and its top and bottom are cut, as the looks were made) to
 **Whole** (all of a square cover, its sides dark, its edges fading into them). **Brightness** makes that cover darker or
 brighter than the look has it.
 **Vignette** makes the picture's edges darker or lighter than the look has them. **Reset…** gives the song back to

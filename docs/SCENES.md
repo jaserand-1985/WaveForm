@@ -181,6 +181,10 @@ larger).
 round the badge's centre at its resting size and placed at the end (`placed()`), so lyrics can lift and shrink the whole
 figure. The bead of sunlight burns over the badge's edge by taking its light from the disc's visibility there.
 
+**Astrolux** (`astrolux.glsl`, **Look → Pick**) draws its ribbons, blade sparks, globe lattice, drop shockwave and dust
+with it: 733,184 points in five pools. The fragment and vertex stages share one camera and the rings' rotations
+(`camBasis`, `armillaryM1..3`, `proj3D`), so the points sit on the rings the fragment stage draws.
+
 **Voltage** (`voltage.glsl`) draws lines with it: samples along crooked paths. What that took:
 
 - Everything that changes shape does so from frame to frame, never between the sub-samples of one frame (`frameTime`):
