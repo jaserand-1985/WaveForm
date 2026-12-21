@@ -59,6 +59,10 @@ def compare_levels(path, trim):
     heard = analyze.listen(analyze.decode(str(path)), trim)
     raw = subprocess.check_output([EXE, path, "trim" if trim else "full"])
     native = json.loads(raw)
+    fine = np.array(native["hits"]).reshape(-1, 6)
+    fine = fine[analyze.frames_at(fine[:, 0], analyze.FINE, analyze.RATE) < heard.n_out]
+    np.testing.assert_array_equal(fine[:, 0], heard.hits[:, 0])
+    np.testing.assert_allclose(fine[:, 1:], heard.hits[:, 1:], rtol=0, atol=0.002)
     beats = analyze.beat_map(heard.drums, analyze.RATE)
     compare_map(native["beats"], beats)
     grid = beats.grid

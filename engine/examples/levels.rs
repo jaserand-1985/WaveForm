@@ -15,10 +15,11 @@ fn main() -> Result<(), String> {
     let samples = decode_mono(&path)?;
     let levels = levels(&samples, std::env::args().nth(2).as_deref() != Some("full"))?;
     let events = waveform_engine::onsets::detect(&samples)?;
+    let hits = waveform_engine::hits::detect(&samples)?;
     let map = beat_map(&events.drums, 60);
     println!(
         "{}",
-        serde_json::json!({"last_ms":levels.last_ms(), "level":levels.curve,"bass":levels.bass,"mid":levels.mid,"high":levels.high,"events":events,"beats":map})
+        serde_json::json!({"last_ms":levels.last_ms(), "level":levels.curve,"bass":levels.bass,"mid":levels.mid,"high":levels.high,"events":events,"beats":map,"hits":hits})
     );
     Ok(())
 }

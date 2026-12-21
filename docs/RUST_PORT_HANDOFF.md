@@ -1,6 +1,7 @@
 # Rust Engine Port Handoff (2026-12-21)
 
-**Phase 2 is in progress.** The Rust CLI supports manual drop editing. Work on automatic detection and the desktop timeline continues below.
+**Phase 2 is in progress.** The Rust CLI now supports automatic drop detection, the editor
+timeline and manual drop editing. The desktop app still calls Python.
 
 ## Start here on the fork
 
@@ -29,6 +30,20 @@ The [desktop request flow](AUTHENTICATION.md) still goes through Python.
 - [The drops handler](../engine/src/api.rs) sorts manual main and soft drops, validates their
   millisecond positions, and writes the list and retained finder ticks together. Clearing an
   override restores the configured list. A changed source file invalidates retained ticks.
+- [Song structure](../engine/src/structure.rs) uses the 128-band spectrum, A-weighted loudness,
+  bass, sub-bass, highs and percussion to identify loud sections. [The finder](../engine/src/drops.rs)
+  checks their edges against the beat map, searches for other arrivals, and classifies main
+  and soft drops. It also checks for pre-drops, breaks, repeated choruses and sustained lifts.
+  Each automatic result carries the original start, end and next ticks plus a confidence
+  label and a review reason when needed.
+- [Picture hits](../engine/src/hits.rs) are detected independently at 240 Hz. The editor uses
+  hits of strength 0.6 and above projected directly onto the nearest 60 Hz tick, ties forward.
+- [Timeline](../engine/src/timeline.rs) caches the full level curve, hits and automatic results
+  in `.cache/analysis-rs/timeline-v1-*.json`. The cache key includes the source path, size,
+  modification time and trim setting. Change the cache version when changing these outputs.
+  [The API](../engine/src/api.rs) reads pins and retained ticks separately on every request.
+  Changing the list or the requested point count reuses the audio analysis. The desktop
+  request is `timeline` with `{"song":"<title>","points":2400}`.
 - [Phase 2 parity](../engine/tests/parity_phase2.py) compares Rust and Python on the 56-second
   synthetic song, a shorter recording with a silent tail and a fully silent recording. It
   compares analysis ticks, curves, drum rows, onsets, the steady beat grid and the last accepted
@@ -40,11 +55,43 @@ The [desktop request flow](AUTHENTICATION.md) still goes through Python.
 - A separate synthetic drum sequence changes tempo twice and includes a 20-second gap.
   Rust matched Python across all 25 windows and 481 sample times, including unknown beats.
   The test compares signed offsets to within 0.00001 seconds at known beats.
-- All 20 Rust engine unit tests, formatting, strict Clippy and the Python analysis self-test passed.
-- **Next implementation work** includes the 240 Hz picture-hit detector,
-  section and drop selection, event projection, and assembling `timeline`. Badge motion,
-  Voltage and mood remain open. The 37-song benchmark needs the original media, frozen labels
-  and a native finder to score. The synthetic tests exercise the components listed above.
+- [Timeline parity](../engine/tests/parity_timeline.py) compares both CLIs on temporary WAV
+  files. It checks the full metadata, exact hit pairs, automatic results, editor snapshots,
+  changed audio and waveform peaks (within one displayed unit of 0.001). The reference song
+  yielded 99 snap hits and a main drop at tick 1200 ending at 2403. The longer recording
+  yielded 156 hits and starts at 20, 31.5 and 50 seconds (main, soft, main). A 1.25-second
+  break and a spectral lift each gave a soft event at 32 seconds. A half-second dip did not.
+- All 25 Rust engine tests, formatting, strict Clippy, Phase 1 and 2 parity, and the Python
+  acceptance and API suites passed. The 2,400-point timeline used by the desktop matched
+  Python exactly on the longer recording.
+
+### Remaining Phase 2 work
+
+The next work is applying manual pins and retained boundaries to rendered events, projecting
+them to output frame rates, and checking ring, impact and build behavior. Badge motion,
+Voltage and mood remain open. Keep desktop integration for Phase 5.
+
+The historical 37-song score is unverified. Reproducing it requires the original audio and
+91 reviewed marks. The [timing review](AUDIO_TIMING_REVIEW.md) describes the two audio folders
+and how to recreate `labels.json` from `config.toml` and the matching installed `user.json`.
+The repository alone has default lists for 38 titles. Keep recordings, settings, frozen
+labels and reports local.
+
+After building the debug engine, set `$library` to the parent of both music folders and run
+[the source comparison](../engine/tests/score_drops.py) from the project root.
+
+```powershell
+.\.venv\Scripts\python.exe engine\tests\score_drops.py `
+    --songs (Join-Path $library 'Static Trapeze') `
+    --songs (Join-Path $library 'Sky Unfurled') `
+    --labels .cache\timing-review-91b8b76\labels.json
+```
+
+Omit `--labels` for default lists or use `--settings <path-to-user.json>` for combined lists.
+The script compares automatic results and scores both engines at their original 60 Hz ticks.
+It reports unmatched titles as counts. Check the number matched before comparing scores.
+An empty match or a difference between engines fails the run. One synthetic WAV with a
+known mark passed this check. Frame projection and rendered rings require separate checks.
 
 ### Phase 1 results
 
@@ -105,7 +152,7 @@ desktop app. The UI, Python reference engine, shaders, installer and release wor
 - `engine/src/lyrics.rs` — port of non-GL `stviz/lyrics.py` + metadata helpers from `stviz/timing.py` (`decode_text_any` with CP1252 high-byte table, `parse_lrc`, `editor_lines`, `checks_of`, `outs_of`, `written_lines`, `tag_text`, `written`, `is_lrc`, `is_auto`, `is_hand`, `rules_of`, `style_for`, `skip_parens`, `wanted`).
 - `engine/src/api.rs` — JSON-lines API handlers for:
   - Implemented: `info`, `settings`, `covers`, `audio`, `colors`, `encoders`, `checks`.
-  - Phase 2 adds `drops`. Deferred commands are `timeline`, `still`, `stills`, `render`, `lyrics` and `speech`.
+  - Phase 2 adds `drops` and `timeline`. Deferred commands are `still`, `stills`, `render`, `lyrics` and `speech`.
   - Note: `preflight()` inside `api.rs` has a `// Phase 3: OpenGL 3.3 probe.` placeholder comment.
 - `engine/tests/parity_phase1.py` compares six commands with Python and runs the Rust-only `checks` command. Python exposes `api.checks()` as a function. Fixtures use temporary project copies, a synthetic WAV and an MP4 with a letterboxed first frame.
 - Upstream already included the identical `shaders/scenes/astrolux.glsl` in v0.1.0.71. The local file and its modification time were preserved.
@@ -133,6 +180,7 @@ Pop-Location
 
 .\.venv\Scripts\python.exe engine\tests\parity_phase1.py
 .\.venv\Scripts\python.exe engine\tests\parity_phase2.py
+.\.venv\Scripts\python.exe engine\tests\parity_timeline.py
 .\.venv\Scripts\python.exe -m stviz.analyze --selftest
 .\.venv\Scripts\python.exe tests\acceptance.py
 .\.venv\Scripts\python.exe tests\api_test.py
@@ -140,8 +188,8 @@ Pop-Location
 
 Each command should exit 0. The Phase 1 script runs the debug binary and prints
 `PHASE 1 PARITY PASSED`. Phase 2 also needs the `levels` example and finishes with
-`Level and drop editing parity passed`. The Python self-test exercises its automatic
-finder separately. The Rust finder is still in development.
+`Level and drop editing parity passed`. The separate timeline comparison runs the
+automatic finder in each engine and finishes with `TIMELINE PARITY PASSED`.
 
 ## Phase-by-Phase Roadmap
 
@@ -155,7 +203,7 @@ finder separately. The Rust finder is still in development.
      - Source & 60 fps: 74/76 main drops with ring, ≤3 false rings, 12/15 soft drops.
      - 30 fps: 73/76 and 4.
      - Projection: 0 off the oracle at both rates; pinned 91 marks; 37/37 songs clean.
-   - Expose `timeline` and `drops` in `engine/src/api.rs`.
+   - Both `timeline` and `drops` are available in `engine/src/api.rs`.
 3. **Phase 3 — GPU Renderer, Text, Lyrics Overlay & Video Pipeline (`still`, `stills`, `render`)**
    - Port `stviz/gl.py`, `stviz/text.py`, `stviz/overlay.py`, GL parts of `stviz/lyrics.py`, `stviz/preview.py`, `stviz/pipeline.py`.
    - Crates: `glow` (already used by `ui/`) + headless WGL OpenGL 3.3 Core context (including `WF_PARTICLES` point pass, bloom pyramid, composite); `cosmic-text` or `rustybuzz` + `swash` for variable-font kerning/fallback (replacing manual GPOS parsing in `text.py`).

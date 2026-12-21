@@ -8,9 +8,11 @@ pub struct Onsets {
     pub drums: Vec<[f32; 4]>,
     /// High-band onset ticks and normalized amplitudes used for hit impulses.
     pub high: Vec<(usize, f32)>,
+    #[serde(skip)]
+    pub(crate) percussion: Vec<f32>,
 }
 
-fn percentile(values: &[f32], q: f64) -> f64 {
+pub(crate) fn percentile(values: &[f32], q: f64) -> f64 {
     let mut sorted = values.to_vec();
     let pos = (sorted.len() - 1) as f64 * q;
     let (lower, value, _) = sorted.select_nth_unstable_by(pos.ceil() as usize, f32::total_cmp);
@@ -46,7 +48,7 @@ pub fn detect(mono: &[f32]) -> Result<Onsets, String> {
     let bins = FFT / 2 + 1;
     let ticks = mono.len().div_ceil(HOP);
     let mut magnitude = Vec::with_capacity(ticks * bins);
-    stft::<FFT>(mono, |spectrum| magnitude.extend(spectrum.iter().map(|c| c.norm())))?;
+    stft::<FFT>(mono, HOP, ticks, |spectrum| magnitude.extend(spectrum.iter().map(|c| c.norm())))?;
     let scale = (100. / (percentile(&magnitude, 0.999) + 1e-9)) as f32;
     let bands = [(30, 150), (200, 2000), (2000, 10000)].map(|(lo, hi)| (lo * FFT).div_ceil(SR)..(hi * FFT).div_ceil(SR));
     let mut low = vec![0.; ticks];
@@ -107,6 +109,9 @@ pub fn detect(mono: &[f32]) -> Result<Onsets, String> {
             drums.push(e);
         }
     }
+    let lo = percentile(&low, 0.99) + 1e-9 / bands[0].len() as f64;
+    let hi = percentile(&high, 0.99) + 1e-9;
+    let percussion = low.iter().zip(&high).map(|(&l, &h)| (l as f64 / lo) as f32 + (h as f64 / hi) as f32).collect();
     let pk = peaks(&high);
     let high = if pk.is_empty() {
         Vec::new()
@@ -114,5 +119,5 @@ pub fn detect(mono: &[f32]) -> Result<Onsets, String> {
         let reference = percentile(&pk.iter().map(|&i| high[i]).collect::<Vec<_>>(), 0.9) + 1e-9;
         pk.into_iter().map(|i| (i, (f64::from(high[i]) / reference).clamp(0., 1.).powf(1.5) as f32)).collect()
     };
-    Ok(Onsets { drums, high })
+    Ok(Onsets { drums, high, percussion })
 }

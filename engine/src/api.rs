@@ -859,6 +859,40 @@ fn drop_entry(value: &Value, seconds: f64, last_ms: i64) -> Result<(i64, Value),
     ))
 }
 
+fn cmd_timeline(root: &Path, req: &Value) -> Result<i32, String> {
+    let song = find_song_path(root, req.get("song").and_then(Value::as_str).ok_or("missing: 'song'")?)?;
+    let title = config::stem_str(&song);
+    let cfg = config::load(None, root, true)?;
+    let points = match req.get("points") {
+        None => 1200,
+        Some(Value::String(s)) => s.trim().parse::<i64>().map_err(|_| format!("invalid literal for int() with base 10: '{s}'"))?,
+        Some(Value::Bool(b)) => i64::from(*b),
+        Some(v) => v.as_f64().ok_or("points must be an integer")? as i64,
+    }
+    .clamp(100, 4000) as usize;
+    let trim = cfg["timing"]["trim_silence"].as_bool().unwrap_or(true);
+    let file = file_id(&song);
+    let data = crate::timeline::Timeline::load(root, &song, trim)?;
+    if file_id(&song) != file {
+        return Err("song changed during analysis".into());
+    }
+    let user = read_user(root)?;
+    let pinned = cfg["drops"].get(&title);
+    let source = if user.get("drops").and_then(|v| v.get(&title)).is_some_and(|v| !v.is_null()) {
+        Some("app")
+    } else if pinned.is_some() {
+        Some("config")
+    } else {
+        None
+    };
+    say(&json!({
+        "title": title, "seconds": crate::analyze::tick_seconds(data.level.len()), "last": data.last_ms as f64 / 1000.,
+        "level": data.peaks(points), "hits": data.hits, "found": data.found,
+        "pinned": pinned, "kept": kept_list(&song, &cfg), "file": file, "source": source
+    }));
+    Ok(0)
+}
+
 fn cmd_drops(root: &Path, req: &Value) -> Result<i32, String> {
     let song = find_song_path(root, req.get("song").and_then(Value::as_str).ok_or("missing: 'song'")?)?;
     let title = config::stem_str(&song);
@@ -933,7 +967,8 @@ pub fn dispatch(root: &Path, cmd: &str, req: &Value) -> i32 {
         "encoders" => Ok(cmd_encoders()),
         "checks" => return cmd_checks(root),
         "drops" => cmd_drops(root, req),
-        "timeline" | "still" | "stills" | "render" | "lyrics" | "speech" => Err(format!("command '{cmd}' is not yet ported to Rust")),
+        "timeline" => cmd_timeline(root, req),
+        "still" | "stills" | "render" | "lyrics" | "speech" => Err(format!("command '{cmd}' is not yet ported to Rust")),
         _ => {
             Err("say what to do: info, render, still, stills, covers, settings, timeline, drops, audio, lyrics, speech, colors, encoders or checks".to_string())
         }
