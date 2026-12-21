@@ -1,5 +1,9 @@
 # WaveForm: plan for the Rust engine
 
+> **Fork status** — Start with [the recovered Rust port handoff](RUST_PORT_HANDOFF.md) for the
+> current crate, phase numbering, speech backend choice and remaining build checks. This earlier
+> plan records the original design and parity criteria.
+
 Written 2026-12-19 for the agents who port the engine, after the owner was shown what it would cost: "Ok ffmpeg and
 glsl is fine, but lets try to rustify everything else. new branch. write the plan".
 

@@ -2,6 +2,40 @@
 
 Handoff note for reviewing Phase 1 and continuing the incremental port of `stviz/` (Python) to Rust.
 
+## Start here on the fork
+
+Use the `rust-engine` branch of [jaserand-1985/WaveForm](https://github.com/jaserand-1985/WaveForm/tree/rust-engine).
+The draft was recovered from a checkout of `37263b6` and saved in `c61d3e5` after bringing in
+upstream v0.1.0.71 and the previous port plan. In the recovery checkout, `origin` still names
+the upstream project and `fork` names the writable repository. Check `git remote -v` in a fresh clone.
+
+The [earlier plan](RUST_PORT_PLAN.md) describes a separate worktree, multiple crates, an eight-phase
+schedule and a CTranslate2 speech helper. This handoff uses the later five-phase proposal and the
+single crate actually on disk. The owner selected **whisper.cpp without Python** for lyric timing.
+Use the earlier plan's parity criteria alongside this roadmap. No speech backend has been ported yet.
+The [desktop request flow](AUTHENTICATION.md) still goes through Python.
+
+### Recovery review
+
+- Matched the settings code in the supplied chat excerpt to [api.rs](../engine/src/api.rs).
+  The UI, installer, Python engine and release workflow are unchanged by the port.
+- Cargo 1.96.0 recognized the library and binary via `cargo metadata --no-deps --format-version 1`.
+  Stable rustfmt parsed the sources and reported formatting differences. The pinned toolchain lacks rustfmt here.
+  Parsing does not establish that the crate builds.
+- Running `cargo test --locked --offline update::` in `ui/` after `vcvars64.bat` failed with
+  `LNK1181` for `kernel32.lib`. The SDK is still required. Rust tests, Clippy and comparisons
+  against the Rust executable are pending.
+- Python scene and configuration checks passed. With temporary synthetic media, Python answered
+  `info`, `settings`, `covers` (cold and cached), `audio`, `colors` and `encoders`. The extracted
+  WAV was 3.5 seconds at 48 kHz, stereo. These are Python baseline results only.
+- The [parity script](../engine/tests/parity_phase1.py) now keeps the gradient within the byte range,
+  checks each settings path against its own fixture directory, sends an explicit empty JSON object
+  for Python's encoder probe and rejects mismatched palette lengths.
+- Review [`run_with_timeout`](../engine/src/encode.rs) before diagnosing cover differences. It waits for
+  the child to exit before draining stdout and stderr. Large FFmpeg image output can fill the pipe
+  and stall until timeout. [`cover::art`](../engine/src/cover.rs) can then fall back to the emblem.
+  Test with output larger than the pipe and check the actual cover image.
+
 ## Objective & Owner Decisions
 
 - Port the Python visualizer engine (`stviz/`, ~7.7k LOC) into a standalone Rust crate at `engine/` (`waveform-engine` lib + CLI binary) that implements `stviz/api.py`'s JSON-lines stdin/stdout contract.
@@ -16,8 +50,7 @@ Handoff note for reviewing Phase 1 and continuing the incremental port of `stviz
 - `rustup` `1.29.3` installed via `winget` (`%USERPROFILE%\.cargo\bin\rustup.exe`).
 - Rust `1.96.0-x86_64-pc-windows-msvc` + `clippy` installed (matches `ui/rust-toolchain.toml`).
 
-### Files Added / Modified (NOT YET COMPILED OR TESTED)
-Because the Windows 10/11 SDK is missing (see blocker below), none of the new Rust files have been compiled, unit-tested, linted, or parity-tested yet. Review carefully on first build.
+### Recovered files
 
 - `.gitignore` — added `/engine/target/`.
 - `engine/Cargo.toml` — standalone crate (`edition = "2024"`, `publish = false`, static CRT release profile matching `ui/Cargo.toml`, deps: `image`, `libm`, `rand`, `rayon`, `regex`, `serde`, `serde_json` with `preserve_order`, `sha1`, `toml`, `windows-sys` `0.101`).
@@ -36,8 +69,8 @@ Because the Windows 10/11 SDK is missing (see blocker below), none of the new Ru
   - Implemented: `info`, `settings`, `covers`, `audio`, `colors`, `encoders`, `checks`.
   - Deferred (return exit code `2` with `"command '<cmd>' is not yet ported to Rust"`): `timeline`, `drops`, `still`, `stills`, `render`, `lyrics`, `speech`.
   - Note: `preflight()` inside `api.rs` has a `// Phase 3: OpenGL 3.3 probe.` placeholder comment.
-- `engine/tests/parity_phase1.py` — side-by-side Python vs Rust parity script covering all 7 Phase 1 commands using temp copies of the repo, a synthetic WAV, and a synthetic MP4 with embedded letterboxed cover art.
-- Pre-existing untracked file (do **not** touch): `shaders/scenes/astrolux.glsl`.
+- `engine/tests/parity_phase1.py` compares six commands with Python and runs the Rust-only `checks` command. Python exposes `api.checks()` as a function. Fixtures use temporary project copies, a synthetic WAV and an MP4 with a letterboxed first frame.
+- Upstream already included the identical `shaders/scenes/astrolux.glsl` in v0.1.0.71. The local file and its modification time were preserved.
 
 ## Immediate Blocker & First Steps to Unblock
 
@@ -55,12 +88,13 @@ Because the Windows 10/11 SDK is missing (see blocker below), none of the new Ru
    - `engine/` unit tests + lints:
      ```powershell
      Push-Location engine
+     cargo build
      cargo test
      cargo clippy -- -D warnings
      Pop-Location
      ```
      Fix any compilation errors, `windows-sys` feature/version issues, or clippy warnings in the untested Phase 1 files.
-   - Python-vs-Rust parity (requires debug binary from `cargo build` / `cargo test`):
+   - Python-vs-Rust parity requires the debug binary from `cargo build`, the project virtual environment, FFmpeg and ffprobe.
      ```powershell
      .\.venv\Scripts\python.exe engine\tests\parity_phase1.py
      ```
@@ -104,7 +138,7 @@ Because the Windows 10/11 SDK is missing (see blocker below), none of the new Ru
 - **Public repo privacy**: never commit personal names, emails, user folder paths, songs, covers, renders, `private\`, `user.json`, `looks.json`, or `keys\`.
 - **Do not commit, push, or run `release.ps1`** until explicitly requested or a milestone is complete and tested.
 - **PowerShell 5.1**: avoid bash `&&` / `||`; use `;` and check `$LASTEXITCODE`.
-- **Leave `shaders/scenes/astrolux.glsl` untouched** (pre-existing untracked file).
+- **Leave `shaders/scenes/astrolux.glsl` untouched**.
 
 ### Technical Gotchas Already Handled in Phase 1
 - **Windows verbatim prefix**: `std::fs::canonicalize` returns `\\?\C:\...`. `config::strip_verbatim` strips it for JSON output, `inside()`, and `.cache/` / `.key` stamps.

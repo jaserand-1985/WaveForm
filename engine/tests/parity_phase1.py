@@ -65,7 +65,7 @@ def run_py(root: Path, cmd: str, req=None):
     env = dict(os.environ, PYTHONPATH=str(root))
     r = subprocess.run(
         [str(PY), "-m", "stviz.api", cmd],
-        input=None if req is None else json.dumps(req).encode("utf-8"),
+        input=json.dumps({} if req is None else req).encode("utf-8"),
         capture_output=True,
         cwd=str(root),
         env=env,
@@ -100,6 +100,12 @@ def probe_wav(path: Path) -> tuple[float, int, int]:
     return float(d["format"]["duration"]), int(d["streams"][0]["sample_rate"]), int(d["streams"][0]["channels"])
 
 
+def fixture_settings(settings: dict, root: Path) -> dict:
+    # Each engine sees its own fixture folder. Check that path before comparing the rest.
+    assert Path(settings["songs_dir"]) == root / "songs", settings["songs_dir"]
+    return {k: v for k, v in settings.items() if k != "songs_dir"}
+
+
 def main() -> None:
     assert RS_BIN.is_file(), f"Missing Rust binary: {RS_BIN}"
     with tempfile.TemporaryDirectory(prefix="wf-parity-p1-") as tmp:
@@ -114,10 +120,10 @@ def main() -> None:
                 arr[y, x] = [
                     int(20 + 225 * t),
                     int(190 * (1 - abs(t - 0.35))),
-                    int(230 * (1 - t) + 40),
+                    int(215 * (1 - t) + 40),
                 ]
         cover_png = base / "cover.png"
-        Image.fromarray(arr, "RGB").save(cover_png, "PNG")
+        Image.fromarray(arr).save(cover_png, "PNG")
 
         py_root = make_copy(base, "py", pcm, cover_png)
         rs_root = make_copy(base, "rs", pcm, cover_png)
@@ -132,7 +138,8 @@ def main() -> None:
         c_rs, o_rs, e_rs = run_rs(rs_root, "info")
         assert c_py == 0 and c_rs == 0, (c_py, e_py, c_rs, e_rs)
         ip, ir = o_py[0], o_rs[0]
-        for key in ("api", "visuals", "default", "quality", "qualities", "estimate", "settings", "problems", "badge_has_equalizer"):
+        assert fixture_settings(ip["settings"], py_root) == fixture_settings(ir["settings"], rs_root)
+        for key in ("api", "visuals", "default", "quality", "qualities", "estimate", "problems", "badge_has_equalizer"):
             assert ip[key] == ir[key], f"info[{key}] mismatch:\nPY={ip[key]}\nRS={ir[key]}"
         assert len(ip["songs"]) == len(ir["songs"]) == 2
         for sp, sr in zip(ip["songs"], ir["songs"]):
@@ -159,7 +166,7 @@ def main() -> None:
                 cr, or_, _ = run_rs(rs_root, "settings", req)
             assert cp == cr == expect_code, (req, cp, cr, op, or_)
             if expect_code == 0:
-                assert op[0]["settings"] == or_[0]["settings"], (req, op[0], or_[0])
+                assert fixture_settings(op[0]["settings"], py_root) == fixture_settings(or_[0]["settings"], rs_root), (req, op[0], or_[0])
             else:
                 assert op[0]["event"] == or_[0]["event"] == "error", (req, op, or_)
         print("settings OK")
@@ -199,7 +206,7 @@ def main() -> None:
         assert col_py["lightness"] == col_rs["lightness"]
         assert col_py["colors"] == col_rs["colors"] is None
         max_diff = 0
-        for hp, hr in zip(col_py["cover"], col_rs["cover"]):
+        for hp, hr in zip(col_py["cover"], col_rs["cover"], strict=True):
             rp, gp, bp = hex_to_rgb(hp)
             rr, gr, br = hex_to_rgb(hr)
             max_diff = max(max_diff, abs(rp - rr), abs(gp - gr), abs(bp - br))
