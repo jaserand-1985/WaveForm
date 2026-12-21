@@ -1,4 +1,4 @@
-# Rust Engine Port Handoff (2026-12-20)
+# Rust Engine Port Handoff (2026-12-21)
 
 **Phase 2 is in progress.** The Rust CLI supports manual drop editing. Work on automatic detection and the desktop timeline continues below.
 
@@ -23,7 +23,9 @@ The [desktop request flow](AUTHENTICATION.md) still goes through Python.
   valid millisecond under `.cache/analysis-rs` by path, file size, modification time and trim setting.
 - [Onsets](../engine/src/onsets.rs) computes high-frequency onsets and the four-column drum
   candidate table used by the automatic finder. [Beat estimation](../engine/src/beats.rs)
-  scans those candidates for a steady period, phase and step.
+  scans those candidates for a steady period, phase and step. If two clear windows
+  disagree with the song's grid, it estimates local beats in 12-second windows every
+  four seconds. Where the local tempo is unknown, the beat filter allows all transients.
 - [The drops handler](../engine/src/api.rs) sorts manual main and soft drops, validates their
   millisecond positions, and writes the list and retained finder ticks together. Clearing an
   override restores the configured list. A changed source file invalidates retained ticks.
@@ -34,9 +36,12 @@ The [desktop request flow](AUTHENTICATION.md) still goes through Python.
   retained snapshots, cache reuse and replacement of a song file.
 - On Windows x64, the 56-second fixture produced 3,121 trimmed ticks, 99 drum candidates and
   a 120 BPM grid. All candidate ticks matched Python. Across the four analysis runs, the
-  maximum absolute level error was 0.0000032 (tolerance 0.0002). The Python self-test,
-  all 18 engine unit tests and strict Clippy passed.
-- **Next implementation work** includes the 240 Hz picture-hit detector, adaptive beat map,
+  maximum absolute level error was 0.0000032 (tolerance 0.0002).
+- A separate synthetic drum sequence changes tempo twice and includes a 20-second gap.
+  Rust matched Python across all 25 windows and 481 sample times, including unknown beats.
+  The test compares signed offsets to within 0.00001 seconds at known beats.
+- All 20 Rust engine unit tests, formatting, strict Clippy and the Python analysis self-test passed.
+- **Next implementation work** includes the 240 Hz picture-hit detector,
   section and drop selection, event projection, and assembling `timeline`. Badge motion,
   Voltage and mood remain open. The 37-song benchmark needs the original media, frozen labels
   and a native finder to score. The synthetic tests exercise the components listed above.
@@ -128,12 +133,15 @@ Pop-Location
 
 .\.venv\Scripts\python.exe engine\tests\parity_phase1.py
 .\.venv\Scripts\python.exe engine\tests\parity_phase2.py
+.\.venv\Scripts\python.exe -m stviz.analyze --selftest
 .\.venv\Scripts\python.exe tests\acceptance.py
 .\.venv\Scripts\python.exe tests\api_test.py
 ```
 
-Each command should exit 0. The parity script runs the debug binary produced by
-`cargo build` and prints `PHASE 1 PARITY PASSED` after all comparisons pass.
+Each command should exit 0. The Phase 1 script runs the debug binary and prints
+`PHASE 1 PARITY PASSED`. Phase 2 also needs the `levels` example and finishes with
+`Level and drop editing parity passed`. The Python self-test exercises its automatic
+finder separately. The Rust finder is still in development.
 
 ## Phase-by-Phase Roadmap
 

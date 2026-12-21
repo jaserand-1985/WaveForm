@@ -13,6 +13,39 @@ import numpy as np
 from parity_phase1 import REPO, run_py, run_rs
 from stviz import analyze
 
+EXE = REPO / "engine/target/debug/examples/levels.exe"
+
+
+def compare_grid(native, grid):
+    if grid is None:
+        assert native is None
+        return
+    period, phase, step = native
+    np.testing.assert_allclose([period, step], [grid[0], grid[2]], atol=1e-5, rtol=0)
+    assert abs((phase - grid[1] + step/2) % step - step/2) < 1e-5, (native, grid)
+
+
+def compare_map(native, beats):
+    compare_grid(native["grid"], beats.grid)
+    pieces = beats.pieces or []
+    assert len(native["pieces"]) == len(pieces)
+    assert abs(native["start"] - beats.start) < 1e-5
+    for actual, expected in zip(native["pieces"], pieces):
+        compare_grid(actual, None if expected is None else expected[1:])
+
+
+def compare_moving_beats():
+    ticks = [*range(0, 1800, 30), *range(1800, 3600, 24), *range(4800, 6600, 27)]
+    hits = np.array([[t, 1.1, 0, 0] for t in ticks], np.float32)
+    beats = analyze.beat_map(hits, 60)
+    assert beats.pieces and beats.offset(70) is None
+    data = subprocess.check_output([EXE, "--beats"], input=json.dumps(hits.tolist()).encode())
+    native = json.loads(data)
+    compare_map(native["map"], beats)
+    offsets = beats.offset(np.arange(481) / 4 + 0.013)
+    np.testing.assert_allclose(np.array(native["offsets"], dtype=float), offsets, rtol=0, atol=1e-5, equal_nan=True)
+    print(f"Tempo changes and silence matched across {len(beats.pieces)} windows and {len(offsets)} offsets")
+
 
 def write_song(path, pcm):
     with wave.open(str(path), "wb") as stream:
@@ -24,16 +57,11 @@ def write_song(path, pcm):
 
 def compare_levels(path, trim):
     heard = analyze.listen(analyze.decode(str(path)), trim)
-    exe = REPO / "engine/target/debug/examples/levels.exe"
-    raw = subprocess.check_output([exe, path, "trim" if trim else "full"])
+    raw = subprocess.check_output([EXE, path, "trim" if trim else "full"])
     native = json.loads(raw)
-    grid = analyze._beat_grid(heard.drums, analyze.RATE)
-    if grid is None:
-        assert native["grid"] is None
-    else:
-        period, phase, step = native["grid"]
-        np.testing.assert_allclose([period, step], [grid[0], grid[2]], atol=1e-5, rtol=0)
-        assert abs((phase - grid[1] + step/2) % step - step/2) < 1e-5, (native["grid"], grid)
+    beats = analyze.beat_map(heard.drums, analyze.RATE)
+    compare_map(native["beats"], beats)
+    grid = beats.grid
     for key, expected, columns in (("drums", heard.drums, 4), ("high", heard.onsets, 2)):
         rows = np.array(native["events"][key]).reshape(-1, columns)
         if key == "high":
@@ -50,6 +78,7 @@ def compare_levels(path, trim):
 
 
 def main():
+    compare_moving_beats()
     with tempfile.TemporaryDirectory() as td:
         root = Path(td).resolve()
         songs = root / "songs"
