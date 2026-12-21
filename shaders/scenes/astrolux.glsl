@@ -524,13 +524,25 @@ vec3 renderMachinedRing(vec3 lp, float r0, float halfW, float tickN, vec3 pA, ve
     return c * depthShade * loudScale();
 }
 
+// A crown blade's level: its own band's level now, read as the Default looks read their bars (emblem.glsl): nothing
+// blurred across bands or over time but what a calm song's u_soft gives every look, at a fixed scale, so each beat and
+// each sung note stands up on its own. The blades followed the song's loudness before: the spectrum smoothed over 21
+// points and blurred over time (specCurve), their height times the section's energy and loudness (the owner,
+// 2026-12-20: "not expressive enough. It has a hard time capturing the beats and vocals. It seems to want to follow the
+// energy/loudness of the song instead. I think it should behave more like the circle bars on the default
+// visualizations"). Only the blades changed: the sparks off their tips still read the smoothed level.
+const float CROWN_GAIN = 0.24;   // a blade's height at full level, past its foot (0.05), in the crown ring's units (radius 0.5)
+const float CROWN_DROP = 0.10;   // and how much more in a drop, as the Default looks' bars grow by 0.10 of 0.25
+float crownLevel(float band){ return pow(spec(band), 1.25); }
+float crownWas(float band){ return pow(max(specAt(band, 0.014), 0.8 * specAt(band, 0.034)), 1.25); }   // a moment ago
+
 // Ring 1 Crystal Prism Crown: hero faceted diamond-monolith blades standing around the equatorial ring
 vec3 renderCrystalCrown(vec3 lp, float r0, vec3 pA, vec3 pB, vec3 pC, float depthShade, float px){
     float r = length(lp.xy);
     float h = r - r0;
     if (h < -0.025 || h > 0.46) return vec3(0.0);
 
-    float e = secEnergy(), open = release(), build = tension();
+    float open = release(), build = tension();
     float nB = bladeCount();
     float th = atan(lp.y, lp.x);
     float unit = TAU / nB;
@@ -542,12 +554,11 @@ vec3 renderCrystalCrown(vec3 lp, float r0, vec3 pA, vec3 pB, vec3 pC, float dept
         float a = k * unit;
         float mirrorF = abs(fract(k / nB + 0.5) * 2.0 - 1.0);
         float band = 0.05 + 0.80 * mirrorF;
-        float lv = specCurve(band);
-        float lvPrev = specSoft(band, 0.032, 2.2 + u_soft);
-        float attack = smoothstep(0.02, 0.24, lv - lvPrev);
+        float lv = crownLevel(band);
+        float attack = smoothstep(0.02, 0.24, lv - crownWas(band));                 // rising past where it just stood: a hit
 
         float cadence = 0.80 + 0.28 * (mod(abs(k), 2.0) < 0.5 ? 1.0 : 0.0);
-        float bladeH = (0.050 + (0.165 + 0.125 * e + 0.140 * open) * lv * loudScale()) * (1.0 - 0.48 * build) * cadence;
+        float bladeH = (0.050 + (CROWN_GAIN + CROWN_DROP * open) * lv) * (1.0 - 0.48 * build) * cadence;
 
         vec2 rel = vec2(lp.x * sin(a) - lp.y * cos(a), lp.x * cos(a) + lp.y * sin(a));
         float x = rel.x;
