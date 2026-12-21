@@ -21,6 +21,23 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
+## Astrolux's blades, the owner's floor and ceiling (2026-12-21; released in 0.1.0.74)
+
+- The owner, on High drafts of One More Day after 0.1.0.73: the floor they meant was while music plays ("make it
+  1.2x", "my main concern was only really the pre drop retractions", "silent should be like 0.01"), then "do 1.4", and
+  of the ceiling (0.35 then) "make it 0.45"; on the draft of that, "Release them". `renderCrystalCrown`: `CROWN_FOOT`
+  0.01 (a silent band's blade; the Default looks' bars stand 0.012), `CROWN_TOP` 0.45 (a blade at full level, in a drop
+  and in a calm part alike), `CROWN_GAIN` (top - foot) / 1.4 = 0.314, `CROWN_DROP` 0.4 of that, `CROWN_CALM` 0.40; a
+  build still does not squeeze the blades. The early-out follows `CROWN_TOP` (x 1.08, + 0.06). At 1440p a blade at the
+  ceiling reaches about the cover's radius past the ring (195 px; 210 in a drop, the camera nearer). A band reads full
+  only at about its loudest 2% (`analyze.py`, the spectrum's reference): about 1% of the blades stand at the ceiling.
+- Measured on One More Day as in 0.1.0.73's section (0.1.0.72, 0.1.0.73, now): calm parts 0.123, 0.201, 0.145 tall and
+  7.3, 11.2, 13.0 a frame; builds 0.121, 0.213, 0.173 and 9.7, 14.8, 18.4; grooves 0.162, 0.223, 0.180 and 10.5, 12.5,
+  15.5; drops 0.246, 0.287, 0.266 and 18.4, 18.4, 23.8; the tallest blades (99.9th percentile) 0.458, 0.505, 0.528.
+- `preview qa` (flash, over, dark, fog, jump, drop/x): One More Day 0.0, 0, 0, 0, 1.7, 1.53; Break The Sky 0.0, 0, 0,
+  0, 1.9, 1.54; Nova Horizon 0.0, 0, 0, 0, 1.5, 1.49 (jump 0.1 more than in 0.1.0.73 on each). The High draft of One
+  More Day measured flash 0.0.
+
 ## Astrolux's blades, a higher floor (2026-12-21; released in 0.1.0.73)
 
 - The owner, on a draft of One More Day in Astrolux as 0.1.0.72 made it: "the main circle bars are still not expressive
@@ -37,7 +54,7 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   level (taller, but it moved less), twice the gain in calm parts (calm peaks over a drop's, 0.59).
 - `preview qa` (flash, over, dark, fog, jump, drop/x): One More Day 0.0, 0, 0, 0, 1.6, 1.52; Break The Sky 0.0, 0, 0,
   0, 1.8, 1.53; Nova Horizon 0.0, 0, 0, 0, 1.4, 1.47. Drafts for the owner (One More Day, Draft quality, seed 0.37):
-  before this change and after it. Waiting for their word.
+  before this change and after it. Their answer is the section above.
 
 ## Desktop smoothness, Astrolux's blades, Match colors (2026-12-20; released in 0.1.0.72)
 

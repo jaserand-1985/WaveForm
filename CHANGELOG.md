@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0.74
+
+- Astrolux: the crystal blades round the cover move more with the music. A blade sinks to a sliver while its part of the sound is silent, and each sound sends it further than before, as far in quiet parts as in drops.
+
 ## 0.1.0.73
 
 - Astrolux: the crystal blades round the cover stand higher, even when the song is quiet. In its calm parts they reach further with each sound, so voices and quiet instruments show, and they no longer shrink while a drop builds. Drops look as they did, the blades a little taller.

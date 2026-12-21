@@ -531,16 +531,21 @@ vec3 renderMachinedRing(vec3 lp, float r0, float halfW, float tickN, vec3 pA, ve
 // 2026-12-20: "not expressive enough. It has a hard time capturing the beats and vocals. It seems to want to follow the
 // energy/loudness of the song instead. I think it should behave more like the circle bars on the default
 // visualizations"). Only the blades changed: the sparks off their tips still read the smoothed level.
-// Then, on a draft of One More Day (the owner, 2026-12-21): "still not expressive enough in quiet parts. they are also too
-// muted in parts before drops. the 'floor' needs to be higher". So a higher foot (it was 0.05), more gain where the song
-// is calm (no drums: u_energy under 0.15, gone by 0.75, and none in a drop, which has CROWN_DROP), and no squeeze while
-// a drop builds (the blades shrank to 0.52 of their height as it built). Measured on that song, against before: calm
-// parts 63% taller and moving 55% more from frame to frame, the 20 s before each drop 51% taller and 37% livelier, the
-// drops as they were but for the foot; the tallest calm blade no taller on screen than a drop's.
-const float CROWN_FOOT = 0.09;   // a blade's height at no level, in the crown ring's units (radius 0.5)
-const float CROWN_GAIN = 0.24;   // and how much more at full level
-const float CROWN_DROP = 0.10;   // and how much more in a drop, as the Default looks' bars grow by 0.10 of 0.25
-const float CROWN_CALM = 0.60;   // the gain 1.6 times as much where the song is calm
+// Then, on drafts of One More Day (the owner, 2026-12-21): "still not expressive enough in quiet parts. they are also too
+// muted in parts before drops. the 'floor' needs to be higher"; and after a draft with a higher foot (0.09) and 1.6
+// times the gain in calm parts, the floor meant while music plays: "make it 1.2x", "my main concern was only really the
+// pre drop retractions", "silent should be like 0.01"; and after a draft of that, "do 1.4", and of the ceiling (0.35
+// then) "make it 0.45". So a blade whose band is silent is a sliver (CROWN_FOOT; the Default looks' bars stand 0.012),
+// one at full level stands 0.45 (CROWN_TOP) in a drop and in a calm part alike, the gain is 1.4 times as much where the
+// song is calm (no drums: u_energy under 0.15, gone by 0.75, and none in a drop, which has CROWN_DROP), and a build no
+// longer squeezes the blades (they shrank to 0.52 of their height as a drop built). Measured on that song against
+// 0.1.0.72: calm parts moving 79% more from frame to frame, builds 90%, grooves 48% and drops 30% more; every part
+// taller (builds 43%, calm parts 18%, drops 8%), the tallest blades 15% taller.
+const float CROWN_FOOT = 0.01;   // a blade's height when its band is silent, in the crown ring's units (radius 0.5)
+const float CROWN_TOP  = 0.45;   // and at full level in a drop: the ceiling (a calm part's too, while CROWN_CALM is 0.40)
+const float CROWN_GAIN = (CROWN_TOP - CROWN_FOOT) / 1.4;   // what full level adds outside a drop (0.314)
+const float CROWN_DROP = 0.4 * CROWN_GAIN;   // and in a drop 0.4 of that more, as the Default looks' bars grow by 0.10 of 0.25
+const float CROWN_CALM = 0.40;   // the gain 1.4 times as much where the song is calm
 float crownLevel(float band){ return pow(spec(band), 1.25); }
 float crownWas(float band){ return pow(max(specAt(band, 0.014), 0.8 * specAt(band, 0.034)), 1.25); }   // a moment ago
 
@@ -548,7 +553,7 @@ float crownWas(float band){ return pow(max(specAt(band, 0.014), 0.8 * specAt(ban
 vec3 renderCrystalCrown(vec3 lp, float r0, vec3 pA, vec3 pB, vec3 pC, float depthShade, float px){
     float r = length(lp.xy);
     float h = r - r0;
-    if (h < -0.025 || h > 0.54) return vec3(0.0);                     // the tallest blade: (0.09 + 1.6 x 0.24) x 1.08, and its glint
+    if (h < -0.025 || h > CROWN_TOP * 1.08 + 0.06) return vec3(0.0);  // the tallest blade (CROWN_TOP x 1.08) and its glint
 
     float open = release();
     float calm = (1.0 - smoothstep(0.15, 0.75, u_energy)) * (1.0 - open);
