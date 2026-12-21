@@ -10,7 +10,12 @@ automatic drop detection, the editor timeline and manual drop editing. The histo
 Use the `rust-engine` branch of [jaserand-1985/WaveForm](https://github.com/jaserand-1985/WaveForm/tree/rust-engine).
 The draft was recovered from a checkout of `37263b6` and saved in `c61d3e5` after bringing in
 upstream v0.1.0.71 and the previous port plan. In the recovery checkout, `origin` still names
-the upstream project and `fork` names the writable repository. Check `git remote -v` in a fresh clone.
+the upstream project and `fork` names the writable repository. Check `git remote -v` in a fresh clone,
+and name the remote when pushing: `git push fork rust-engine`.
+
+Upstream has its own Rust port on a branch that is also called `rust-engine`. The two are kept
+separate so their owners can compare them. Take only the released app from upstream `main`, never
+code from that branch. The last merge brought in v0.1.0.74.
 
 The [earlier plan](RUST_PORT_PLAN.md) describes a separate worktree, multiple crates, an eight-phase
 schedule and a CTranslate2 speech helper. This handoff uses the later five-phase proposal and the
@@ -141,9 +146,24 @@ was 0.00001586. Arc and sky bolt IDs matched exactly, including the start and en
 frames. Alternating left and right notes exercised panning at 24, 25, 30, 50 and 60 fps.
 Silence produced no arcs, bolts or notes. These comparisons cover the shader inputs.
 
-All 41 Rust engine tests, formatting and strict Clippy passed. The Phase 1, analysis,
-timeline, projection and effects parity scripts passed, along with the Python
-acceptance and API suites.
+### Cover pictures and Match colors
+
+Upstream v0.1.0.72 added two settings, `[look] badge_recolor` (on) and `cover_recolor` (off).
+[`cover::Dress`](../engine/src/cover.rs) ports `cover.dress` with both. `Dress::new(cfg, own, palette, colors)`
+reads the merged settings and the song's own colors. `pictures(root, art, meta, px)` returns the
+picture behind the scene and the disc's sprite, with the badge light and meter colors for the engine.
+Pass `colors` under the same condition as `pipeline.py`: only when the song has its own colors or the
+palette is `cover` or `emblem`. The picture memo in Python's previews is not ported yet.
+
+[`pillow.rs`](../engine/src/pillow.rs) reproduces Pillow's 8-bit resize, Gaussian blur and grey conversion.
+Use it for any picture Python makes with Pillow. The `image` crate rounds differently.
+
+[Cover parity](../engine/tests/parity_cover.py) dresses one synthetic cover for 19 combinations of look,
+palette, badge, song colors and settings. Every pixel of all 38 pictures matched Python on Windows x64.
+
+All 42 Rust engine tests, formatting and strict Clippy passed after merging v0.1.0.74. The Phase 1,
+analysis, timeline, projection, effects and cover parity scripts passed, along with the UI tests
+(100 passed, 7 ignored) and the Python acceptance and API suites.
 
 ### Remaining Phase 2 work
 
@@ -262,6 +282,7 @@ Pop-Location
 .\.venv\Scripts\python.exe engine\tests\parity_timeline.py
 .\.venv\Scripts\python.exe engine\tests\parity_projection.py
 .\.venv\Scripts\python.exe engine\tests\parity_effects.py
+.\.venv\Scripts\python.exe engine\tests\parity_cover.py
 .\.venv\Scripts\python.exe -m stviz.analyze --selftest
 .\.venv\Scripts\python.exe tests\acceptance.py
 .\.venv\Scripts\python.exe tests\api_test.py
@@ -273,7 +294,8 @@ Each command should exit 0. The Phase 1 script runs the debug binary and prints
 automatic finder in each engine and finishes with `TIMELINE PARITY PASSED`.
 The projection test uses the [project example](../engine/examples/project.rs) and finishes
 with `PROJECTION PARITY PASSED`. The effects test uses the `effects` example and finishes
-with `EFFECTS PARITY PASSED`. Both examples are test drivers outside the desktop API.
+with `EFFECTS PARITY PASSED`. The cover test uses the `dress` example and finishes with
+`COVER PARITY PASSED`. The examples are test drivers outside the desktop API.
 
 ## Phase-by-Phase Roadmap
 

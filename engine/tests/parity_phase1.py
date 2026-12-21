@@ -178,6 +178,8 @@ def main() -> None:
         for req, expect_code in [
             ({"react": {"camera": 0.5}}, 0),
             ({"video": {"encoder": "gpu"}}, 0),
+            ({"look": {"badge_recolor": False, "cover_recolor": True}}, 0),
+            ({"look": {"cover_recolor": "yes"}}, 2),
             ({"react": {"camera": 9}}, 2),
             ({"bogus": {"x": 1}}, 2),
             ({"output_dir": str(py_root / "songs" / "inside")}, 2),

@@ -68,6 +68,8 @@ const SETTINGS_RULES: &[(&[&str], SettingRule)] = &[
     (&["look", "default"], SettingRule::Str),
     (&["look", "emblem_colors"], SettingRule::StrEnum(&["cover", "emblem"])),
     (&["look", "badge"], SettingRule::Str),
+    (&["look", "badge_recolor"], SettingRule::Bool),
+    (&["look", "cover_recolor"], SettingRule::Bool),
     (&["look", "circle"], SettingRule::Bool),
     (&["look", "rings"], SettingRule::StrMap),
     (&["look", "lyrics"], SettingRule::Bool),

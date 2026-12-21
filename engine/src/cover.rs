@@ -6,14 +6,15 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use image::imageops::{self, FilterType};
-use image::{DynamicImage, ImageFormat, Luma, Rgb, RgbImage, Rgba, RgbaImage};
+use image::imageops;
+use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 use rayon::prelude::*;
 use serde_json::{Map, Value};
 use sha1::{Digest, Sha1};
 
 use crate::config;
 use crate::encode;
+use crate::pillow::{self, Filter};
 use crate::scenes;
 
 /// Linear sRGB -> LMS (Bjorn Ottosson Oklab).
@@ -167,46 +168,9 @@ pub fn square(img: &RgbImage) -> RgbImage {
     imageops::crop_imm(img, x, y, side, side).to_image()
 }
 
-/// Pillow's default RGB resize rounds to bytes after the horizontal pass.
-/// Keeping floating-point intermediates changes the badge edges and palette samples.
+/// Pillow's default RGB resize, square.
 pub fn resize_bicubic(img: &RgbImage, side: u32) -> RgbImage {
-    const ONE: i32 = 1 << 22;
-
-    fn weights(input: u32, output: u32) -> Vec<(u32, Vec<i32>)> {
-        let scale = f64::from(input) / f64::from(output);
-        let width = scale.max(1.0);
-        (0..output)
-            .map(|i| {
-                let center = (f64::from(i) + 0.5) * scale;
-                let start = (center - 2.0 * width + 0.5) as u32;
-                let end = input.min((center + 2.0 * width + 0.5) as u32);
-                let kernel: Vec<f64> = (start..end)
-                    .map(|j| {
-                        let x = ((f64::from(j) + 0.5 - center) / width).abs();
-                        if x < 1.0 { (1.5 * x - 2.5) * x * x + 1.0 } else { ((-0.5 * x + 2.5) * x - 4.0) * x + 2.0 }
-                    })
-                    .collect();
-                let total: f64 = kernel.iter().sum();
-                (start, kernel.iter().map(|w| (w / total * f64::from(ONE)).round() as i32).collect())
-            })
-            .collect()
-    }
-
-    fn sample((start, taps): &(u32, Vec<i32>), pixel: impl Fn(u32) -> Rgb<u8>) -> Rgb<u8> {
-        let mut rgb = [ONE / 2; 3];
-        for (i, &weight) in taps.iter().enumerate() {
-            let p = pixel(*start + i as u32);
-            for c in 0..3 {
-                rgb[c] += i32::from(p[c]) * weight;
-            }
-        }
-        Rgb(rgb.map(|v| (v / ONE).clamp(0, 255) as u8))
-    }
-
-    let xs = weights(img.width(), side);
-    let ys = weights(img.height(), side);
-    let rows = RgbImage::from_fn(side, img.height(), |x, y| sample(&xs[x as usize], |i| *img.get_pixel(i, y)));
-    RgbImage::from_fn(side, side, |x, y| sample(&ys[y as usize], |i| *rows.get_pixel(x, i)))
+    pillow::resize(img, side, side, Filter::Bicubic)
 }
 
 fn settings_badge(root: &Path) -> String {
@@ -353,10 +317,11 @@ pub fn enlarge(sq: &RgbImage, side: u32) -> RgbImage {
     while img.width() < side {
         let k = (side as f64 / img.width() as f64).min(2.0);
         let n = (img.width() as f64 * k).round_ties_even() as u32;
-        let up = imageops::resize(&img, n, n, FilterType::Lanczos3);
+        let up = pillow::resize(&img, n, n, Filter::Lanczos);
         let r = 0.62 * k;
         let w = 2 * (r.ceil() as usize) + 1;
-        let (soft, (lo, hi)) = rayon::join(|| imageops::blur(&up, r as f32), || rayon::join(|| rank_filter(&up, w, false), || rank_filter(&up, w, true)));
+        let (soft, (lo, hi)) =
+            rayon::join(|| pillow::gaussian_blur(&up, r as f32), || rayon::join(|| rank_filter(&up, w, false), || rank_filter(&up, w, true)));
         let px = up.as_raw();
         let soft_raw = soft.as_raw();
         let lo_raw = lo.as_raw();
@@ -385,8 +350,8 @@ pub fn sprite(img: &RgbImage, diameter_px: u32, rim: f64) -> RgbaImage {
     let radius = d as f64 / 2.0;
     let side = d + 2;
     let mut sq = RgbImage::new(side, side);
-    let inner = imageops::resize(&square(img), d, d, FilterType::Lanczos3);
-    imageops::overlay(&mut sq, &inner, 1, 1);
+    let inner = pillow::resize(&square(img), d, d, Filter::Lanczos);
+    imageops::replace(&mut sq, &inner, 1, 1);
     let mut out = RgbaImage::new(side, side);
     for y in 0..side {
         let dy = y as f64 + 0.5 - side as f64 / 2.0;
@@ -397,10 +362,9 @@ pub fn sprite(img: &RgbImage, diameter_px: u32, rim: f64) -> RgbaImage {
             let t = ((rr - 0.8) / 0.2).clamp(0.0, 1.0);
             let shade = 1.0 - rim * t * t * (3.0 - 2.0 * t);
             let p = sq.get_pixel(x, y);
-            let r = (p[0] as f64 / 255.0 * shade * a).clamp(0.0, 1.0);
-            let g = (p[1] as f64 / 255.0 * shade * a).clamp(0.0, 1.0);
-            let b = (p[2] as f64 / 255.0 * shade * a).clamp(0.0, 1.0);
-            out.put_pixel(x, y, Rgba([(r * 255.0 + 0.5) as u8, (g * 255.0 + 0.5) as u8, (b * 255.0 + 0.5) as u8, (a * 255.0 + 0.5) as u8]));
+            let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            let [r, g, b] = p.0.map(|v| byte(f64::from(f32::from(v) / 255.0) * shade * a));
+            out.put_pixel(x, y, Rgba([r, g, b, byte(a)]));
         }
     }
     out
@@ -531,26 +495,48 @@ pub fn recolor(img: &RgbImage, like: &RgbImage, hv: Option<(f64, f64, f64, f64)>
     RgbImage::from_raw(w, h, out).expect("valid dims")
 }
 
-fn interp_sorted(x: f64, xp: &[f64], fp: &[f64]) -> f64 {
-    if xp.is_empty() {
-        return 0.0;
-    }
-    if x <= xp[0] {
+/// `np.interp` of one value over increasing `xp`.
+fn interp(x: f64, xp: &[f64], fp: &[f64]) -> f64 {
+    let j = xp.partition_point(|v| *v <= x);
+    if j == 0 {
         return fp[0];
     }
-    if x >= xp[xp.len() - 1] {
-        return fp[fp.len() - 1];
+    if j == xp.len() || xp[j - 1] == x {
+        return fp[j - 1];
     }
-    for i in 0..xp.len() - 1 {
-        if x >= xp[i] && x <= xp[i + 1] {
-            let span = xp[i + 1] - xp[i];
-            if span <= 0.0 {
-                return fp[i];
-            }
-            return fp[i] + (x - xp[i]) / span * (fp[i + 1] - fp[i]);
+    (fp[j] - fp[j - 1]) / (xp[j] - xp[j - 1]) * (x - xp[j - 1]) + fp[j - 1]
+}
+
+/// Move each pixel's color `strength` of the way to the color of its lightness among `colors` (darkest first), keeping
+/// its lightness (`cover._toward`). A backdrop is then calmed a little. With `vivid` the chroma is blended on its own,
+/// so a color from the other side of the wheel does not pass through grey.
+fn toward(img: &RgbImage, colors: &[String], strength: f64, vivid: bool) -> RgbImage {
+    let stops: Vec<[f64; 3]> = colors.iter().map(|h| hex_lab(h)).collect();
+    let [sl, sa, sb] = [0, 1, 2].map(|k| stops.iter().map(|s| s[k]).collect::<Vec<f64>>());
+    let lut = decode_lut();
+    let mut out = img.clone();
+    out.par_chunks_mut(3).for_each(|px| {
+        let [l, a, b] = oklab([0, 1, 2].map(|k| lut[px[k] as usize]));
+        let (ta, tb) = (interp(l, &sl, &sa), interp(l, &sl, &sb));
+        let (na, nb) = (a + strength * (ta - a), b + strength * (tb - b));
+        let c = if vivid {
+            let mine = a.hypot(b);
+            mine + strength * (ta.hypot(tb) - mine)
+        } else {
+            na.hypot(nb) * (1.0 - 0.4 * strength)
+        };
+        for (v, light) in px.iter_mut().zip(in_gamut_pixel(l, c, nb.atan2(na))) {
+            *v = (light.powf(1.0 / 2.2) * 255.0 + 0.5) as u8;
         }
-    }
-    fp[fp.len() - 1]
+    });
+    out
+}
+
+/// A picture laid into a look's five colors, each pixel's lightness kept (`cover.tint`).
+pub fn tint(img: &RgbImage, colors: &[String], strength: f64) -> RgbImage {
+    let mut stops = colors.to_vec();
+    stops.sort_by(|a, b| hex_lab(a)[0].total_cmp(&hex_lab(b)[0]));
+    toward(img, &stops, strength, true)
 }
 
 /// 16:9 backdrop image pulled toward `pal_colors` (`cover.backdrop`).
@@ -563,34 +549,14 @@ pub fn backdrop(img: &RgbImage, pal_colors: &[String], strength: f64, size: (u32
     } else {
         (size.0.max((img.width() as f64 * fill).round_ties_even() as u32), size.1.max((img.height() as f64 * fill).round_ties_even() as u32))
     };
-    let resized = imageops::resize(img, rw, rh, FilterType::Lanczos3);
+    let resized = pillow::resize(img, rw, rh, Filter::Lanczos);
     let cw = resized.width().min(size.0);
     let ch = resized.height().min(size.1);
     let ox = (resized.width() - cw) / 2;
     let oy = (resized.height() - ch) / 2;
     let cropped = imageops::crop_imm(&resized, ox, oy, cw, ch).to_image();
 
-    let stops: Vec<[f64; 3]> = pal_colors.iter().map(|h| hex_lab(h)).collect();
-    let sl: Vec<f64> = stops.iter().map(|s| s[0]).collect();
-    let sa: Vec<f64> = stops.iter().map(|s| s[1]).collect();
-    let sb: Vec<f64> = stops.iter().map(|s| s[2]).collect();
-    let lut = decode_lut();
-    let raw = cropped.as_raw();
-    let mut px = vec![0u8; raw.len()];
-    px.par_chunks_mut(3).enumerate().for_each(|(i, dst)| {
-        let b = i * 3;
-        let mut lab = oklab([lut[raw[b] as usize], lut[raw[b + 1] as usize], lut[raw[b + 2] as usize]]);
-        let l = lab[0];
-        lab[1] += strength * (interp_sorted(l, &sl, &sa) - lab[1]);
-        lab[2] += strength * (interp_sorted(l, &sl, &sb) - lab[2]);
-        let c = lab[1].hypot(lab[2]) * (1.0 - 0.4 * strength);
-        let h = lab[2].atan2(lab[1]);
-        let lin = in_gamut_pixel(l, c, h);
-        for k in 0..3 {
-            dst[k] = (lin[k].powf(1.0 / 2.2) * 255.0 + 0.5) as u8;
-        }
-    });
-    let graded = RgbImage::from_raw(cw, ch, px).expect("valid dims");
+    let graded = toward(&cropped, pal_colors, strength, false);
     if (cw, ch) == size {
         return graded;
     }
@@ -624,13 +590,12 @@ pub fn backdrop(img: &RgbImage, pal_colors: &[String], strength: f64, size: (u32
 
 /// Detect evenly spaced dark gaps in a bank of LEDs above and below a wordmark (`cover._stacked_bars`).
 pub fn stacked_bars(mark: &RgbImage) -> bool {
-    let gray = imageops::resize(&DynamicImage::ImageRgb8(mark.clone()).to_luma8(), 512, 512, FilterType::Lanczos3);
+    let gray = pillow::resize(&pillow::grey(mark), 512, 512, Filter::Lanczos);
     let mut profile = [0.0f64; 512];
     for (y, row) in profile.iter_mut().enumerate() {
         let mut sum = 0.0f64;
         for x in 200..312 {
-            let Luma([v]) = *gray.get_pixel(x, y as u32);
-            sum += v as f64;
+            sum += f64::from(gray.get_pixel(x, y as u32).0[0]);
         }
         *row = sum / 112.0;
     }
@@ -664,7 +629,7 @@ pub fn has_equalizer(root: &Path, badge: Option<&str>) -> bool {
 
 /// Sample median bright ink color on each side of the badge (`cover._meter_colors`).
 pub fn meter_colors(mark: &RgbImage) -> ([f64; 3], [f64; 3]) {
-    let small = imageops::resize(mark, 256, 256, FilterType::Triangle);
+    let small = pillow::resize(mark, 256, 256, Filter::Box);
     let ink = |cols: std::ops::Range<u32>| -> [f64; 3] {
         let mut bank = Vec::new();
         let mut peaks = Vec::new();
@@ -693,6 +658,120 @@ pub fn meter_colors(mark: &RgbImage) -> ([f64; 3], [f64; 3]) {
         })
     };
     (ink(70..123), ink(140..198))
+}
+
+/// How a look dresses a song's cover. `new` fills it from the merged settings and the song's own colors.
+pub struct Dress<'a> {
+    /// Where the look's colors come from: "cover", "emblem" or a name in `palettes.json`.
+    pub palette: &'a str,
+    /// The look's five colors. `None` works them out from `palette`.
+    pub colors: Option<&'a [String]>,
+    /// `colors` are the song's own, so the badge takes them whatever their source.
+    pub tuned: bool,
+    /// Settings' badge: a picture's path, or "" for WaveForm's.
+    pub badge: &'a str,
+    /// The song's own choice for its middle: "cover", "waveform" or a picture's path.
+    pub disc: Option<&'a str>,
+    /// Let a printed equalizer on the badge play the music.
+    pub equalizer: bool,
+    /// How much of the cover a backdrop shows, 0 to 1.
+    pub fit: f64,
+    /// A badge takes the look's colors.
+    pub badge_recolor: bool,
+    /// The cover in the middle takes the look's colors.
+    pub cover_recolor: bool,
+}
+
+/// The disc's picture and how the engine lights it.
+pub struct Middle {
+    pub sprite: RgbaImage,
+    /// 0: none, 1: the look lights the badge, 2: its printed equalizer plays.
+    pub badge_light: u8,
+    /// Ink on the left and right of a badge whose equalizer plays.
+    pub meter_colors: Option<([f64; 3], [f64; 3])>,
+}
+
+impl<'a> Dress<'a> {
+    pub fn new(cfg: &'a Value, own: Option<&'a Value>, palette: &'a str, colors: Option<&'a [String]>) -> Self {
+        let look = |key: &str| cfg.get("look").and_then(|l| l.get(key));
+        let of_song = |key: &str| own.and_then(|o| o.get(key));
+        Self {
+            palette,
+            colors: colors.filter(|c| !c.is_empty()),
+            tuned: recolored(own),
+            badge: look("badge").and_then(Value::as_str).unwrap_or(""),
+            disc: of_song("badge").and_then(Value::as_str),
+            equalizer: of_song("equalizer").and_then(Value::as_bool).unwrap_or(false),
+            fit: framing(own).0,
+            badge_recolor: look("badge_recolor").and_then(Value::as_bool).unwrap_or(true),
+            cover_recolor: look("cover_recolor").and_then(Value::as_bool).unwrap_or(false),
+        }
+    }
+
+    fn the_colors(&self, root: &Path, art: &RgbImage) -> Result<Vec<String>, String> {
+        self.colors.map_or_else(|| look_colors(root, art, self.palette, None).map(|(_, c)| c), |c| Ok(c.to_vec()))
+    }
+
+    /// The song's cover as this look shows it. Its own colors only calm it, others take it most of the way.
+    fn the_cover(&self, root: &Path, art: &RgbImage) -> Result<RgbImage, String> {
+        if !self.cover_recolor {
+            return Ok(art.clone());
+        }
+        let strength = if self.palette == "cover" && !self.tuned { 0.25 } else { 0.75 };
+        Ok(tint(art, &self.the_colors(root, art)?, strength))
+    }
+
+    fn the_badge(&self, root: &Path, art: &RgbImage, badge: &str) -> Result<RgbImage, String> {
+        let mark = emblem(root, Some(badge))?;
+        if !self.badge_recolor || (self.palette == "emblem" && !self.tuned) {
+            return Ok(mark);
+        }
+        let hues = match self.colors {
+            Some(own) if self.tuned => Some(palette_hues(own)),
+            _ if self.palette == "cover" => None,
+            _ => Some(palette_hues(&self.the_colors(root, art)?)),
+        };
+        Ok(recolor(&mark, art, hues))
+    }
+
+    /// The picture behind the scene and the disc's picture `px` pixels across, for a scene's `meta` (`cover.dress`).
+    /// The Default looks (`"disc_art": "emblem"`) get the cover as a backdrop and a badge in the disc. Every other world
+    /// gets the cover's square, enlarged, and the cover in the disc unless the song picks a badge.
+    pub fn pictures(&self, root: &Path, art: &RgbImage, meta: &Value, px: u32) -> Result<(RgbImage, Middle), String> {
+        const SIDE: u32 = 2560;
+        let plain = |sprite| Middle { sprite, badge_light: 0, meter_colors: None };
+        let is = |key: &str, value: &str| meta.get(key).and_then(Value::as_str) == Some(value);
+        let picked = self.disc.map(|d| if d == "waveform" { "" } else { d });
+        let cover_disc = |pic: &RgbImage| plain(sprite(pic, px, 0.3));
+
+        if !is("disc_art", "emblem") {
+            let Some(badge) = picked.filter(|d| *d != "cover") else {
+                let pic = self.the_cover(root, art)?;
+                return Ok((enlarge(&square(&pic), SIDE), cover_disc(&pic)));
+            };
+            let mark = self.the_badge(root, art, badge)?;
+            // A world that paints the cover itself paints the badge in its place. One with a disc keeps the cover behind it.
+            let behind = if is("cover", "world") { enlarge(&mark, SIDE) } else { enlarge(&square(&self.the_cover(root, art)?), SIDE) };
+            return Ok((behind, plain(sprite(&mark, px, 0.0))));
+        }
+
+        let own = self.palette != "cover";
+        let colors = self.colors.map_or_else(|| if own { emblem_palette() } else { palette(art) }, <[String]>::to_vec);
+        let behind = backdrop(art, &colors, if own { 0.75 } else { 0.25 }, (1920, 1080), self.fit);
+        if picked == Some("cover") {
+            return Ok((behind, cover_disc(&self.the_cover(root, art)?)));
+        }
+        let mark = self.the_badge(root, art, picked.unwrap_or(self.badge))?;
+        let has = |key: &str| meta.get(key).and_then(Value::as_bool).unwrap_or(false);
+        let mut middle = plain(sprite(&mark, px, 0.0));
+        if self.equalizer && (has("disc_light") || has("disc_meter")) && stacked_bars(&mark) {
+            middle.badge_light = 2;
+            middle.meter_colors = Some(meter_colors(&mark));
+        } else if has("disc_light") {
+            middle.badge_light = 1;
+        }
+        Ok((behind, middle))
+    }
 }
 
 fn round_n(x: f64, digits: i32) -> f64 {
@@ -913,16 +992,6 @@ mod tests {
 
     fn repo_root() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
-    }
-
-    #[test]
-    fn bicubic_matches_pillow_on_sharp_edges() {
-        let image = RgbImage::from_fn(7, 7, |x, y| {
-            let i = 7 * y + x;
-            Rgb([(i * 71) as u8, (i * 39) as u8, if i % 3 == 0 { 255 } else { 0 }])
-        });
-        let expected = [108, 40, 81, 136, 131, 85, 109, 205, 91, 110, 79, 85, 155, 175, 85, 118, 129, 85, 164, 122, 91, 132, 176, 85, 84, 60, 81];
-        assert_eq!(resize_bicubic(&image, 3).as_raw(), &expected);
     }
 
     #[test]

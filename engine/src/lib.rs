@@ -13,6 +13,7 @@ pub mod looks;
 pub mod lyrics;
 pub mod mood;
 pub mod onsets;
+pub mod pillow;
 pub mod projection;
 pub mod rings;
 mod sampling;

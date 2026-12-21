@@ -157,6 +157,8 @@ pub fn defaults() -> Value {
             "default": "emblem",
             "emblem_colors": "cover",
             "badge": "",
+            "badge_recolor": true,
+            "cover_recolor": false,
             "lyrics": true,
             "lyrics_style": "highlight",
             "lyrics_room": true
