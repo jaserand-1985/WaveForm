@@ -11,6 +11,8 @@ pub mod hits;
 pub mod looks;
 pub mod lyrics;
 pub mod onsets;
+pub mod projection;
+pub mod rings;
 pub mod scenes;
 mod structure;
 pub mod timeline;

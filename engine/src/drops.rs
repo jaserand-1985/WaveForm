@@ -550,6 +550,53 @@ pub(crate) fn detect(music: &Music, drums: &[[f32; 4]]) -> Vec<Found> {
     out
 }
 
+/// Place a complete list from the editor. A retained start stays on its source
+/// tick. Its end belongs to the pair of adjacent drops and can only be reused
+/// when the following start is still the one the finder saw.
+pub(crate) fn placed(music: &Music, pins: &[serde_json::Value], kept: &crate::api::KeptTicks) -> Result<Vec<crate::projection::ExactEvent>, String> {
+    use crate::projection::{ExactEvent, frame_at};
+    let n = music.loud.len();
+    let mut marks = Vec::with_capacity(pins.len());
+    for value in pins {
+        let text = value.as_str().map(str::to_lowercase).unwrap_or_else(|| value.to_string());
+        let ms = crate::api::ms_of_str(&text.replace("soft", "")).ok_or_else(|| format!("invalid drop: {value}"))?;
+        if ms < 0 {
+            continue;
+        }
+        let saved = kept.get(&ms).copied();
+        let tick = saved.map_or_else(|| frame_at(ms as usize, 1000, 60), |s| s.0 as usize);
+        marks.push((ms, !text.contains("soft"), tick, saved));
+    }
+    marks.sort_unstable();
+    if marks.is_empty() {
+        return Ok(vec![]);
+    }
+    let finder = Finder::new(music, &[]);
+    let mut events = Vec::with_capacity(marks.len());
+    for (i, &(ms, main, a, saved)) in marks.iter().enumerate() {
+        if a + 120 >= music.spec.len() {
+            continue;
+        }
+        let after = marks.get(i + 1);
+        let next = after.map_or(n, |m| m.2);
+        let same_following = saved.filter(|s| match after {
+            None => s.2.is_none(),
+            Some(m) => m.3.is_some() && s.2 == Some(m.2 as i64),
+        });
+        let end = if let Some((_, end, _)) = same_following {
+            end as usize
+        } else {
+            let section = music.sections.iter().find(|&&(x, y)| x <= a + 240 && a < y);
+            let limit = section.map_or(a + 3600, |s| s.1).min(next.saturating_sub(60)).min(n);
+            finder.breakdown(a, limit).unwrap_or(limit).max(a + 240).min(next.saturating_sub(15).max(a + 60))
+        }
+        .min(music.spec.len());
+        let start = if saved.is_some() { a * 50 } else { ms as usize * 3 };
+        events.push(ExactEvent { start, end: end * 50, main });
+    }
+    Ok(events)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,7 +605,7 @@ mod tests {
     fn plateau() -> Music {
         let mut curve = vec![-40.; 3000];
         curve[1201..].fill(0.);
-        Music { loud: curve.clone(), bass: curve.clone(), sub: curve.clone(), air: curve, spec: vec![[0.; BANDS]; 3000], sections: vec![] }
+        Music { loud: curve.clone(), bass: curve.clone(), sub: curve.clone(), air: curve, spec: vec![[0.; BANDS]; 3000], ..Music::default() }
     }
 
     #[test]

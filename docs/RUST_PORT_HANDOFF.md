@@ -1,7 +1,8 @@
 # Rust Engine Port Handoff (2026-12-21)
 
-**Phase 2 is in progress.** The Rust CLI now supports automatic drop detection, the editor
-timeline and manual drop editing. The desktop app still calls Python.
+**Phase 2 is in progress.** The Rust library projects hits and drops to video frames and
+computes ring, camera and impact inputs. The Rust CLI supports automatic drop detection,
+the editor timeline and manual drop editing. The desktop app still calls Python.
 
 ## Start here on the fork
 
@@ -61,15 +62,49 @@ The [desktop request flow](AUTHENTICATION.md) still goes through Python.
   yielded 99 snap hits and a main drop at tick 1200 ending at 2403. The longer recording
   yielded 156 hits and starts at 20, 31.5 and 50 seconds (main, soft, main). A 1.25-second
   break and a spectral lift each gave a soft event at 32 seconds. A half-second dip did not.
-- All 25 Rust engine tests, formatting, strict Clippy, Phase 1 and 2 parity, and the Python
-  acceptance and API suites passed. The 2,400-point timeline used by the desktop matched
-  Python exactly on the longer recording.
+- The 2,400-point timeline used by the desktop matched Python exactly on the longer recording.
+
+### Video frames, rings and impacts
+
+[Projection](../engine/src/projection.rs) shares the analysis used by the editor. Call
+`Analysis::listen` once on decoded mono samples, then `events(song, cfg)` with the merged
+configuration and `project(&events, fps)` for each quality. Use `automatic()` to bypass pins.
+The full analysis lives in memory. The small editor cache holds only the timeline fields.
+
+- [Placed drops](../engine/src/drops.rs) keep manual starts in milliseconds and approved
+  finder starts in 60 Hz ticks. A retained end survives while the following drop is the
+  same. Removing, inserting or moving the next start recomputes that end. File and rate
+  checks use the editor's [snapshot validation](../engine/src/api.rs).
+- Exact drop boundaries use units of 1/3000 second. For example, tick 1805 projects to
+  frame 903 at 30 fps, while typing `30.083` gives frame 902. Each 240 Hz hit also goes
+  directly to the destination rate. Half-frame ties go forward. Starts on the same
+  frame merge, keeping the later end and any main flag.
+- `Frames` contains all 14 scalar curves, projected hit rows with original ticks, drop
+  intervals and scene mix. Both main and soft drops start with impact 1. The raw impact
+  decays over 0.5 seconds. Scene-specific soft rise is applied separately by `scene_at`.
+- [Ring reactions](../engine/src/rings.rs) attach one ring to the strongest hit on each
+  main start frame. If there is no hit that frame, the extra row adds light and a ring
+  without camera motion. Soft drops add no ring. Build `Frames::hit_table(style)` once
+  per look. Its `at(i)` returns kick, zoom and up to eight ring rows, newest first.
+  The table also supplies accumulated camera push and supports extended ring holds.
+
+[Projection parity](../engine/tests/parity_projection.py) passed 75 comparisons across
+24, 25, 30, 50 and 60 fps using a synthetic song, silence and a rapid kick sequence.
+It checks exact boundaries, frame collisions, all scalar curves, scene mix, hit weights,
+ring births and expiry, and camera push. The test intercepts Python scene inputs before
+GPU drawing. Saving the automatic list preserved the full Rust result at every rate.
+
+A separate Rust test checks all 89 default marks in `config.toml` (78 main and 11 soft)
+across the same five rates on neutral curves. All 445 placements matched the expected
+start frames, impact peaks and main-ring decisions. This checks saved timing independently
+of automatic detection. All 35 Rust engine tests, formatting and strict Clippy passed.
+The Phase 1, analysis, timeline and projection parity scripts passed, along with the
+Python acceptance and API suites.
 
 ### Remaining Phase 2 work
 
-The next work is applying manual pins and retained boundaries to rendered events, projecting
-them to output frame rates, and checking ring, impact and build behavior. Badge motion,
-Voltage and mood remain open. Keep desktop integration for Phase 5.
+Badge motion, Voltage and mood remain open. The Rust GPU renderer and pixel comparisons
+belong to Phase 3. Keep desktop integration for Phase 5.
 
 The historical 37-song score is unverified. Reproducing it requires the original audio and
 91 reviewed marks. The [timing review](AUDIO_TIMING_REVIEW.md) describes the two audio folders
@@ -91,7 +126,7 @@ Omit `--labels` for default lists or use `--settings <path-to-user.json>` for co
 The script compares automatic results and scores both engines at their original 60 Hz ticks.
 It reports unmatched titles as counts. Check the number matched before comparing scores.
 An empty match or a difference between engines fails the run. One synthetic WAV with a
-known mark passed this check. Frame projection and rendered rings require separate checks.
+known mark passed this check. This source score excludes frame projection and rendered rings.
 
 ### Phase 1 results
 
@@ -174,13 +209,14 @@ Push-Location engine
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo build --locked
-cargo build --locked --example levels
+cargo build --locked --examples
 cargo test --locked
 Pop-Location
 
 .\.venv\Scripts\python.exe engine\tests\parity_phase1.py
 .\.venv\Scripts\python.exe engine\tests\parity_phase2.py
 .\.venv\Scripts\python.exe engine\tests\parity_timeline.py
+.\.venv\Scripts\python.exe engine\tests\parity_projection.py
 .\.venv\Scripts\python.exe -m stviz.analyze --selftest
 .\.venv\Scripts\python.exe tests\acceptance.py
 .\.venv\Scripts\python.exe tests\api_test.py
@@ -190,6 +226,8 @@ Each command should exit 0. The Phase 1 script runs the debug binary and prints
 `PHASE 1 PARITY PASSED`. Phase 2 also needs the `levels` example and finishes with
 `Level and drop editing parity passed`. The separate timeline comparison runs the
 automatic finder in each engine and finishes with `TIMELINE PARITY PASSED`.
+The projection test uses the [project example](../engine/examples/project.rs) and finishes
+with `PROJECTION PARITY PASSED`. This example is a test driver outside the desktop API.
 
 ## Phase-by-Phase Roadmap
 

@@ -129,13 +129,16 @@ pub(crate) fn quantile(db: &[f64], q: f64) -> f64 {
 }
 
 fn envelope(db: &[f64], n: usize, reference: f64, range: f64, rise: f64, fall: f64) -> Vec<f32> {
-    let attack = 1.0 - (-1.0 / (RATE as f64 * rise)).exp();
-    let release = 1.0 - (-1.0 / (RATE as f64 * fall)).exp();
+    let values = db.iter().take(n).map(|d| ((d - reference + range) / range).clamp(0., 1.) as f32);
+    follow(values, RATE, rise, fall)
+}
+
+pub(crate) fn follow(values: impl Iterator<Item = f32>, fps: usize, rise: f64, fall: f64) -> Vec<f32> {
+    let attack = 1.0 - (-1.0 / (fps as f64 * rise)).exp();
+    let release = 1.0 - (-1.0 / (fps as f64 * fall)).exp();
     let mut previous = None;
-    db.iter()
-        .take(n)
-        .map(|d| {
-            let raw = ((d - reference + range) / range).clamp(0., 1.) as f32;
+    values
+        .map(|raw| {
             let prev = previous.unwrap_or(raw);
             let delta = raw - prev;
             let next = (prev as f64 + delta as f64 * if delta > 0. { attack } else { release }) as f32;

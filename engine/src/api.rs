@@ -389,7 +389,7 @@ where
     out
 }
 
-fn ms_of_str(raw: &str) -> Option<i64> {
+pub(crate) fn ms_of_str(raw: &str) -> Option<i64> {
     let f: f64 = raw.trim().parse().ok()?;
     if !f.is_finite() {
         return None;
@@ -402,7 +402,9 @@ fn file_id(song: &Path) -> Option<String> {
     Some(format!("{size}:{mtime_ns}"))
 }
 
-fn kept_list(song: &Path, cfg: &Value) -> Option<Vec<Value>> {
+pub(crate) type KeptTicks = BTreeMap<i64, (i64, i64, Option<i64>)>;
+
+pub(crate) fn kept_ticks(song: &Path, cfg: &Value) -> Option<KeptTicks> {
     let title = config::stem_str(song);
     let drops_at = cfg.get("drops").and_then(|d| d.get(&title)).and_then(Value::as_array)?;
     if drops_at.is_empty() {
@@ -449,9 +451,11 @@ fn kept_list(song: &Path, cfg: &Value) -> Option<Vec<Value>> {
             kept.insert(q, (tick, end, nxt));
         }
     }
-    if kept.is_empty() {
-        return None;
-    }
+    (!kept.is_empty()).then_some(kept)
+}
+
+fn kept_list(song: &Path, cfg: &Value) -> Option<Vec<Value>> {
+    let kept = kept_ticks(song, cfg)?;
     Some(kept.into_iter().map(|(q, (tick, end, nxt))| json!({ "t": q as f64 / 1000.0, "tick": tick, "end": end, "next": nxt })).collect())
 }
 

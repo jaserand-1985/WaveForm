@@ -1,5 +1,5 @@
 //! Stable audio-only timeline cache. Pins and display resolution are read per request.
-use crate::{analyze, config, drops, hits, onsets, structure};
+use crate::{analyze, config, drops, projection::Analysis};
 use std::path::Path;
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -12,11 +12,8 @@ pub struct Timeline {
 
 impl Timeline {
     pub fn analyze(mono: &[f32], trim: bool) -> Result<Self, String> {
-        let events = onsets::detect(mono)?;
-        let (levels, music) = structure::measure(mono, trim, &events.percussion)?;
-        let found = drops::detect(&music, &events.drums);
-        drop(music);
-        let hits = hits::detect(mono)?
+        let Analysis { levels, hits, found, .. } = Analysis::listen(mono, trim)?;
+        let hits = hits
             .into_iter()
             .filter_map(|row| {
                 // Project directly from the 240 Hz tick. An exact tie goes forward.
