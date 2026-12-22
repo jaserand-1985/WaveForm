@@ -234,15 +234,14 @@ Your settings, queue, drops, lyrics and videos stay. No sign-in is required.
 
 WaveForm is two parts, both in Rust and in one program: the engine (`engine/`, with OpenGL shaders in `shaders/`) that
 analyses each song and renders it, and the desktop app (`ui/`, with egui) that drives it over JSON
-(`WaveForm.exe --engine <command>`). The engine was first written in Python (`stviz/`); that one is still here, for its
-look-dev tools (`stviz.preview`) and as the reference the Rust one is compared with. Neither the app nor its installer
-uses it.
+(`WaveForm.exe --engine <command>`). The engine was first written in Python (`stviz/`); that one is retired and
+nothing uses it any more.
 
 ```powershell
 .\build.ps1 -ExeOnly                                   # WaveForm.exe in this folder (needs ffmpeg on PATH to run)
 cd ui; cargo test                                      # the app's tests
-cd engine; cargo test                                  # the engine's
-.\.venv\Scripts\python.exe tests\acceptance.py         # the Python engine's checks: ALL PASSED
+cd engine; cargo test -- --include-ignored             # the engine's, with those that need a graphics card and ffmpeg
+cd engine; cargo run --example look -- sheet ocean --song a.mp3 --at calm,groove,drop     # pictures of a look
 ```
 
 [`HANDOFF.md`](HANDOFF.md) is where to start, and

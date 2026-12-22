@@ -21,12 +21,26 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
+## Rust only (2026-12-22)
+
+- The owner of this copy: "I'd rather not waste so much time making to renders with different engines. If Rust is good, lets
+  just stick with it and improve as needed." The Python engine (`stviz\`), `tests\acceptance.py` and
+  `engine\tests\parity_*.py` are retired: nothing is added to them or compared with them. They are still in the repository.
+  On their last run (Phoenix included) all passed: 0.80 % of a frame's pixels differed at most, 0.031 % by more than 2 of 255.
+- `engine\examples\look.rs` makes the pictures, whole-song numbers and timings that `stviz.preview` made, through the app's own
+  drawing (`docs/SCENES.md`, sections 1b and 4). On a synthetic break it gives Phoenix the numbers Python gave.
+- `engine\tests\every_scene.rs` compiles and draws every look and ring (26 s the first time, 3 s after), and `release.ps1` runs it before it builds.
+- `cargo test -- --include-ignored` in `engine\` is the whole check. Without the last part a test of the video check had failed
+  unseen since the sets (its look had no palette); fixed.
+- Still Python: `tests\api_test.py` (it asks `WaveForm.exe` what the app asks), scripts in `tools\`, CI's `reference` job.
+  `tools\drop_score.py` scores the Python drop finder only: before the Rust finder is changed it needs a Rust counterpart.
+
 ## Phoenix, a new look under Pick (2026-12-22; not released)
 
 - The owner of this copy asked for "a bird of fire whose wings beat with the kick. It burns down as the song builds, then is
   reborn on the drop". `phoenix.glsl`; what drives what stands at the top of the file. Role `"pick"` until the owner approves it.
 - The wings beat on the engine's own kick list, not on the bass level (that hardly moved them): `stviz/wingbeat.py` and
-  `engine/src/wingbeat.rs` (`docs/SCENES.md`). Whether the beats sit on the kicks is the owner's to judge by ear.
+  `engine/src/wingbeat.rs` (`docs/SCENES.md`), the last thing written in both. Whether the beats sit on the kicks is the owner's to judge by ear.
 - `preview qa`'s numbers on a song with hard drops, a synthetic break at 174 BPM and a synthetic piano piece: flash 0, red flash
   2.5 at most (Ember, Bloodmoon), dark 0, fog 0, jump 1.5 at most, drop/x 1.9 to 2.5. 83 ms a frame at 1440p with 4 samples on
   an RTX 2060 SUPER, where Heartwood took 121 and Nebula 119 in the same run.

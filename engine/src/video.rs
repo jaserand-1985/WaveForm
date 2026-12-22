@@ -287,7 +287,7 @@ mod tests {
         cfg["quality"]["test"] = json!({ "width": 320, "height": 180, "fps": 30, "samples": 1 });
         let track = Track::decode(&sound, true).unwrap();
         let song = Song::new(&sound, track, vec![], RgbImage::from_fn(64, 64, |x, y| Rgb([x as u8 * 3, y as u8 * 3, 90])));
-        let look = Look { main: "ocean".into(), seed: 0.5, ..Look::default() };
+        let look = Look { main: "ocean".into(), palette: "cover".into(), seed: 0.5, ..Look::default() };
         let film = Film { root, cfg: &cfg, quality: "test", song: &song, look: &look, out: &dir.join("Tone.mp4") };
         static MISSING: GpuEncoder = GpuEncoder { maker: "Test", codec: "h264_missing", args: &[] };
         let made = film.make_with(Some(&MISSING), &mut |_, _| {}).unwrap();

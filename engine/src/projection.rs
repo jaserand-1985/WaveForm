@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 pub(crate) const FINE: usize = 240;
-pub(crate) const EXACT: usize = 3000;
+pub const EXACT: usize = 3000;
 
 /// Retain both channels for scene effects. The editor can use Analysis alone.
 pub struct Track {

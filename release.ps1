@@ -56,15 +56,12 @@ try {
     if (git ls-remote --tags origin "refs/tags/$tag") { throw "Remote tag $tag exists already." }
 
     # What CI cannot check: every scene and post shader compiles and draws on this machine's GPU.
-    $python = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
-    if (Test-Path $python) {
-        $env:PYTHONPATH = $PSScriptRoot
-        & $python tests\acceptance.py
-        if ($LASTEXITCODE -ne 0) { throw "tests\acceptance.py failed: nothing was released." }
+    Push-Location (Join-Path $PSScriptRoot "engine")
+    try {
+        cargo test --locked --test every_scene -- --include-ignored
+        if ($LASTEXITCODE -ne 0) { throw "A look does not draw (engine\tests\every_scene.rs): nothing was released." }
     }
-    else {
-        Write-Warning "No .venv: the shaders were not compiled here (tests\acceptance.py)."
-    }
+    finally { Pop-Location }
 
     & .\build.ps1 -Version $Version
     RunGit add -A

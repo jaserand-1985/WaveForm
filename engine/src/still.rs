@@ -232,7 +232,7 @@ impl Asked<'_> {
 }
 
 /// The frame shown at a time in seconds, or at one of three moments: "calm", "groove", or "drop", a kick in the first one.
-fn moment(f: &Frames, song: &Song, at: &str) -> Result<usize, String> {
+pub fn moment(f: &Frames, song: &Song, at: &str) -> Result<usize, String> {
     let s = &f.scalars;
     // Land on a hit, so that what moves with the music shows.
     let hit_near = |j: usize, reach: usize| {
@@ -265,7 +265,7 @@ fn moment(f: &Frames, song: &Song, at: &str) -> Result<usize, String> {
 }
 
 /// A JPEG for .jpg and .jpeg, else a PNG. Whole or not at all: the app takes a file that is there for a picture.
-fn save(out: &Path, rgb: &[u8], (w, h): (u32, u32)) -> Result<(), String> {
+pub fn save(out: &Path, rgb: &[u8], (w, h): (u32, u32)) -> Result<(), String> {
     let kind = out.extension().unwrap_or_default().to_string_lossy().to_lowercase();
     let bytes = if kind == "jpg" || kind == "jpeg" {
         pillow::jpeg(rgb, w, h, 90)?

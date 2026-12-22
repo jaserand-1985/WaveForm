@@ -115,22 +115,17 @@ helpers are in `lib/common.glsl`. Glasswing passes its own radial light as the g
 before otherwise. With the switch off Glasswing is mode 1 for every badge. `tests\acceptance.py` (5b) checks the switch
 and measures the fill in all four.
 
-Look-dev (`$env:PYTHONPATH = (Get-Location).Path` first). Every command shows world + ring +
-cover, colours from the song's cover:
+Look-dev, in `engine\`. Every picture is drawn as the app draws it: world, ring and cover, in the colours of the song's cover:
 
 ```powershell
-.\.venv\Scripts\python.exe -m stviz.preview still  myscene --at calm|groove|drop|<seconds> [--song "Sea of Glass"]
-.\.venv\Scripts\python.exe -m stviz.preview still  myscene --res 960x540 --out previews/wip/myscene_1.jpg
-.\.venv\Scripts\python.exe -m stviz.preview strip  myscene --at 53 --step 0.033 --n 8
-.\.venv\Scripts\python.exe -m stviz.preview review myscene [--song S] [--others "A,B,C"]   # previews/review/myscene.jpg
-.\.venv\Scripts\python.exe -m stviz.preview covers myscene                                 # previews/review/myscene_covers.jpg
-.\.venv\Scripts\python.exe -m stviz.preview qa --scenes myscene [--song "Sea of Glass"] [--where 3]
+cargo run --example look -- sheet myscene --song a.mp3 --at calm,groove,drop,53.2      # several side by side
+cargo run --example look -- sheet myscene --song a.mp3 --at drop --size 2560x1440 --samples 4 --out previews/one.png
+cargo run --example look -- sheet myscene --song a.mp3 --at 53 --step 0.033 --n 8      # consecutive frames
+cargo run --example look -- qa myscene --song a.mp3                                    # the numbers of a whole song
 ```
 
-Options on every command: `--ring <style|none|auto>` (auto: the first of `rings`),
-`--palette cover|demo|<name>`, `--no-disc` (the world alone), `--res WxH`, `--seed`, `--song`,
-`--out` (`.jpg` = JPEG). Song analysis is cached in `.cache/`, so the second still of a song
-takes about a second. Default output names contain the scene id, so parallel runs do not collide.
+A look can be `one>two` (the second takes the drops), `one:palette`, `set:Name`, `sets` or `looks`. Every option stands at the
+top of `engine\examples\look.rs`. (Until 2026-12-22 this was `python -m stviz.preview`; the Python engine is retired.)
 `shaders/scenes/_disctest.glsl` is a minimal working example of all of the above.
 
 ## 1c. Optional light particles
@@ -229,9 +224,9 @@ growth (`u_memory`, x the band, y the step). A blossom looks its own note up the
 (flight feathers, the shorter ones over them, trails, soft fire, breast, head, crest, tail, the fuse that is the song's
 clock, embers, the drop's sparks) over a fragment that draws the sheets of flame on the wings and the smoke behind, which the
 bird lights. Its wings beat on the kicks. A wing thrown down has to be up again when the next kick lands, so each beat must
-know how long it has: `stviz/wingbeat.py` (`engine/src/wingbeat.rs` in the app) works that out once a song from the hit
+know how long it has: `engine/src/wingbeat.rs` works that out once a song from the hit
 table, with slow beats of its own where there are no kicks. A scene that declares `uniform vec4 u_strokes[12];` is handed
-the newest twelve: seconds since the beat began, how long it lasts, its weight (`tests\acceptance.py` 5l).
+the newest twelve: seconds since the beat began, how long it lasts, its weight (`engine\tests\every_scene.rs` holds the twelve).
 
 - `stroke(ago)` is the wing as it was `ago` seconds ago. A trail asks it for the moment its flame left the feather, so fire
   follows a wing by itself, at any speed.
@@ -321,32 +316,28 @@ the newest twelve: seconds since the beat began, how long it lasts, its weight (
 ## 4. Workflow
 
 ```powershell
-$env:PYTHONPATH = (Get-Location).Path
-.\.venv\Scripts\python.exe -m stviz.preview sheet --scenes myscene --tag wip_     # calm / groove / drop
-.\.venv\Scripts\python.exe -m stviz.preview still myscene --at 53.2 --palette ember --seed 0.8
-.\.venv\Scripts\python.exe -m stviz.preview bench --scenes myscene
-.\.venv\Scripts\python.exe -m stviz.preview clip myscene --start 40 --dur 20       # watch it move
-.\.venv\Scripts\python.exe -m stviz.preview strip myscene --step 12 --seed 0.8     # 16 moments across the song
-.\.venv\Scripts\python.exe -m stviz.preview strip myscene --at 63.2 --step 0.033   # consecutive frames
-.\.venv\Scripts\python.exe -m stviz.preview matrix myscene                         # all 16 named palettes
-.\.venv\Scripts\python.exe -m stviz.preview qa --scenes myscene --where 3          # the numbers, and when it flashes
+cargo run --example look -- sheet myscene --song a.mp3 --at calm,groove,drop
+cargo run --example look -- sheet myscene --song a.mp3 --at 0 --step 12 --n 16 --cols 4 --seed 0.8   # across the song
+cargo run --example look -- sheet myscene --song a.mp3 --at 63.2 --step 0.033 --n 12                 # consecutive frames
+cargo run --example look -- sheet myscene --song a.mp3 --palette all --cols 4                        # all 16 named palettes
+cargo run --example look -- sheet myscene --song a.mp3 --cover other.png                             # with another cover
+cargo run --example look -- qa myscene,myscene:bloodmoon --song a.mp3
+cargo run --example look -- bench myscene --song a.mp3
 ```
 
 A scene is done when:
 
-- it compiles, and `review` (calm, groove, drop, other songs) and `covers` look clearly different and good;
-- `strip --step 12` shows a good frame at every one of the 16 moments, on three seeds;
-- `matrix` shows no palette it cannot carry;
+- it compiles, and calm, groove and drop look clearly different and good on several songs and covers;
+- there is a good frame at every one of 16 moments across the song (`--step 12`), on three seeds;
+- there is no palette it cannot carry (`--palette all`);
 - `qa` gives `dark%` 0, `fog%` under 2, `flash` 3 or less with `over%` 0, `jump` under 15 and
-  `drop/x` above 1.2. It measures with the hardest song by default; `--song "Sea of Glass"`
-  is the gentlest, worth a second run for `dark%` and `drop/x`;
+  `drop/x` above 1.2. Measure the hardest-hitting song you have for the flashes, and a gentle one for `dark%` and `drop/x`;
 - it is inside the budget.
 
 Stills lie about motion. The three defects that reached review in finished-looking scenes
 (a nebula that was empty a fifth of the time, a tunnel that strobed for a quarter of the song,
 clouds that went white for single frames) were invisible on the contact sheet and obvious in
-`strip` and `qa`. When `qa --where 3` names a moment, look at it:
-`strip <id> --song "Break The Sky" --at <t> --step 0.033 --fps 30`.
+consecutive frames and in `qa`.
 
 ## 4b. Into the app, and out to installed copies
 
@@ -357,14 +348,13 @@ the shader file's time, so editing a scene redraws its picture.
 
 1. Write `shaders\scenes\<id>.glsl` with `"roles": ["pick"]`. While you work, name it `_<id>.glsl` if a
    render is running (see `CLAUDE.md`), and rename it when the render is done.
-2. Check it: section 4's list, plus
-   `python -c "from stviz import gl; print(gl.check_scenes())"` must print `[]`. CI runs the same check
-   on every push, and `tests\acceptance.py` compiles and draws every scene.
+2. Check it: section 4's list, plus `cargo test --test every_scene -- --include-ignored` in `engine\`, which checks every
+   header and compiles and draws every look.
 3. Run `.\build.ps1 -ExeOnly` and look at it in `WaveForm.exe` (Look, Pick). The owner judges it there,
    or in a whole video they ask for.
 4. When the owner asks for a release, `.\release.ps1 -AllowNew shaders\scenes\<id>.glsl` ships it (`-AllowNew`
    names the new files that may be published; any other new file stops the release). It compiles every scene on
-   this machine first (`tests\acceptance.py`). Installed copies get it from
+   this machine first (`engine\tests\every_scene.rs`). Installed copies get it from
    Settings → Updates, and the installer replaces `shaders\` whole, so a removed or renamed scene
    disappears too. Videos already made keep their look: a song's `*.look.json` names its scene, so
    never rename or delete a scene that a sidecar uses. Retire it as `legacy` instead.

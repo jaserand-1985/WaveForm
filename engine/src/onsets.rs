@@ -12,7 +12,7 @@ pub struct Onsets {
     pub(crate) percussion: Vec<f32>,
 }
 
-pub(crate) fn percentile(values: &[f32], q: f64) -> f64 {
+pub fn percentile(values: &[f32], q: f64) -> f64 {
     let mut sorted = values.to_vec();
     let pos = (sorted.len() - 1) as f64 * q;
     let (lower, value, _) = sorted.select_nth_unstable_by(pos.ceil() as usize, f32::total_cmp);
