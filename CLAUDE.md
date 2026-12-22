@@ -21,7 +21,7 @@ every picture; `docs/UI_PLAN.md` is the plan for the desktop app.
   email, songs, covers, renders, channel badge (`private\`), `user.json`, `looks.json` or anything in `keys\`, and keep
   user folder paths out of README pictures.
 - **Releases**: `.\release.ps1` (next build number) or `.\release.ps1 -Version 0.2.0.0` runs `tests\acceptance.py`,
-  builds, commits, tags `v<version>` and pushes (a new file must be named: `-AllowNew <path>`); GitHub Actions builds the installer with the bundled Python and ffmpeg and publishes it with a signed update
+  builds, commits, tags `v<version>` and pushes (a new file must be named: `-AllowNew <path>`); GitHub Actions builds the installer with ffmpeg and publishes it with a signed update
   manifest. The update signing key is `keys\update-signing-private.pem` (git-ignored) and the secret
   `WAVEFORM_UPDATE_SIGNING_PRIVATE_KEY_PEM` of the GitHub environment `release`, which only `v*` tags can use (moved
   there from the repository's secrets on 2026-12-09, owner's yes); never replace it (installed copies trust only its
@@ -41,15 +41,18 @@ delete.
 
 ## Tools
 
+- The app runs the Rust engine (`engine\`, inside `WaveForm.exe`), not Python. `stviz\` is the Python engine it was ported
+  from: its reference, and the look-dev tools. Both read `shaders\` and `config.toml`. `engine\tests\parity_*.py` compare
+  the two, so a change made in only one of them shows there (`docs/RUST_PORT_HANDOFF.md`, "Reproduce the checks").
 - Python is `.\.venv\Scripts\python.exe` (3.14; numpy, pillow, moderngl), with `PYTHONPATH` set to this folder for
-  `-m stviz...`. Also faster-whisper (2026-12-09, the owner's yes): it times lyrics (`stviz/timing.py`). The app does
-  not bundle it: an installed copy downloads it with the speech model, on request, to `%LOCALAPPDATA%\WaveForm\speech`.
+  `-m stviz...`. Also faster-whisper (2026-12-09, the owner's yes): it times lyrics (`stviz/timing.py`). The app
+  uses whisper.cpp instead, which it downloads with the speech model, on request, to `%LOCALAPPDATA%\WaveForm\speech`.
 - Run anything that renders or encodes from **PowerShell**. Python started from Git Bash does not find ffmpeg, and
   bare `python` in Git Bash is the Windows Store stub: it hangs.
 - In scripts that patch files, write Windows paths in raw strings. `\r`, `\f`, `\v`, `\a`, `\b`, `\n` in a plain
   string have corrupted documents here twice.
 - While a render runs, edit no existing shader and add no scene whose file name does not start with `_`.
-- After changing `stviz/analyze.py`: bump `_CACHE_V` in `stviz/preview.py` and `ANALYSIS_V` in `ui/src/cache.rs`, run
+- After changing `stviz/analyze.py`: bump `_CACHE_V` in `stviz/preview.py`, make the same change in `engine\src`, run
   `python -m stviz.analyze --selftest` and `tools\drop_score.py` with the song folders (`--songs` twice; the songs folder
   is empty here) and frozen marks (`--labels`), with `--compare` against the last run. It scores the finder's own times
   once ("source") and each video's frames ("60 fps"/"30 fps", the output). Source and 60 fps must still say 74 of 76
@@ -57,7 +60,9 @@ delete.
   lands 103 ms late on Draft's frame grid: its only output-only miss); projection 0 off the oracle at both rates;
   pinned 91 marks, 37 of 37 songs clean; approval 37 of 37 the same (2026-12-14, `docs/AUDIO_TIMING_REVIEW.md`), or
   better. `tools\drop_rules.py` shows what each optional finder rule adds or takes away.
-- After changing the engine or the runner: `tests\acceptance.py` and `tests\api_test.py`.
+- After changing the Python engine or its runner: `tests\acceptance.py` and `tests\api_test.py`.
+- After changing the Rust engine: `cd engine; cargo test`, the parity scripts, and `tests\api_test.py` with the
+  environment variable `WAVEFORM_ENGINE` naming `WaveForm.exe`.
 - The desktop app is `ui\` (Rust, eframe/egui; docs/UI_PLAN.md). `.\build.ps1 -ExeOnly` builds `WaveForm.exe` into this
   folder; `.\build.ps1` also builds the installer. `cd ui; cargo test` for its tests; `cargo test -- --ignored`
   renders two short synthetic songs through it (draft, temp folder).
