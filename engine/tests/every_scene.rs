@@ -66,6 +66,8 @@ fn a_scene_takes_as_many_rows_as_it_is_handed() {
         let scene = std::fs::read_to_string(root.join(format!("shaders/scenes/{id}.glsl"))).unwrap();
         assert!(scene.contains(&format!("uniform vec4 u_strokes[{}]", waveform_engine::wingbeat::ROWS)), "{id}");
     }
+    let record = std::fs::read_to_string(root.join("shaders/scenes/revolution.glsl")).unwrap();
+    assert!(record.contains(&format!("LROWS = {}.0, LCOLS = {}.0;", waveform_engine::record::ROWS, waveform_engine::record::COLS)));
     let common = std::fs::read_to_string(root.join("shaders/lib/common.glsl")).unwrap();
     assert!(common.contains(&format!("uniform vec4 u_discharge[{}]", waveform_engine::voltage::ROWS)));
 }

@@ -35,6 +35,28 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Still Python: `tests\api_test.py` (it asks `WaveForm.exe` what the app asks), scripts in `tools\`, CI's `reference` job.
   `tools\drop_score.py` scores the Python drop finder only: before the Rust finder is changed it needs a Rust counterpart.
 
+## Revolution, a new look under Pick (2026-12-22; not released)
+
+- The owner of this copy asked for "a beautiful new music visualizer style option in waveform that shows off all your capabilities
+  and attention to detail", one "that will be shown to the rest of the world", and for one song rendered with it to look at. Role
+  `"pick"` until the owner approves it. What drives what stands at the top of `revolution.glsl`, how it is built in
+  `docs/SCENES.md`, section 1c.
+- New in the engine: `engine/src/record.rs` cuts the whole song into a strip of land once a song and works out the flight, which has
+  to know a drop before it comes. `render.rs` hands both (`u_land`, `u_spin`, `u_shot`, `u_lean`) to a look that declares them;
+  only Revolution does.
+- `look -- qa` on five songs (three with hard drops, a synthetic break at 174 BPM, a synthetic piano piece): flash 2.0 a second at most,
+  none over 3, dark 0, fog 0, jump 12.7 at most (the leap on a drop), drop/x 1.45 to 1.60. In Blood Moon, Ember and
+  Ice, on one of them: flash 1.0 and red 1.0 at most, drop/x 1.65 to 1.73.
+- At 1440p with 4 samples on an RTX 2060 SUPER a frame takes 57 ms from above and 70 ms in the low flight, where Phoenix took 53
+  beside it.
+- Seen at full size and in consecutive frames: the opening, the low flight, the build, the leap, from above, both ways down and the
+  ending.
+- One whole song was rendered with it in High, as they asked (10,417 frames at 1440p, 13 minutes on the same card): 1.0 flash a second
+  at most, none over 3. A scan of the video found no still or black frame outside its fades, and no jump but the drops and the
+  hardest hits of the last one, where the whole record lights up. They have not given their verdict yet.
+- In that video the leap starts on the frame of the drop, all three times, 4 to 11 ms after the treble's attack in the sound and 14 to
+  56 ms before the bass. Whether it feels right is the owner's to judge by ear. No set and no story uses the look yet.
+
 ## Cathedral, Leviathan and Volcano, three new looks under Pick (2026-12-22; not released)
 
 - The owner of this copy asked for ideas, was given three, and said "All 3 ideas." Role `"pick"` until the owner approves them.

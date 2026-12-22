@@ -1,6 +1,7 @@
 //! Draws one frame: the scenes, the ring layer, bloom and the final pass, to RGB bytes ready for ffmpeg (`Engine` in
 //! `stviz/gl.py`). The look itself lives in `shaders/`. This file moves data in and pixels out.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
 use image::{RgbImage, RgbaImage};
@@ -12,6 +13,7 @@ use crate::gpu::{Blend, Context, Format, Program, Target, Texture};
 use crate::growth;
 use crate::lyric_track::{Now, Track};
 use crate::playback::{CLOCKS, HISTORY, Moment, Pace, Playback, SPECTRUM, WAVE};
+use crate::record;
 use crate::sampling::Stream;
 use crate::scenes;
 use crate::shaders::{self, FULL, STRIPS, Source};
@@ -175,6 +177,10 @@ pub struct Renderer {
     wave: Texture,
     /// The whole song, for a scene that remembers it (`growth.rs`).
     memory: Texture,
+    /// The whole song as land, for the look that plays it as a record (`record.rs`).
+    land: Texture,
+    /// Whose land that is (`Record::id`).
+    landed: Cell<u64>,
     noise: Texture,
     black: Texture,
     /// Behind the scenes, and behind those that show another picture (`channel`).
@@ -242,6 +248,8 @@ impl Renderer {
             spectrum: context.texture(SPECTRUM as u32, HISTORY as u32, Format::Grey, None)?,
             wave: context.texture(WAVE as u32, 1, Format::Pair, None)?,
             memory: context.texture(growth::COLS as u32, growth::ROWS as u32, Format::Grey, None)?,
+            land: context.texture(record::COLS as u32, record::ROWS as u32, Format::Rgba, None)?,
+            landed: Cell::new(0),
             noise: context.cube(64, &Stream::noise().bytes(4 * 64 * 64 * 64))?,
             black: context.texture(1, 1, Format::Rgba, Some(&[0; 4]))?,
             art: [None; 2],
@@ -274,7 +282,7 @@ impl Renderer {
         let (disc, _, fx) = scenes::disc_spec(&self.root, &meta)?;
         let program = self.context.scene(&self.root, &meta)?;
         let running = self.context.start(&program);
-        for (unit, name) in ["u_spec", "u_wave", "u_prev", "u_art", "u_noise", "u_ring", "u_memory"].into_iter().enumerate() {
+        for (unit, name) in ["u_spec", "u_wave", "u_prev", "u_art", "u_noise", "u_ring", "u_memory", "u_land"].into_iter().enumerate() {
             running.set(name, unit as i32);
         }
         let ask = |key: &str| meta.get(key).filter(|v| !v.is_null()).cloned();
@@ -511,6 +519,16 @@ impl Renderer {
             gpu.bind(6, self.memory); // first: writing binds it to the unit in use
             gpu.write(self.memory, growth::COLS as u32, growth::ROWS as u32, Format::Grey, &growth.rings);
             run.set("u_grown", growth.at(now.index, show.frames.fps));
+        }
+        if scene.reads("u_land") || scene.reads("u_spin") {
+            let (record, fps) = (show.record(), show.frames.fps);
+            gpu.bind(7, self.land); // first, as above
+            if self.landed.replace(record.id) != record.id {
+                gpu.write(self.land, record::COLS as u32, record::ROWS as u32, Format::Rgba, &record.land);
+                gpu.mipmap(self.land);
+            }
+            let at = record.at(now.index, fps);
+            run.set("u_spin", at.spin).set("u_shot", at.shot).set("u_lean", at.lean);
         }
         if scene.reads("u_drop_age") {
             run.set("u_drop_age", f64::from(now.drop_age));

@@ -47,6 +47,11 @@ sunrise over a planet for the opening, Saturn for the verse, a nebula while it b
 stories come with WaveForm, and a click on any part of the song picks another look for it. Each look shows on your own song before you
 render it.
 
+**Revolution**, under **Pick**, is a night flight over black mountains towards the song's cover, which hangs over the horizon
+like an eclipse. A diamond ploughs through the land ahead and raises it in time with the music. On the drop you shoot up into
+the sky, and the mountains turn out to be the grooves of a colossal record with the whole song cut into it: the cover is its
+label, the diamond is its needle, and what has been played shines in the cover's colors until the picture is whole.
+
 **Cathedral**, under **Pick**, makes the song's cover the great window of a dark nave standing in still water. Notes
 light the window's petals and run down the vault toward you, and candles burn as tall as their pitch is loud. The light
 drains away while a drop builds; when it lands the walls turn to stained glass and panes of it float in the air.

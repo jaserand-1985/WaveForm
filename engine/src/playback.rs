@@ -13,6 +13,7 @@ use crate::growth::Growth;
 use crate::hits::ease;
 use crate::onsets::percentile;
 use crate::projection::{ExactEvent, Frames, Track, frame_at};
+use crate::record::Record;
 use crate::rings::{HitTable, Style};
 use crate::structure::BANDS;
 use crate::voltage::Discharge;
@@ -45,6 +46,7 @@ pub struct Playback<'a> {
     pub soft: f32,
     voltage: OnceCell<Arc<Vec<Discharge>>>,
     growth: OnceCell<Growth>,
+    record: OnceCell<Record>,
     wingbeat: OnceCell<Wingbeat>,
     clocks: Clocks,
 }
@@ -115,6 +117,7 @@ impl<'a> Playback<'a> {
             soft: song.soft,
             voltage: OnceCell::new(),
             growth: OnceCell::new(),
+            record: OnceCell::new(),
             wingbeat: OnceCell::new(),
             clocks: Clocks::default(),
         })
@@ -174,6 +177,15 @@ impl<'a> Playback<'a> {
     /// Heartwood's memory of the whole song, worked out on first use.
     pub fn growth(&self) -> &Growth {
         self.growth.get_or_init(|| Growth::new(&self.track.analysis.music.spec))
+    }
+
+    /// Revolution's record of the whole song, cut on first use.
+    pub fn record(&self) -> &Record {
+        let (f, music) = (&self.frames, &self.track.analysis.music);
+        self.record.get_or_init(|| {
+            let drops: Vec<_> = f.events.iter().map(|&(a, b, main)| (a as f64 / f.fps as f64, b as f64 / f.fps as f64, main)).collect();
+            Record::new(&music.spec, &music.flow, &music.energy, &self.track.pcm, &drops)
+        })
     }
 
     /// The beats of Phoenix's wings, worked out on first use.

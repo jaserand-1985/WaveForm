@@ -30,6 +30,7 @@ pub mod pillow;
 pub mod playback;
 pub mod projection;
 mod raster;
+pub mod record;
 pub mod render;
 pub mod rings;
 pub mod run;

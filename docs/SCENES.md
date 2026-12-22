@@ -274,6 +274,43 @@ as flat ovals. 756,000 points are the spray, the wake, the bubbles and the life 
 - Smoke walked along a ray that looks up is smeared into streaks. Here each pixel keeps its place and only the depth is walked.
 - `born()` numbers a beat from the frame's own time, not the sub-frame's (`within()`), or one spark is drawn as four.
 
+**Revolution** (`revolution.glsl`, **Look → Pick**) is one place seen from two heights: a record as big as a country, whose grooves are
+mountains when the camera is low. The land is a height met by walking the ray, the arm and its needle are distances met the same way,
+and 620,000 points are the notes over the land, the sparks at the needle and the dust in the air.
+
+`engine/src/record.rs` cuts the record once a song. A scene that wants it declares these itself, and the engine then hands them over
+(`engine\tests\every_scene.rs` holds the size):
+
+- `uniform sampler2D u_land;` the whole song as a strip, 32 pitches across (x) and 8192 places along it (y, 0 the beginning). Red: how
+  loud that pitch was there. Green and blue: the left and the right channel. Alpha: how intense the song was. With mipmaps.
+- `uniform vec4 u_spin;` turns played, their pace a second, the turns the song has (9 to 26, about 12 s each), seconds a turn takes.
+- `uniform vec4 u_shot;` 0 low over the land to 1 high over the record, and its pace; 0 to 1 down between the ridges while a drop builds,
+  and its pace. The flight has to know a drop before it comes, and that a song is about to end, so it is worked out ahead.
+- `uniform vec4 u_lean;` 0 straight over the record to 1 leaning over it, and its pace; how high the low flight is, and its pace.
+
+What it took:
+
+- **Every value comes with its pace**, so a sub-frame can go on from its frame: `value + pace * within()`.
+- **Motion blur.** Four sub-frames show something quick as four copies. Here every pixel looks at its own moment inside its
+  sub-frame (`MOMENT`, from noise with nothing coarse in it), and at up to four moments during a leap. What stands still stays sharp.
+- **Fine lines on a slope** need the width a pixel covers across the groove there, not on flat ground: `foot` in `land()`. With the
+  flat one the lines vanished on the near slopes, or shimmered on the far ones.
+- A line drawn from the sound wave is the distance to its nearest pieces. Dividing by the slope instead leaves hairs on it.
+- The diamond is thirty-three planes, met exactly (`pierce`). As a distance its edges came out torn: a slope measured across an edge
+  belongs to neither side. A narrow bevel runs along them, since a cut stone shows its edges as thin lines of light. Inside, a ray is
+  thrown from facet to facet six times, for each of three colours. What it sees is the sky, the land, the light at the stone's own
+  point and twelve small lamps, one a pitch.
+- From low down the land takes its shape from a smoothed level of the strip (`smoothed`, `SILK`): its finest detail tore the far
+  ridges into dots. The detail comes back as the flight goes up. The level is a fixed one; one that slides with the distance ribs
+  the land.
+- **Thin crests.** A sight line that steps only by its height over the land steps past them and leaves dashes. It stops at every
+  crest it crosses (`ACROSS`, in `march()`), and it closes in on the land behind the loop: inside it, the pixels beside it wait.
+- **Light on a crest** needs the slope taken on both sides and wider than a pixel. Taken to one side it flips over there from one
+  pixel to the next, and the rim of light comes out as dots. The fine lines keep the slope to the pixel (`sheer`).
+- The arm lies in three boxes (`LO`, `HI`), and a sight line that misses them costs nothing. One box round all of it took a
+  quarter of a frame in the low flight.
+- The cover hangs in front of the camera at a distance of its own (`AWAY`), which keeps it off the land all the way up.
+
 ## 2. Art direction (the rules that make it look expensive)
 
 1. **Dark stage, bright hero.** Background stays below ~0.05 linear; one clear subject carries
