@@ -47,7 +47,15 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Seen at full size and in consecutive frames through the build, the drop, the end of a drop, drops close together and soft drops;
   each in all 16 palettes. No whole song has been rendered with them. Whether the tail's beats and the crater's
   flares sit on the kicks is the owner's to judge by ear.
-- No ready-made set or story uses them yet.
+- Six ready-made sets use them (the owner of this copy: "Add sets"): Breaching (Heartwood, then Leviathan), Star Whale (Saturn, then
+  Leviathan), Sacred Grove (Heartwood, then Cathedral), Burning Glass (Cathedral, then Phoenix), Seafire (Leviathan, then Volcano) and
+  World's End (Volcano, then Gargantua). `look -- qa` on two songs with hard drops: flash 1.0 at most, red flash 2.5 (Burning Glass),
+  drop/x 1.27 to 3.46. Left out because the drop came out darker than what is before it: Ocean and Aurora II with Leviathan. No story
+  uses them yet.
+- Leviathan and Volcano read the seconds since the drop from the engine (`u_drop_age`, `docs/SCENES.md`). Worked out from `u_impact`
+  they ran backwards for 0.2 s on a soft drop beside a second look with a `soft_rise`.
+- Seen and left as it is: where a soft drop begins less than 2 s after another drop, `Frames::whole_drops` lets the first look through
+  by up to a fifth for half a second, with every pair (the last drop fades out from where the soft one starts to fade in).
 
 ## Song story: the look changes with the song (2026-12-22; not released)
 
