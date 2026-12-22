@@ -24,11 +24,45 @@ jobs:
           $channel = (Select-String -Path rust-toolchain.toml -Pattern 'channel = "([^"]+)"').Matches[0].Groups[1].Value
           rustup toolchain install $channel --profile minimal --component clippy --target x86_64-pc-windows-msvc
 
+      # tests\engine_process.rs among them: WaveForm.exe answers as its own engine and opens no window.
       - name: Tests
         run: cargo test --locked
 
       - name: Lints
         run: cargo clippy --locked -- -D warnings
+
+  engine:
+    # The engine by itself, with its own lock file. What needs a graphics card (every picture, engine\tests\parity_*.py)
+    # cannot run here.
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        shell: pwsh
+        run: |
+          $channel = (Select-String -Path rust-toolchain.toml -Pattern 'channel = "([^"]+)"').Matches[0].Groups[1].Value
+          rustup toolchain install $channel --profile minimal --component clippy,rustfmt --target x86_64-pc-windows-msvc
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Lints
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Formatting
+        run: cargo fmt --check
+
+      - name: The app has the library versions the engine is tested with
+        shell: pwsh
+        run: |
+          $read = { param($file) [regex]::Matches((Get-Content $file -Raw), 'name = "([^"]+)"\r?\nversion = "([^"]+)"') | ForEach-Object { "$($_.Groups[1].Value) $($_.Groups[2].Value)" } }
+          $app = & $read ..\ui\Cargo.lock
+          $other = @(& $read Cargo.lock | Where-Object { $_ -notin $app })
+          if ($other) { throw "Not in ui\Cargo.lock: $($other -join ', '). Bring both to the same version (cargo update -p <name> --precise <version>)." }
 
   release-build-cache:
     # A release builds from a tag, and a run from a tag may read only what main's runs kept (caches are per branch).
@@ -56,12 +90,13 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             ui/target/
-          key: release-build-${{ runner.os }}-${{ hashFiles('ui/Cargo.lock', 'ui/Cargo.toml', 'ui/rust-toolchain.toml', 'ui/.cargo/config.toml') }}
+          key: release-build-${{ runner.os }}-${{ hashFiles('ui/Cargo.lock', 'ui/Cargo.toml', 'engine/Cargo.toml', 'ui/rust-toolchain.toml', 'ui/.cargo/config.toml') }}
 
       - name: The release build's libraries
         run: cargo test --release --locked --no-run
 
-  engine:
+  reference:
+    # The Python engine, which the Rust one is held to.
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7

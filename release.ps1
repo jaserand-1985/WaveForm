@@ -40,10 +40,10 @@ try {
     $unasked = @($new | Where-Object { $_ -notin $allowed })
     if ($unasked) { throw "New files would be published: $($unasked -join ', '). Add them to .gitignore, delete them, or name them with -AllowNew." }
 
-    # build.ps1 copies stviz, shaders and assets into the installer whole: a file git ignores there (a picture, a clip,
+    # build.ps1 copies shaders and assets into the installer whole: a file git ignores there (a picture, a clip,
     # a copy of a settings file) would go out past the check above, unseen.
-    $hidden = @(git status --ignored --porcelain -- stviz shaders assets | Where-Object { $_.StartsWith('!! ') -and $_ -notmatch '__pycache__' } | ForEach-Object { $_.Substring(3) })
-    if ($hidden) { throw "Files git ignores would go into the installer: $($hidden -join ', '). Move them out of stviz, shaders and assets." }
+    $hidden = @(git status --ignored --porcelain -- shaders assets | Where-Object { $_.StartsWith('!! ') -and $_ -notmatch '__pycache__' } | ForEach-Object { $_.Substring(3) })
+    if ($hidden) { throw "Files git ignores would go into the installer: $($hidden -join ', '). Move them out of shaders and assets." }
 
     # The version and its tag first: a wrong -Version stops here, before a build rewrites ui\VERSION.
     if (!$Version) {

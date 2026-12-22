@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::api::say as tell;
 use crate::listen::Listener;
-use crate::{encode, speech, timing};
+use crate::{cli, encode, speech, timing};
 
 /// The engine's command for that process.
 pub const COMMAND: &str = "listen";
@@ -17,7 +17,7 @@ pub const COMMAND: &str = "listen";
 /// `timing::time_lines` in that process. None: it failed or ended early, for whatever reason.
 pub fn time_lines(song: &Path, text: &str, lines: &[String], duration: f64, title: &str, say: &mut dyn FnMut(f64)) -> Option<(String, f64)> {
     let engine = std::env::current_exe().ok()?;
-    let mut child = encode::quiet_command(&engine.to_string_lossy()).arg(COMMAND).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().ok()?;
+    let mut child = encode::quiet_command(&engine.to_string_lossy()).args([cli::FLAG, COMMAND]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().ok()?;
     let job = json!({ "song": song.to_string_lossy(), "text": text, "lines": lines, "duration": duration, "title": title });
     let (mut stdin, stdout) = (child.stdin.take()?, child.stdout.take()?);
     let _ = stdin.write_all(job.to_string().as_bytes()); // a process that is gone gives no answer either

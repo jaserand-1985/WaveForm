@@ -1,9 +1,10 @@
-//! WaveForm Rust engine library (incremental port of `stviz/`).
+//! The WaveForm engine (port of `stviz/`).
 
 pub mod analyze;
 pub mod api;
 pub mod badge;
 pub mod beats;
+pub mod cli;
 pub mod config;
 pub mod cover;
 mod difflib;

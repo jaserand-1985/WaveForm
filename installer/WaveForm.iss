@@ -1,6 +1,6 @@
-; WaveForm: the app, its engine and the engine's own Python and ffmpeg, installed for the current
-; user (no administrator rights), so the app can update itself silently and the engine can write
-; its settings, looks and videos beside itself.
+; WaveForm: the app, which is its own engine, with ffmpeg and Microsoft's C++ runtime, installed for the
+; current user (no administrator rights), so it can update itself silently and write its settings and looks
+; beside itself.
 #define AppName "WaveForm"
 #define ExeName "WaveForm.exe"
 #ifndef AppVersion
@@ -34,6 +34,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
+; python.exe: the engine of versions up to 0.1.0.74, when one of them is updated.
 CloseApplicationsFilter={#ExeName},python.exe,ffmpeg.exe
 RestartApplications=no
 VersionInfoVersion={#AppVersion}
@@ -47,11 +48,12 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 
 [InstallDelete]
 ; The program's own folders are replaced whole, so a file a new version no longer has (a retired
-; scene, an old package) cannot linger. user.json, looks.json, state.json and output\ are the
-; owner's and are never touched.
+; scene; the Python engine and its Python, up to 0.1.0.74) cannot linger. user.json, looks.json,
+; state.json and output\ are the owner's and are never touched.
 Type: filesandordirs; Name: "{app}\stviz"
 Type: filesandordirs; Name: "{app}\shaders"
 Type: filesandordirs; Name: "{app}\runtime"
+Type: files; Name: "{app}\requirements.txt"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -65,7 +67,5 @@ Filename: "{app}\{#ExeName}"; Description: "Launch {#AppName}"; Flags: nowait po
 Filename: "{app}\{#ExeName}"; Flags: nowait skipifnotsilent
 
 [UninstallDelete]
-; What the engine wrote that is not the owner's: compiled Python and the analysis cache.
-Type: filesandordirs; Name: "{app}\stviz\__pycache__"
-Type: filesandordirs; Name: "{app}\runtime"
+; What the engine wrote that is not the owner's: the analysis cache.
 Type: filesandordirs; Name: "{app}\.cache"

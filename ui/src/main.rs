@@ -1,4 +1,4 @@
-//! WaveForm: one window that drives the StaticTrapeze visualizer engine (`python -m stviz.api`).
+//! WaveForm: one window that drives the StaticTrapeze visualizer engine (`engine\`, part of this program).
 //! Pick songs, pick a look, press Render, watch it happen. docs/UI_PLAN.md is the plan.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -638,6 +638,7 @@ impl App {
             Msg::LyricsProgress { song, frac } => self.lyrics_progress(song, frac),
             Msg::Speech(result) => self.speech_arrived(result),
             Msg::SpeechProgress { done, total } => self.speech_progress(done, total),
+            Msg::OldSpeech(bytes) => self.speech.old = bytes,
             Msg::CoversDone => {
                 // A song the engine gave no answer for (it stopped part way) has no cover: no endless shimmer.
                 if let Some(info) = &self.info {
@@ -1127,6 +1128,11 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
+    // WaveForm started by WaveForm to be its engine (engine.rs): no window, and none of what follows.
+    let mut args = std::env::args().skip(1).peekable();
+    if args.next_if(|a| a == waveform_engine::cli::FLAG).is_some() {
+        std::process::exit(waveform_engine::cli::run(args));
+    }
     // The build checks that the update signature code works on this machine (build.ps1).
     if std::env::args().any(|a| a == "--self-check") {
         std::process::exit(if update::crypto::self_test() && update::Version::parse(VERSION).is_some() { 0 } else { 1 });

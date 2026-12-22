@@ -17,9 +17,9 @@ impl App {
                     ui.add_space(ui.available_height() * 0.22);
                     let (title, lines): (&str, Vec<String>) = match (&self.engine, &self.info_error, &self.info) {
                         (None, _, _) => (
-                            "The engine was not found",
+                            "WaveForm's own files were not found",
                             vec![
-                                "WaveForm looks for its engine (the stviz folder and its Python) beside WaveForm.exe. Choose the folder that holds it.".into(),
+                                "WaveForm looks for its config.toml and its shaders folder beside WaveForm.exe. Install it again, or choose the folder that holds them.".into(),
                             ],
                         ),
                         (_, Some(error), _) => ("The engine did not answer", vec![error.clone()]),
@@ -57,8 +57,8 @@ impl App {
                             self.reset_button(ui);
                         }
                         if self.engine.is_none()
-                            && views::button(ui, "Choose the engine folder…").clicked()
-                            && let Some(folder) = views::dialog(frame).set_title("The folder with stviz and its Python").pick_folder()
+                            && views::button(ui, "Choose the folder…").clicked()
+                            && let Some(folder) = views::dialog(frame).set_title("The folder with config.toml and shaders").pick_folder()
                         {
                             self.engine_folder = Some(folder);
                             let ctx = ui.ctx().clone();

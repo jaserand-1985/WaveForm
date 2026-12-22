@@ -24,6 +24,7 @@ from parity_phase2 import REPO, analyze as A, write_song
 from stviz import preview
 
 BIN = REPO / "engine/target/debug"
+ENGINE = [os.environ.get("WAVEFORM_ENGINE") or BIN / "waveform-engine.exe", "--engine"]     # WAVEFORM_ENGINE: WaveForm.exe, which answers the same
 TITLE, SECOND, STROBE = "Night Drive", "Second Song", "Strobe"
 SHOWS = "scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int,format=rgb24"
 QUALITY = """
@@ -82,7 +83,7 @@ def make_root(root: Path, songs: Path) -> Path:
 
 
 def ask(engine: str, root: Path, cmd: str, text: str) -> tuple[int, list[dict], str]:
-    exe = [sys.executable, "-m", "stviz.api"] if engine == "py" else [BIN / "waveform-engine.exe", "--root", root]
+    exe = [sys.executable, "-m", "stviz.api"] if engine == "py" else [*ENGINE, "--root", root]
     r = subprocess.run([*exe, cmd], input=text.encode(), capture_output=True, cwd=root, env=dict(os.environ, PYTHONPATH=str(root)))
     return r.returncode, [json.loads(line) for line in r.stdout.decode().splitlines()], r.stderr.decode("utf-8", "replace")
 
@@ -226,7 +227,7 @@ def lane(tmp: Path) -> str:
     """One process for many requests draws what a new process would, whatever changed between two of them."""
     make_songs(tmp / "songs")
     root, other = (make_root(tmp / n, tmp / "songs") for n in ("lane", "alone"))
-    p = subprocess.Popen([BIN / "waveform-engine.exe", "--root", root, "stills"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=root)
+    p = subprocess.Popen([*ENGINE, "--root", root, "stills"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=root)
     try:
         return ask_lane(p, tmp, root, other)
     finally:                                                  # it holds files in the folders that are deleted next

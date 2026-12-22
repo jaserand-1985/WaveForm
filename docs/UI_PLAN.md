@@ -25,14 +25,15 @@ is a new plan.
 |---|---|---|
 | Language | Rust | The owner's choice. |
 | Toolkit | `eframe`/`egui` | Rust only, quick to iterate, easy to theme, shows images, testable with screenshots. A native Win32 UI (the owner's FastTaskMgr route) is lighter but several times the work, and nothing here needs it: the app idles next to a renderer that uses the whole GPU. Check the current crate versions before starting (`cargo search eframe`); do not trust version numbers from memory. If egui turns out unable to give the look in section 5, say so before switching. |
-| Engine link | child process, JSON lines | The engine already speaks it: `python -m stviz.api` (section 3). No Python embedded in the app, no ports, no server. |
+| Engine link | child process, JSON lines | The engine already speaks it (section 3). No ports, no server. Since the Rust engine (2026-12-21) that process is `WaveForm.exe --engine <command>`. |
 | Where it lives | `ui/` in this folder (a Cargo package), built to `WaveForm.exe` in the project root | The exe finds the engine beside itself. |
 | Settings | the engine's `user.json`, written only through `stviz.api settings` | One place for settings, checked by the engine. The app keeps only its own window state (`ui/state.json` or `%LOCALAPPDATA%\WaveForm`). |
 | Name | WaveForm | The folder's name. Working title: the owner may change it; keep it in one constant. |
 
 ## 3. The engine contract (`stviz/api.py`, tested by `tests/api_test.py`)
 
-Run with the project's interpreter and the project folder as working directory:
+The app runs `WaveForm.exe --engine <command>` with the folder that has `config.toml` and `shaders\` as working
+directory. The Python engine, its reference, answers the same to:
 
     .venv\Scripts\python.exe -m stviz.api <command>
 
@@ -132,11 +133,12 @@ If the app needs something the engine does not say, add it to `stviz/api.py`, it
   ends that one (and its batch), and the spare takes over. Stop, 90 s with nothing asked or a failure end them.
 - No panic may take the window down while a render runs: no `unwrap` on anything that comes from the engine or
   the disk. A line that is not JSON is logged and skipped.
-- The engine is found at `<exe folder>\.venv\Scripts\python.exe` with `<exe folder>` as working directory; when
-  it is not there, the problems view says so and offers a folder picker (stored in the app's own state).
+- The engine is the app's own exe. It works in `<exe folder>`, where `config.toml` and `shaders\` are; when they
+  are not there, the problems view says so and offers a folder picker (stored in the app's own state).
 - Pictures: `covers` once per start into the cache (it skips what is there). Look stills are made on demand,
   one at a time, 640x360, and kept on disk keyed by song title, visual id, moment and the modified time of
-  `shaders/scenes/<id>.glsl`, so a changed shader gets a new picture and nothing else is redone.
+  `shaders/scenes/<id>.glsl`, so a changed shader gets a new picture and nothing else is redone. Another build of
+  WaveForm has another engine, so it makes them all again.
 - A render must survive the window being minimised, and closing the window while one runs asks first.
 
 ## 5. The design

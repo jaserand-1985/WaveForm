@@ -341,6 +341,11 @@ impl App {
             Self::row(ui, "Speech model", "Times lyrics to the singing by listening, on this PC. Downloaded once.", |ui| {
                 self.speech_row(ui);
             });
+            if self.speech.old > 0 {
+                Self::row(ui, "Old speech files", "An older WaveForm timed lyrics with these. Nothing uses them now", |ui| {
+                    self.old_speech_row(ui);
+                });
+            }
         });
 
         Self::section(ui, "Start and end", "How each video begins and ends.", |ui| {

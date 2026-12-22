@@ -9,9 +9,9 @@ through the release workflow. Those are separate steps with different credential
 
 | Operation | Component | What it trusts |
 | --- | --- | --- |
-| Open a song or save settings | [Rust UI](../ui/src/engine.rs) and [Python engine](../stviz/api.py) | Local processes and the Windows user's file permissions |
+| Open a song or save settings | [UI](../ui/src/engine.rs) and [engine](../engine/src/api.rs) | Local processes and the Windows user's file permissions |
 | Check for and install updates | [Updater](../ui/src/update/mod.rs) and [Windows crypto](../ui/src/update/crypto.rs) | A built-in public key, the signed manifest and the installer bytes |
-| Download optional lyric timing files | [Speech downloader](../stviz/timing.py) | Public HTTPS downloads and SHA-256 values pinned in the code |
+| Download optional lyric timing files | [Speech downloader](../engine/src/speech.rs) | Public HTTPS downloads and SHA-256 values pinned in the code |
 | Sign and publish a release | [Build script](../build.ps1) and [release workflow](../.github/workflows/release.yml) | A private signing key and a separate GitHub Actions token |
 
 ## A local request from start to finish
@@ -21,19 +21,19 @@ For example, to find out whether the speech model is available, the UI calls
 describes the local interface. The running code follows these steps.
 
 1. [`Location::command` and `Location::run`](../ui/src/engine.rs) start
-   `python -X utf8 -m stviz.api speech` in the application folder. The UI writes
+   `WaveForm.exe --engine speech` in the application folder. The UI writes
    `{"fetch":false}` to the child's standard input and closes the pipe.
-2. [`main` in stviz/api.py](../stviz/api.py) selects the command and parses a JSON
-   object. The `speech` handler checks local files and returns `ready` and `to_fetch`
+2. [`cli::run`](../engine/src/cli.rs) parses a JSON object, and
+   [`dispatch`](../engine/src/api.rs) selects the command. The `speech` handler checks local files and returns `ready` and `to_fetch`
    (bytes still needed). Only a request with `fetch` enabled starts the download.
 3. The UI reads newline-delimited JSON from standard output. A download can produce
    progress events before the final reply. Invalid requests produce an error event
    and exit code 2. The UI also captures the end of standard error for diagnostics.
 
-Try the read-only request in PowerShell from a checkout with its Python environment set up.
+Try the read-only request in PowerShell from a checkout, after `.\build.ps1 -ExeOnly`.
 
 ```powershell
-'{"fetch":false}' | .\.venv\Scripts\python.exe -m stviz.api speech
+'{"fetch":false}' | .\WaveForm.exe --engine speech | Out-String
 ```
 
 There is no HTTP listener or login handshake on this path. A process with access to the
@@ -74,13 +74,13 @@ source to a fork leaves existing clients pointed at `rockenrooster/WaveForm`.
 
 ## Optional lyric timing
 
-[`timing.fetch`](../stviz/timing.py) downloads Python wheels from files.pythonhosted.org
-and model files from a pinned Hugging Face revision. These requests need no API key.
-`_download` hashes each new file as it arrives, removes a mismatched partial file and
-renames a verified one. The cache normally lives in `%LOCALAPPDATA%\WaveForm\speech`.
-Existing model files and cached wheels can be reused based on size, so a readiness check
-does not rehash the entire cache. FFmpeg decodes the song locally and faster-whisper runs
-on the CPU. This flow does not upload audio or lyrics.
+[`speech::fetch`](../engine/src/speech.rs) downloads whisper.cpp and its part for graphics cards
+from pinned GitHub releases, and the model from a pinned Hugging Face revision. These requests
+need no API key. `download` hashes each new file as it arrives, removes a mismatched partial file
+and renames a verified one. The files normally live in `%LOCALAPPDATA%\WaveForm\speech`.
+A model already there is recognized by its size, so a readiness check does not rehash it.
+FFmpeg decodes the song locally, and whisper.cpp runs on the graphics card or the processor of
+the PC. This flow does not upload audio or lyrics.
 
 ## Who holds the release credentials
 

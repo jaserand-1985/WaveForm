@@ -111,7 +111,7 @@ each look's own colors, size, brightness and vignette, and to Settings' reaction
 
 1. **Install.** Download `WaveForm-Setup.exe` from the
    [latest release](https://github.com/rockenrooster/WaveForm/releases/latest) and run it. It installs for your user
-   only (no administrator rights) and brings everything it needs, its own Python and ffmpeg included.
+   only (no administrator rights) and brings everything it needs, ffmpeg included.
    > Windows may say "Windows protected your PC", because the installer is not signed with a paid certificate yet.
    > Click **More info**, then **Run anyway**.
 2. **Add songs.** Drag songs or a whole folder onto the window, click **Add songs…**, or set **Songs come from** to
@@ -165,8 +165,8 @@ fills with color as it is sung), **Highlight** (the whole line lights up), **Ris
 the song file's own lyrics tag, or from the Lyrics editor (**Edit…** beside the **Lyrics** switch in the Look column),
 where you can paste them or use an LRC file, whose times it keeps, word times too (enhanced LRC: `<00:12.50>` before
 each word, after it or on each syllable). Lyrics without times it times
-itself by listening to the song: the first time, it asks to download its speech model (about 1.7 GB, once; it
-runs on your PC and sends nothing anywhere). A song's lyrics are timed when its video is made, or at once with
+itself by listening to the song: the first time, it asks to download its speech model (about 920 MB, once; it
+runs on your PC, on the graphics card if it has one of its own, and sends nothing anywhere). A song's lyrics are timed when its video is made, or at once with
 **Time them now**. Each song has its own switch and can have its own style, and Settings has the style, a switch for all songs and **Make room**
 (the logo moves up a little for the words; off, it stays in the middle).
 
@@ -190,7 +190,8 @@ Everything is saved as you change it.
   (**Logo**; off, it keeps its own colors everywhere), and the song's cover in the middle of a look can take that look's
   colors too (**Cover**, off until you switch it on).
 - **The picture:** the ring round the cover, the title card (at the start, always, or never) and the artist name on it.
-- **Lyrics:** on or off, the style, and the speech model that times them.
+- **Lyrics:** on or off, the style, and the speech model that times them. If an older WaveForm left its speech files
+  (1.7 GB, no longer used), they are shown here with a button to delete them.
 - **Start and end:** how long each video fades in from black and out to black.
 - **Encoding:** on the CPU (x264, the smallest files) or on the graphics card (NVIDIA, AMD or Intel): the same picture
   or better at every quality, in files about three times the size. 4K videos are made 1.4 to
@@ -223,16 +224,21 @@ Your settings, queue, drops, lyrics and videos stay. No sign-in is required.
 
 ## For developers
 
-WaveForm is two parts: the engine (`stviz/`, Python with OpenGL shaders in `shaders/`) that analyses each song and
-renders it, and the desktop app (`ui/`, Rust with egui) that drives it over JSON (`python -m stviz.api`).
+WaveForm is two parts, both in Rust and in one program: the engine (`engine/`, with OpenGL shaders in `shaders/`) that
+analyses each song and renders it, and the desktop app (`ui/`, with egui) that drives it over JSON
+(`WaveForm.exe --engine <command>`). The engine was first written in Python (`stviz/`); that one is still here, for its
+look-dev tools (`stviz.preview`) and as the reference the Rust one is compared with. Neither the app nor its installer
+uses it.
 
 ```powershell
-.\build.ps1 -ExeOnly                                   # WaveForm.exe in this folder, using .venv
-.\.venv\Scripts\python.exe tests\acceptance.py         # the engine's checks: ALL PASSED
+.\build.ps1 -ExeOnly                                   # WaveForm.exe in this folder (needs ffmpeg on PATH to run)
 cd ui; cargo test                                      # the app's tests
+cd engine; cargo test                                  # the engine's
+.\.venv\Scripts\python.exe tests\acceptance.py         # the Python engine's checks: ALL PASSED
 ```
 
-[`HANDOFF.md`](HANDOFF.md) is where to start. [`docs/SCENES.md`](docs/SCENES.md) explains how to add a new look,
+[`HANDOFF.md`](HANDOFF.md) is where to start, and
+[`docs/RUST_PORT_HANDOFF.md`](docs/RUST_PORT_HANDOFF.md) for the engine. [`docs/SCENES.md`](docs/SCENES.md) explains how to add a new look,
 [`docs/UI_PLAN.md`](docs/UI_PLAN.md) the app and its contract with the engine, and
 [`docs/ART_DIRECTION.md`](docs/ART_DIRECTION.md) the art direction. Releases are made with `.\release.ps1`.
 

@@ -1,8 +1,8 @@
 # Rust Engine Port Handoff (2026-12-21)
 
-**Phases 1 to 4 are implemented: the Rust CLI answers every command of `stviz/api.py`.** It analyzes songs, draws every look, makes
-finished videos and times lyrics by listening, and matches Python on synthetic songs. The historical 37-song benchmark remains
-unverified, and no real song has been rendered or listened to with it. The desktop app still calls Python: Phase 5 is next.
+**All five phases are done: `WaveForm.exe` is its own engine, and neither it nor its installer has Python.** The engine analyzes
+songs, draws every look, makes finished videos and times lyrics by listening, and matches Python on synthetic songs. The
+historical 37-song benchmark remains unverified. One real song has been through the app (see Phase 5). No release has been made of it.
 
 ## Start here on the fork
 
@@ -20,7 +20,7 @@ The [earlier plan](RUST_PORT_PLAN.md) describes a separate worktree, multiple cr
 schedule and a CTranslate2 speech helper. This handoff uses the later five-phase proposal and the
 single crate actually on disk. The owner selected **whisper.cpp without Python** for lyric timing.
 Use the earlier plan's parity criteria alongside this roadmap.
-The [desktop request flow](AUTHENTICATION.md) still goes through Python.
+The [desktop request flow](AUTHENTICATION.md) goes through this engine.
 
 ### Phase 2 checkpoint
 
@@ -357,14 +357,58 @@ Known differences from Python, on purpose or left for later:
 
 - The two engines keep different files in the same folder. A PC that has Python's model (1.7 GB) downloads the new one and keeps the old.
 - The library needs Microsoft's Visual C++ runtime with OpenMP (`MSVCP140`, `VCRUNTIME140`, `VCRUNTIME140_1`, `VCOMP140`). A PC without it
-  gets a message that says so. The installer should bring it (Phase 5).
+  gets a message that says so. The installer brings it (Phase 5).
 - A graphics chip that is part of the processor is not used: none could be tried here, and it is not sure to be faster.
 - Only an NVIDIA card was tried. AMD and Intel cards use the same library.
-- `README.md` and `THIRD-PARTY-NOTICES.md` still describe Python's downloads. They change with the app (Phase 5), and then name llama.cpp too.
 - Python's own wording when a request is malformed (`"timing": 3`) is not copied. Both refuse it.
 - Not compared: real songs, singing, languages other than English in the listening itself, processors other than an AMD Ryzen 5 5600G.
 
-**Next:** Phase 5, the desktop app.
+### Phase 5: the desktop app
+
+[`WaveForm.exe --engine <command>`](../engine/src/cli.rs) is the engine: `main` in [`ui/src/main.rs`](../ui/src/main.rs) answers it before
+anything opens a window. `engine/` is a path dependency of `ui/`, and `waveform-engine.exe` calls the same function, for the tests.
+
+**Every command has a process of its own, the quick ones too.** The roadmap had them inside the app. As a process `settings` takes about
+95 ms where Python took 500, `info` about 530 where Python took 1,020 (both starts included), and `info` tries the graphics card, whose
+driver can crash. The job objects, priorities and Stop of [`ui/src/engine.rs`](../ui/src/engine.rs) are as they were.
+
+**No Windows error box.** `cli::crash_quietly` turns it off for the engine's processes, which would otherwise wait behind it for a click.
+A stand-in for `whisper.dll` that crashed in four ways (abort, access violation, C++ exception, fail-fast) ended each time within
+4 s with its own code and no window. Windows still writes its crash report, which the app's problem report collects.
+
+**What an installation has:** `WaveForm.exe`, `config.toml`, `palettes.json`, `shaders\`, `assets\`, `runtime\ffmpeg\` and `runtime\vc\`.
+The last holds Microsoft's C++ runtime (4 files, 1.1 MB), which `build.ps1` copies from the Visual Studio of the PC that builds.
+`whisper::bring_runtime` loads it by full path before the speech library, so Windows' own copy, if any, does not matter. The setup is
+56 MB. An update deletes `stviz\`, `runtime\python\` and `requirements.txt` from the app's folder and leaves settings, looks,
+lyrics and videos.
+
+**The old speech files** (`large-v3-turbo`, `packages-cp...` and `wheels` in `%LOCALAPPDATA%\WaveForm\speech`, 1.7 GB) are of no use to this engine.
+Settings shows their size with a Delete button, on PCs that have them. Nothing deletes them by itself.
+
+Also changed:
+
+- Look pictures kept on disk are made again for each build of WaveForm (its exe's time), as `stviz\`'s files no longer say when the engine changed.
+- Stop, when it came just as a batch of look pictures ended, was followed by a new spare picture process. The app no longer starts one then.
+- `encode::drain` no longer uses `read_to_end`, which ends the whole process when a pipe breaks in a certain way (`read_tail` in the app has the story).
+- `ui/Cargo.lock` holds the versions of `engine/Cargo.lock`. CI compares them, and tests `engine/` in a job of its own.
+- `tests/api_test.py` and the `phase1`, `video` and `timing` parity scripts test another program when `WAVEFORM_ENGINE` names it.
+
+| Check | Result |
+| --- | --- |
+| UI tests | 100 passed, and 2 that start `WaveForm.exe` as the engine. The 7 ignored ones passed too, on this folder and on an installed copy. One of them downloads the published release (78 MB): `--skip live_release` leaves it out. |
+| Engine tests | 64 passed (without ffmpeg on the path, as on GitHub), and the 2 ignored ones |
+| Parity scripts | All passed. `phase1`, `video` and `timing`'s commands and listening ran against `WaveForm.exe`. |
+| `tests/api_test.py` | Passed against Python and against `WaveForm.exe` |
+| `tests/acceptance.py`, `stviz.analyze --selftest` | Passed |
+| Installer over a folder made to look like 0.1.0.74 | Python gone, the user's files the same, the app started by itself |
+| Every screen of the installed copy, no Python or ffmpeg on the path | Song list, look pictures, Drops, Appearance, Lyrics, Timing, Settings and the page for missing files: looked at one by one |
+| Lyrics timed by the installed copy | 4 of 4 lines, on the graphics card, with the C++ runtime from its own folder |
+| A real song (3:56, electronic), Python and the installed copy | The same timeline, 7 drops, colors and cover, in 0.8 s where Python took 8.5. Five look pictures: at most 2 of 255 apart, 99.98 % of the pixels the same. |
+| Draft videos by the installed copy | That song in 64 s, with the ring on its main drops, and a spoken recording with its lyrics. The app closed in the middle of a render left no process. |
+
+Not tried: a real installation of 0.1.0.74 being updated (the test used a folder made to look like one), the workflows on GitHub, a PC
+without Visual C++ of its own, AMD and Intel cards, a click on the Delete button in the app (its function has a test), and `cargo about`
+for a full licence list.
 
 ### Remaining Phase 2 work
 
@@ -394,8 +438,8 @@ known mark passed this check. This source score excludes frame projection and re
 
 ### Phase 1 results
 
-The [Rust CLI](../engine/src/main.rs) builds on Windows x64. It remains separate from the
-desktop app. The UI, Python reference engine, shaders, installer and release workflows are unchanged.
+The [Rust CLI](../engine/src/main.rs) builds on Windows x64. It was separate from the
+desktop app in this phase. The UI, Python reference engine, shaders, installer and release workflows are unchanged.
 
 | Check | Result |
 | --- | --- |
@@ -424,7 +468,7 @@ desktop app. The UI, Python reference engine, shaders, installer and release wor
 - Port the Python visualizer engine (`stviz/`, ~7.7k LOC) into a standalone Rust crate at `engine/` (`waveform-engine` lib + CLI binary) that implements `stviz/api.py`'s JSON-lines stdin/stdout contract.
 - Keep all GLSL visuals (`shaders/`) and bundled `ffmpeg` / `ffprobe` as-is.
 - Port `stviz/timing.py` using **`whisper.cpp`** (zero Python required).
-- Keep `ui/`, `stviz/`, `build.ps1`, and `.github/workflows/` untouched and green until Phase 5 integration.
+- Keep `stviz/` as the reference. (`ui/`, `build.ps1` and `.github/workflows/` were left alone until Phase 5.)
 - Base commit: `37263b6` (`Release v0.1.0.70: Gargantua and Eclipse II`).
 
 ## Where Things Stand
@@ -491,6 +535,15 @@ Pop-Location
 .\.venv\Scripts\python.exe -m stviz.analyze --selftest
 .\.venv\Scripts\python.exe tests\acceptance.py
 .\.venv\Scripts\python.exe tests\api_test.py
+
+# WaveForm.exe itself in place of the debug binary and of Python
+.\build.ps1 -ExeOnly
+$env:WAVEFORM_ENGINE = "$PWD\WaveForm.exe"
+.\.venv\Scripts\python.exe tests\api_test.py
+.\.venv\Scripts\python.exe engine\tests\parity_phase1.py
+.\.venv\Scripts\python.exe engine\tests\parity_video.py
+.\.venv\Scripts\python.exe engine\tests\parity_timing.py
+Remove-Item Env:WAVEFORM_ENGINE
 ```
 
 Each command should exit 0. The Phase 1 script runs the debug binary and prints
@@ -511,8 +564,7 @@ The timing test uses the engine's binary, the `timing` example, ffmpeg and, for 
 ## Phase-by-Phase Roadmap
 
 1. **Phase 1 — Core and metadata API (verified on synthetic fixtures)**
-   - Keep the checks above passing as later phases add commands. The app continues to invoke
-     Python until integration.
+   - Keep the checks above passing as later phases add commands.
 2. **Phase 2 — Audio Analysis, Voltage, Badge, Mood (`timeline`, `drops`)**
    - The Rust analysis, Voltage, badge and mood modules are available for Phase 3.
    - Crates: `realfft` / `rustfft` + `rayon`.
@@ -530,11 +582,9 @@ The timing test uses the engine's binary, the `timing` example, ffmpeg and, for 
    - Done: all of `stviz/timing.py`, with **whisper.cpp** in place of `faster-whisper` / `ctranslate2`.
    - Done: listening on the graphics card, with the processor as the way out.
    - Still to verify: real songs, and AMD and Intel cards. The owner judges word times by ear.
-5. **Phase 5 — Integration & Packaging**
-   - Wire `engine` into `ui/` (Cargo workspace or path dependency): call fast read/edit commands directly in-process, and keep **process isolation** for `render` (and optionally `stills`) via `WaveForm.exe --worker render` inside the existing Windows Job Object so Stop cleanly kills `ffmpeg` and GPU driver crashes stay isolated.
-   - `lyrics` and `render` start their own program again with `listen` ([`listener.rs`](../engine/src/listener.rs)). `WaveForm.exe` must answer that before the app calls either inside itself.
-   - Remove embedded Python and Python wheels from `build.ps1` and `installer/WaveForm.iss` (bundle only `WaveForm.exe`, `shaders/`, `assets/`, `ffmpeg.exe`, `ffprobe.exe`).
-   - Update `.github/workflows/ci.yml` and `.github/workflows/release.yml`; keep the static CRT check and `--self-check`.
+5. **Phase 5 — Integration & Packaging (done)**
+   - Done: see [Phase 5](#phase-5-the-desktop-app). Every command runs as `WaveForm.exe --engine <command>`, in the app's job objects.
+   - Still to do: a release, when the owner asks for one.
 
 ## Rules & Technical Gotchas
 

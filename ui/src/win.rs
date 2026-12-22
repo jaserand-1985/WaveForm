@@ -81,7 +81,7 @@ pub fn show_in_folder(path: &str) {
 }
 
 /// A Job Object that kills every process in it when it is closed or killed: the engine starts
-/// ffmpeg as its own child, so killing python.exe alone would leave the encoder running.
+/// ffmpeg as its own child, so ending the engine alone would leave the encoder running.
 pub struct Job(HANDLE, std::sync::atomic::AtomicBool);
 
 // A job handle may be used from any thread.
@@ -109,8 +109,8 @@ impl Job {
     }
 
     /// Puts a freshly started process in the job; the processes it starts later join it too.
-    // ponytail: assigned after spawn, not from a suspended start; the engine starts ffmpeg only after
-    // seconds of imports and analysis, so nothing escapes in between.
+    // Assigned right after the spawn, not from a suspended start: a render or a timing starts nothing before it has read
+    // its whole request, which is sent after this.
     pub fn assign(&self, child: &Child) -> bool {
         unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle() as HANDLE) != 0 }
     }

@@ -1,6 +1,6 @@
-# Builds WaveForm: WaveForm.exe (also copied to the project root, beside the engine), the
-# self-contained app folder (the engine, its own Python and ffmpeg), WaveForm-Setup.exe and the
-# signed update manifest. Run from PowerShell 7.
+# Builds WaveForm: WaveForm.exe, which is the window and the engine (also copied to the project root, beside
+# config.toml and shaders), the self-contained app folder (with ffmpeg and Microsoft's C++ runtime),
+# WaveForm-Setup.exe and the signed update manifest. Run from PowerShell 7 (-ExeOnly: from any).
 #
 #   .\build.ps1                       next build number (x.y.z.W+1)
 #   .\build.ps1 -Version 0.2.0.0      that version
@@ -18,12 +18,8 @@ param(
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-# The engine's runtime, pinned: the bytes are checked against these hashes on every build.
-$PythonVersion = "3.14.10"
-$PythonZip = "python-$PythonVersion-embed-amd64.zip"
-$PythonSha256 = "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159"
-$Packages = @("numpy==2.5.5", "pillow==13.0.0", "moderngl==5.13.0", "glcontext==3.2.0")
-# gyan.dev's essentials build, the build the engine was verified with (stviz\encode.py), from its GitHub mirror.
+# gyan.dev's essentials build, the build the engine was verified with (stviz\encode.py), from its GitHub mirror. Pinned:
+# the bytes are checked against this hash on every build.
 $FfmpegVersion = "8.0.1"
 $FfmpegZip = "ffmpeg-$FfmpegVersion-essentials_build.zip"
 $FfmpegSha256 = "e2aaeaa0fdbc397d4794828086424d4aaa2102cef1fb6874f6ffd29c0b88b673"
@@ -162,7 +158,7 @@ Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
 
 Copy-Item $builtExe $stage
-foreach ($file in "config.toml", "palettes.json", "requirements.txt", "README.md", "LICENSE", "THIRD-PARTY-NOTICES.md") {
+foreach ($file in "config.toml", "palettes.json", "README.md", "LICENSE", "THIRD-PARTY-NOTICES.md") {
     Copy-Item (Join-Path $root $file) $stage
 }
 # An installed copy keeps its videos in the user's Videos folder, not in the app's own folder (Settings changes it).
@@ -171,25 +167,25 @@ $configText = [IO.File]::ReadAllText($stagedConfig)
 $installedConfig = $configText -replace '(?m)^output_dir\s*=\s*"[^"]*"', 'output_dir   = "~/Videos/WaveForm"'
 if ($installedConfig -eq $configText) { throw "config.toml has no output_dir line to set for the installed copy." }
 [IO.File]::WriteAllText($stagedConfig, $installedConfig, [Text.UTF8Encoding]::new($false))
-foreach ($dir in "stviz", "shaders", "assets") {
+foreach ($dir in "shaders", "assets") {
     Copy-Item (Join-Path $root $dir) $stage -Recurse
 }
-Get-ChildItem $stage -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
 
-# Python: the embeddable distribution, its path file pointing at the packages and the engine.
-$python = Join-Path $stage "runtime\python"
-Expand-Archive (Get-Pinned "https://www.python.org/ftp/python/$PythonVersion/$PythonZip" $PythonZip $PythonSha256 $cache) $python
-$pth = Get-ChildItem $python -Filter "python*._pth" | Select-Object -First 1
-$zipName = (Get-ChildItem $python -Filter "python3*.zip" | Select-Object -First 1).Name
-[IO.File]::WriteAllText($pth.FullName, "$zipName`r`n.`r`nLib\site-packages`r`n..\..`r`n")
-
-# The packages, from wheels for exactly this Python (the build's own Python only runs pip).
-$hostPython = Join-Path $root ".venv\Scripts\python.exe"
-if (!(Test-Path $hostPython)) { $hostPython = "python" }
-$wheels = Join-Path $cache "wheels"
-$short = ($PythonVersion -split '\.')[0..1] -join '.'
-Run $hostPython -m pip download --disable-pip-version-check --only-binary=:all: --no-deps --python-version $short --platform win_amd64 -d $wheels @Packages
-Run $hostPython -m pip install --disable-pip-version-check --no-index --find-links $wheels --only-binary=:all: --no-deps --python-version $short --platform win_amd64 --no-compile --target (Join-Path $python "Lib\site-packages") @Packages
+# Microsoft's C++ runtime, as Visual Studio brings it to be passed on: the speech library (downloaded on request) needs
+# it, and not every PC has it. WaveForm.exe itself does not (engine\src\whisper.rs loads these).
+$vc = Join-Path $stage "runtime\vc"
+New-Item -ItemType Directory -Force $vc | Out-Null
+$vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+$studios = @(& $vswhere -products * -prerelease -property installationPath)
+$redist = $studios | ForEach-Object { Get-ChildItem (Join-Path $_ "VC\Redist\MSVC\14.*\x64") -ErrorAction SilentlyContinue } |
+    Where-Object { (Get-ChildItem $_.FullName -Filter "*.OpenMP") -and (Get-ChildItem $_.FullName -Filter "*.CRT") } |
+    Sort-Object { [version]$_.Parent.Name } | Select-Object -Last 1
+if (!$redist) { throw "Visual Studio's C++ runtime files (VC\Redist\MSVC) were not found: install its C++ build tools." }
+foreach ($file in "Microsoft.VC*.CRT\msvcp140.dll", "Microsoft.VC*.CRT\vcruntime140.dll", "Microsoft.VC*.CRT\vcruntime140_1.dll", "Microsoft.VC*.OpenMP\vcomp140.dll") {
+    $dll = Get-Item (Join-Path $redist.FullName $file)
+    if ((Get-AuthenticodeSignature $dll).Status -ne "Valid") { throw "$dll is not signed as Microsoft's." }
+    Copy-Item $dll $vc
+}
 
 # ffmpeg and ffprobe, with their licence.
 $ffmpeg = Join-Path $stage "runtime\ffmpeg"
@@ -205,16 +201,26 @@ Copy-Item (Join-Path $unpacked "bin\ffmpeg.exe"), (Join-Path $unpacked "bin\ffpr
 Copy-Item (Join-Path $unpacked "LICENSE") (Join-Path $ffmpeg "LICENSE.txt")
 Copy-Item (Join-Path $unpacked "README.txt") (Join-Path $ffmpeg "README.txt")
 
-# The bundled engine must start: import everything and find ffmpeg, as the app runs it.
-$env:PATH = "$ffmpeg;$env:PATH"
+# The installed copy must work with what it carries: its engine finds its scenes, settings, ffmpeg and ffprobe there.
+$pathBefore = $env:PATH
+$env:PATH = "$ffmpeg;$env:SystemRoot\System32"
 Push-Location $stage
 try {
-    $probe = & (Join-Path $python "python.exe") -X utf8 -c "import numpy, PIL, moderngl, glcontext, stviz.api, shutil, sys; assert shutil.which('ffmpeg') and shutil.which('ffprobe'); print(sys.version.split()[0], numpy.__version__)"
-    if ($LASTEXITCODE -ne 0) { throw "The bundled engine does not start." }
-    Write-Host "Bundled engine: Python $probe" -ForegroundColor Cyan
+    foreach ($command in "checks", "info") {
+        # Through a pipe: PowerShell does not wait for a program with windows otherwise.
+        $answer = & (Join-Path $stage "WaveForm.exe") --engine $command | Out-String
+        if ($LASTEXITCODE -ne 0) { throw "The staged engine's '$command' failed: $answer" }
+    }
+    $info = $answer | ConvertFrom-Json
+    $bad = @($info.problems | Where-Object { $_ -match "ffmpeg|ffprobe|scene|shader" -and $_ -notmatch "OpenGL|graphics" })
+    if ($bad -or !$info.visuals) { throw "The staged engine is not whole: $($bad -join ' ')" }
+    Write-Host "Staged engine: $($info.visuals.Count) looks" -ForegroundColor Cyan
 }
-finally { Pop-Location }
-Get-ChildItem $stage -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
+finally {
+    Pop-Location
+    $env:PATH = $pathBefore
+}
+Remove-Item (Join-Path $stage ".cache") -Recurse -Force -ErrorAction SilentlyContinue
 
 # ---------------------------------------------------------------------------------- installer
 $artifacts = Join-Path $root "artifacts"

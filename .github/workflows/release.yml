@@ -1,7 +1,7 @@
 name: Release
 
-# Releases are tagged v<x.y.z.w> by release.ps1. The installer is built here from the tag, with the engine's own Python
-# and ffmpeg (pinned in build.ps1), and published with its signed update manifest, which installed copies check.
+# Releases are tagged v<x.y.z.w> by release.ps1. The installer is built here from the tag, with ffmpeg (pinned in
+# build.ps1), and published with its signed update manifest, which installed copies check.
 #
 # Two jobs on two machines: "build" runs every compiler, package and build script and never has the signing key or a
 # token that can write; "publish" starts from a fresh checkout, takes only the installer from it, signs the manifest,
@@ -47,25 +47,6 @@ jobs:
           $channel = (Select-String -Path rust-toolchain.toml -Pattern 'channel = "([^"]+)"').Matches[0].Groups[1].Value
           rustup toolchain install $channel --profile minimal --target x86_64-pc-windows-msvc
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: "3.14"
-
-      # What CI checks, again here: a release must not wait on CI or ship what it would have stopped.
-      - name: The engine, its analysis and every scene's meta
-        shell: pwsh
-        run: |
-          # Any command that fails stops the release (pwsh would otherwise only look at the last one).
-          $PSNativeCommandUseErrorActionPreference = $true
-          python -m pip install --disable-pip-version-check -q -r requirements.txt
-          python -m compileall -q stviz tools tests
-          $env:PYTHONPATH = $PWD
-          python -m stviz.analyze --selftest
-          python -m stviz.timing
-          python -c "from stviz import api; bad = api.checks(); print(*bad or ['scenes and config.toml are fine'], sep='\n'); raise SystemExit(bool(bad))"
-          # info imports the whole engine: an import error anywhere shows here, not on every installed copy.
-          python -m stviz.api info | python -c "import json, sys; d = json.loads(sys.stdin.readline()); assert 'songs' in d, d; print('info answers')"
-
       - name: Inno Setup
         shell: pwsh
         run: |
@@ -80,7 +61,13 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             ui/target/
-          key: release-build-${{ runner.os }}-${{ hashFiles('ui/Cargo.lock', 'ui/Cargo.toml', 'ui/rust-toolchain.toml', 'ui/.cargo/config.toml') }}
+          key: release-build-${{ runner.os }}-${{ hashFiles('ui/Cargo.lock', 'ui/Cargo.toml', 'engine/Cargo.toml', 'ui/rust-toolchain.toml', 'ui/.cargo/config.toml') }}
+
+      # What CI checks, again here: a release must not wait on CI or ship what it would have stopped. The scenes and
+      # config.toml are checked by WaveForm.exe itself in both steps below (tests\engine_process.rs, build.ps1).
+      - name: The engine's tests
+        working-directory: engine
+        run: cargo test --locked
 
       - name: Tests
         working-directory: ui

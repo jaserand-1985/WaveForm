@@ -79,11 +79,19 @@ pub fn quiet_command(program: &str) -> Command {
     cmd
 }
 
+/// Read with `read`, never `read_to_end`: on Windows std reads a child's pipe differently there, and ends the whole
+/// process when a read is still pending (the app's `engine.rs`, `read_tail`, tells how that was found).
 fn drain(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<std::io::Result<Vec<u8>>> {
     std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        pipe.read_to_end(&mut bytes)?;
-        Ok(bytes)
+        let (mut bytes, mut chunk) = (Vec::new(), vec![0; 1 << 16]);
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => return Ok(bytes),
+                Ok(n) => bytes.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
     })
 }
 

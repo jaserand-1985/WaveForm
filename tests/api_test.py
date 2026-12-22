@@ -4,6 +4,8 @@ temp folder, so this folder's user.json and looks.json are never touched, whatev
 folder is its own too (a synthetic song): the owner's songs move, and a test must not depend on where they are.
 
     python tests\api_test.py
+
+WAVEFORM_ENGINE names a program to test in its place: WaveForm.exe, which is the Rust engine.
 """
 import json, os, re, shutil, subprocess, sys, tempfile, wave
 from pathlib import Path
@@ -25,9 +27,10 @@ toml = (ROOT / "config.toml").read_text(encoding="utf-8")
 toml = re.sub(r"^songs_dir\s*=.*$", lambda m: f"songs_dir = '{ROOT / 'songs'}'", toml, count=1, flags=re.M)   # a literal string: no escapes
 (ROOT / "config.toml").write_text(toml, encoding="utf-8")
 PY = sys.executable
+ENGINE = [os.environ["WAVEFORM_ENGINE"], "--engine"] if os.environ.get("WAVEFORM_ENGINE") else [PY, "-m", "stviz.api"]
 env = dict(os.environ, PYTHONPATH=str(ROOT))
 def call(cmd, req=None):
-    r = subprocess.run([PY, "-m", "stviz.api", cmd], input=None if req is None else json.dumps(req).encode(), capture_output=True, cwd=str(ROOT), env=env)
+    r = subprocess.run([*ENGINE, cmd], input=None if req is None else json.dumps(req).encode(), capture_output=True, cwd=str(ROOT), env=env)
     lines = [json.loads(l) for l in r.stdout.decode("utf-8").splitlines() if l.strip()]
     return r.returncode, lines, r.stderr.decode("utf-8", "replace")
 code, out, err = call("info")
@@ -98,7 +101,7 @@ with tempfile.TemporaryDirectory() as d:
              "items": [{"look": "emblem", "at": "calm", "out": str(d / "pic" / "s1.jpg")}, {"look": "no_such_visual", "at": "drop", "out": str(d / "pic" / "s2.jpg")}]},
             {"song": str(d / "no such song.wav"), "items": [{"look": "emblem", "at": "drop", "out": str(d / "pic" / "s3.jpg")}]},
             {"song": str(d / "songs" / "Api Test.wav"), "width": 320, "height": 180, "items": [{"look": "default_v3", "at": "drop", "out": str(d / "pic" / "s4.jpg")}]}]
-    r = subprocess.run([PY, "-m", "stviz.api", "stills"], input=("\n".join(json.dumps(x) for x in lane) + "\nnot json\n").encode(),
+    r = subprocess.run([*ENGINE, "stills"], input=("\n".join(json.dumps(x) for x in lane) + "\nnot json\n").encode(),
                        capture_output=True, cwd=str(ROOT), env=env)
     out = [json.loads(l) for l in r.stdout.decode("utf-8").splitlines() if l.strip()]
     ends = [k for k, o in enumerate(out) if o.get("event") == "batch"]

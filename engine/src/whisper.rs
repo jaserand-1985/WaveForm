@@ -189,12 +189,24 @@ mod dll {
     }
 }
 
+/// The library needs Microsoft's Visual C++ runtime, which not every PC has, or has old. An installed copy carries it in
+/// `runtime\vc` beside the program. Loaded first, it is what the library gets; without it, the PC's own.
+fn bring_runtime() {
+    let folder = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("runtime").join("vc")));
+    for file in folder.and_then(|f| std::fs::read_dir(f).ok()).into_iter().flatten().flatten().map(|f| f.path()) {
+        if file.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll")) {
+            let _ = dll::File::open(&file); // the library says what is missing
+        }
+    }
+}
+
 unsafe extern "C" fn quiet(_level: c_int, _text: *const c_char, _data: *mut c_void) {}
 
 impl Library {
     /// The library in `dir`, and which graphics card to use, if `card`, the part of it that does, finds one. Not one
     /// that is part of the processor: a laptop may list that first, and it is not sure to be faster than the processor.
     fn load(dir: &Path, card: Option<&Path>) -> Result<(Self, Option<c_int>), String> {
+        bring_runtime();
         let ggml = dll::File::open(&dir.join("ggml.dll"))?;
         let base = dll::File::open(&dir.join("ggml-base.dll"))?;
         let whisper = dll::File::open(&dir.join("whisper.dll"))?;

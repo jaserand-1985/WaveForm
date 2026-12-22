@@ -41,6 +41,10 @@ pub struct Speech {
     /// Downloading: bytes done and in all.
     pub fetching: Option<(f64, f64)>,
     pub error: Option<String>,
+    /// What an older WaveForm's speech files take, in bytes: nothing uses them now.
+    pub old: u64,
+    /// "Delete them…" was clicked once: the second click deletes.
+    delete_asked: bool,
     asked: bool,
 }
 
@@ -221,6 +225,7 @@ impl App {
         {
             self.speech.asked = true;
             engine.speech(false);
+            engine.old_speech(false);
         }
     }
 
@@ -281,6 +286,20 @@ impl App {
         }
         if let Some(error) = &self.speech.error {
             ui.label(RichText::new(error).font(theme::small()).color(ERROR));
+        }
+    }
+
+    /// The files an older WaveForm timed lyrics with, and a way to be rid of them (Settings, only where there are any).
+    pub fn old_speech_row(&mut self, ui: &mut egui::Ui) {
+        ui.label(RichText::new(gb(self.speech.old as f64)).color(TEXT));
+        let label = if self.speech.delete_asked { "Delete them?" } else { "Delete them…" };
+        let hover = "Frees the space. The speech model WaveForm uses now, and your lyrics and their times, stay.";
+        if views::button(ui, label).on_hover_text(hover).clicked()
+            && std::mem::replace(&mut self.speech.delete_asked, true)
+            && let Some(engine) = &self.engine
+        {
+            self.speech.delete_asked = false;
+            engine.old_speech(true);
         }
     }
 

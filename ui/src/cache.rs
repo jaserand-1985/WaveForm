@@ -1,6 +1,6 @@
 //! Pictures on disk: song covers and look stills, in %LOCALAPPDATA%\WaveForm. A still's file name
 //! is a hash of everything that changes the picture (song, its file's age and size, visual, moment,
-//! the shader's age), so a changed shader or cover gets a new picture and nothing else is redone.
+//! the shader's age, WaveForm's own), so a changed shader or cover gets a new picture and nothing else is redone.
 //! The size is there because new art put in a song file by a tagger that keeps the file's date
 //! changes nothing else.
 
@@ -57,20 +57,19 @@ pub fn fnv(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ byte as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
-/// The engine's analysis version (`stviz/preview.py` `_CACHE_V`): a still made from an older analysis (another drop
-/// moment, a ring on another frame) is not shown as today's. Bumped with it; a test checks the two agree.
-const ANALYSIS_V: u32 = 19;
+/// When this WaveForm was built. The engine is in it, and any change to it may change a picture (the drop finder, the
+/// badge, how a cover is dressed): a still made by another build is not shown as today's.
+fn engine_age() -> u64 {
+    static PROGRAM: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| std::env::current_exe().unwrap_or_default());
+    modified(&PROGRAM)
+}
 
 /// The file a still of `visual` on `song` at `moment` is (or will be) kept in. `look` is what else
 /// changes the picture: the colours and ring settings, and the song's drop list (the "drop" moment).
 pub fn still_path(engine_root: &Path, song_title: &str, song_file: &str, visual: &str, moment: &str, look: &str) -> PathBuf {
     let shader = engine_root.join("shaders").join("scenes").join(format!("{visual}.glsl"));
     let (age, size) = stamp(Path::new(song_file));
-    // The badge is drawn by the engine in every look, including in cached gallery stills.
-    let badge = modified(&engine_root.join("stviz").join("badge.py"));
-    // cover.py dresses the middle and the backdrop of every look: a still made before it changed is not today's.
-    let dress = modified(&engine_root.join("stviz").join("cover.py"));
-    let key = format!("{song_title}|{age}:{size}|{visual}|{}|{badge}|{dress}|a{ANALYSIS_V}|{moment}|{look}", modified(&shader));
+    let key = format!("{song_title}|{age}:{size}|{visual}|{}|{}|{moment}|{look}", modified(&shader), engine_age());
     stills_dir().join(format!("{:016x}.jpg", fnv(&key)))
 }
 
@@ -85,6 +84,30 @@ pub fn prune() {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
+    }
+}
+
+/// What timed lyrics up to version 0.1.0.74, in the `speech` folder: Python's packages and their form of the model
+/// (1.7 GB together). Nothing uses them now, and only a click on Delete in Settings takes them away.
+fn old_speech(speech: &Path) -> Vec<PathBuf> {
+    // wheels: the packages as downloaded, left there by a download that did not end.
+    let old = |name: &str| matches!(name, "large-v3-turbo" | "wheels") || name.strip_prefix("packages-cp").is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()));
+    let folders = std::fs::read_dir(speech).into_iter().flatten().flatten().filter(|f| f.file_type().is_ok_and(|t| t.is_dir()));
+    folders.filter(|f| old(&f.file_name().to_string_lossy())).map(|f| f.path()).collect()
+}
+
+/// How much they take.
+pub fn old_speech_bytes(speech: &Path) -> u64 {
+    fn bytes(folder: &Path) -> u64 {
+        let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        files.map(|f| f.metadata().map_or(0, |m| if m.is_dir() { bytes(&f.path()) } else { m.len() })).sum()
+    }
+    old_speech(speech).iter().map(|folder| bytes(folder)).sum()
+}
+
+pub fn delete_old_speech(speech: &Path) {
+    for folder in old_speech(speech) {
+        let _ = std::fs::remove_dir_all(folder); // what stays is still counted, and offered again
     }
 }
 
@@ -109,10 +132,20 @@ mod tests {
     }
 
     #[test]
-    fn the_stills_know_the_engines_analysis_version() {
-        let preview = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("stviz").join("preview.py")).unwrap();
-        let line = preview.lines().find(|l| l.starts_with("_CACHE_V")).expect("_CACHE_V in preview.py");
-        let v: u32 = line.split('=').nth(1).and_then(|r| r.split('#').next()).map(str::trim).and_then(|s| s.parse().ok()).unwrap();
-        assert_eq!(v, ANALYSIS_V, "bump ANALYSIS_V with preview._CACHE_V");
+    fn only_the_old_speech_files_are_counted_and_deleted() {
+        let speech = std::env::temp_dir().join(format!("waveform-old-speech-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&speech);
+        let ours = ["whisper.cpp-b5907/whisper.dll", "packages-cp/a", "packages-cp314x/a", "ggml-large-v3-turbo-q8_0.bin"];
+        for file in ["large-v3-turbo/model.bin", "packages-cp314/av/deep.pyd", "wheels/av.whl"].iter().chain(&ours) {
+            let path = speech.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, [0; 100]).unwrap();
+        }
+        assert_eq!(old_speech_bytes(&speech), 300);
+        delete_old_speech(&speech);
+        assert_eq!(old_speech_bytes(&speech), 0);
+        assert!(ours.iter().all(|file| speech.join(file).is_file()) && !speech.join("large-v3-turbo").exists() && !speech.join("packages-cp314").exists());
+        std::fs::remove_dir_all(&speech).unwrap();
+        assert_eq!(old_speech_bytes(&speech), 0, "no folder at all");
     }
 }

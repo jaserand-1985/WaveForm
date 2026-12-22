@@ -1,6 +1,8 @@
-//! The engine as a child process: `python -m stviz.api <command>`, a JSON request on stdin, one
-//! JSON object per line on stdout (docs/UI_PLAN.md section 3). Every call runs on its own thread
-//! and comes back as a `Msg` over a channel, with a repaint request, so the window never waits.
+//! The engine as a child process: WaveForm itself, started again as `WaveForm.exe --engine <command>`
+//! (`engine/src/cli.rs`), a JSON request on stdin, one JSON object per line on stdout (docs/UI_PLAN.md
+//! section 3). Every call runs on its own thread and comes back as a `Msg` over a channel, with a
+//! repaint request, so the window never waits. A process of its own costs a command a few hundredths of a
+//! second; Stop can end it, and a crash in it (a graphics driver's) leaves the window alone.
 //!
 //! One render at a time, in its own Job Object so Stop also ends ffmpeg. Stills run in a second,
 //! low-priority lane: a `stills` process kept from batch to batch and song to song, and a spare one
@@ -104,35 +106,27 @@ pub enum Msg {
         done: f64,
         total: f64,
     },
+    /// How much the speech files an older WaveForm left take, in bytes.
+    OldSpeech(u64),
 }
 
-/// Where the engine is: the folder with `stviz\`, and the Python that runs it.
+/// The program that is the engine, and the folder it works in: `config.toml`, `shaders\` and `assets\`, and what it
+/// keeps beside them (`user.json`, `looks.json`).
 #[derive(Clone)]
 pub struct Location {
     pub root: PathBuf,
-    pub python: PathBuf,
+    program: PathBuf,
     /// The bundled ffmpeg of an installed copy; a development folder uses the one on PATH.
     pub ffmpeg_dir: Option<PathBuf>,
 }
 
 impl Location {
-    /// The engine in `root`: the project's `.venv` (a development folder) or the bundled runtime
-    /// (an installed copy).
     pub fn at(root: &Path) -> Option<Location> {
-        if !root.join("stviz").join("api.py").is_file() {
+        if !root.join("config.toml").is_file() || !root.join("shaders").join("scenes").is_dir() {
             return None;
         }
-        let venv = root.join(".venv").join("Scripts").join("python.exe");
-        let bundled = root.join("runtime").join("python").join("python.exe");
-        let python = if venv.is_file() {
-            venv
-        } else if bundled.is_file() {
-            bundled
-        } else {
-            return None;
-        };
         let ffmpeg = root.join("runtime").join("ffmpeg");
-        Some(Location { root: root.to_path_buf(), python, ffmpeg_dir: ffmpeg.join("ffmpeg.exe").is_file().then_some(ffmpeg) })
+        Some(Location { root: root.to_path_buf(), program: program()?, ffmpeg_dir: ffmpeg.join("ffmpeg.exe").is_file().then_some(ffmpeg) })
     }
 
     /// The exe's own folder first, then its parents (a `cargo run` from ui\target\debug), then the
@@ -142,18 +136,16 @@ impl Location {
         exe.ancestors().skip(1).take(5).find_map(Location::at).or_else(|| picked.and_then(Location::at))
     }
 
-    /// True for an installed copy (it carries its own Python), which updates itself.
+    /// True for an installed copy (it carries its own ffmpeg), which updates itself.
     pub fn is_bundled(&self) -> bool {
-        self.python.starts_with(self.root.join("runtime"))
+        self.ffmpeg_dir.is_some()
     }
 
     fn command(&self, api_command: &str) -> Command {
-        let mut command = Command::new(&self.python);
+        let mut command = Command::new(&self.program);
         command
-            .args(["-X", "utf8", "-m", "stviz.api", api_command])
+            .args([waveform_engine::cli::FLAG, api_command])
             .current_dir(&self.root)
-            .env("PYTHONPATH", &self.root)
-            .env("PYTHONIOENCODING", "utf-8")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -169,7 +161,7 @@ impl Location {
     }
 
     /// Runs one engine command to the end. Each JSON line goes to `on_line`; a line that is not
-    /// JSON is logged and skipped. Returns the exit code and the end of stderr (tracebacks).
+    /// JSON is logged and skipped. Returns the exit code and the end of stderr.
     fn run(&self, api_command: &str, request: Option<&Value>, job: &Job, on_line: &mut dyn FnMut(Value)) -> Result<(Option<i32>, String), String> {
         if job.killed() {
             return Ok((None, "Stopped.".into()));
@@ -208,7 +200,18 @@ impl Location {
     }
 }
 
-/// How much of an engine command's stderr is kept: its end, where a traceback is.
+/// This program. A test is not WaveForm.exe: it uses the one Cargo builds beside it (`tests/engine_process.rs` has it
+/// built), or that of the installed copy WAVEFORM_TEST_ROOT names.
+fn program() -> Option<PathBuf> {
+    let this = std::env::current_exe().ok()?;
+    if !cfg!(test) {
+        return Some(this);
+    }
+    let built = this.parent()?.parent()?.join("WaveForm.exe");
+    Some(std::env::var_os("WAVEFORM_TEST_ROOT").map(|root| PathBuf::from(root).join("WaveForm.exe")).filter(|p| p.is_file()).unwrap_or(built))
+}
+
+/// How much of an engine command's stderr is kept: its end, where the reason of a crash is.
 const STDERR_KEPT: usize = 64 * 1024;
 
 /// What a child wrote to `pipe` until it closed: its last `keep` bytes.
@@ -518,7 +521,7 @@ impl Engine {
     }
 
     /// A song's lyrics as they stand, after `change` (`{"text"}`, `{"on"}`, `{"time": true}` or nothing: see
-    /// `stviz.api lyrics`). A timing says how far it is as `Msg::LyricsProgress`.
+    /// `engine/src/lyric_sheet.rs`). A timing says how far it is as `Msg::LyricsProgress`.
     pub fn lyrics(&self, song: &str, change: Value) {
         let mut request = json!({"song": song});
         if let (Some(r), Value::Object(c)) = (request.as_object_mut(), change) {
@@ -607,7 +610,7 @@ impl Engine {
         });
     }
 
-    /// Ends the timing by listening under way: python, ffmpeg and the model's work with them. Nothing was written: the
+    /// Ends the timing by listening under way: the engine, ffmpeg and the model's work with them. Nothing was written: the
     /// LRC is written at the end only.
     pub fn stop_listening(&self) {
         if let Some(job) = self.listen_job.lock().ok().and_then(|slot| slot.clone()) {
@@ -627,6 +630,18 @@ impl Engine {
             },
             Msg::Speech,
         );
+    }
+
+    /// How much an older WaveForm's speech files take; with `delete`, once they are gone.
+    pub fn old_speech(&self, delete: bool) {
+        let send = self.sender();
+        std::thread::spawn(move || {
+            let speech = crate::cache::data_dir().join("speech");
+            if delete {
+                crate::cache::delete_old_speech(&speech);
+            }
+            send(Msg::OldSpeech(crate::cache::old_speech_bytes(&speech)));
+        });
     }
 
     /// A stretch of the song as a WAV file, to listen to.
@@ -701,7 +716,7 @@ impl Engine {
         });
     }
 
-    /// Ends the render: python, ffmpeg and anything else in its job. The unfinished video stays
+    /// Ends the render: the engine, ffmpeg and anything else in its job. The unfinished video stays
     /// as a .part.mp4, which the next render of that song deletes.
     pub fn stop(&self) {
         if let Some(job) = self.render_job.lock().ok().and_then(|slot| slot.clone()) {
@@ -769,7 +784,7 @@ impl Engine {
             // busy (StillServer), and a spare, ready (warmed) for when the one at work must go: another song asked for
             // while it was busy with the last one.
             let mut server: Option<StillServer> = None;
-            // Started with the engine, so it gets ready (its imports, the graphics, the scenes compiled) while the window
+            // Started with the engine, so it gets ready (the graphics, the scenes compiled) while the window
             // reads the song list: the first pictures asked for do not wait for all that.
             let mut spare: Option<StillServer> = StillServer::start_in(&lane, &location);
             loop {
@@ -856,9 +871,13 @@ impl Engine {
                 for item in items.iter().filter(|i| !answered.contains(&i.out)) {
                     send(Msg::Still { out: item.out.clone(), ok: false });
                 }
-                // A spare made ready meanwhile, once the batch the window waited for is done (not beside it).
-                if whole && spare.is_none() && lane.state.lock().is_ok_and(|s| !s.stopped) {
+                // A spare made ready meanwhile, once the batch the window waited for is done (not beside it). Not after a
+                // stop, which may come as the batch ends, and has killed what there was by then.
+                if whole && spare.is_none() && wanted() {
                     spare = StillServer::start_in(&lane, &location);
+                    if !wanted() {
+                        end_server(&lane, &mut spare);
+                    }
                 }
             }
         });
@@ -879,9 +898,9 @@ enum Next {
 }
 
 /// One of the picture lane's engine processes (`stills`), kept from one batch to the next and from song to song: a
-/// batch then costs what its pictures cost (tens of ms each), not the engine's start (a second), the scenes' compiling
+/// batch then costs what its pictures cost (tens of ms each), not the engine's start, the scenes' compiling
 /// (a tenth of a second to more than half a second each) and the pictures of the cover (a second or two, once a song).
-/// It gets itself ready meanwhile (stviz.api stills). In its own Job Object: another song asked for while it is busy,
+/// It gets itself ready meanwhile (`engine/src/still.rs`). In its own Job Object: another song asked for while it is busy,
 /// Stop and the app's end kill it there.
 struct StillServer {
     job: Arc<Job>,
@@ -980,11 +999,18 @@ fn end_server(lane: &Lane, server: &mut Option<StillServer>) {
 #[cfg(test)]
 mod tests {
     //! These render (draft, two short synthetic songs, into a temp folder) and are ignored by
-    //! default: `cargo test -- --ignored`. WAVEFORM_TEST_ROOT picks the engine folder (an installed
-    //! copy, to prove it carries its own Python and ffmpeg); the default is this project.
+    //! default: `cargo test -- --ignored`. WAVEFORM_TEST_ROOT picks an installed copy, to prove it carries all it
+    //! needs; the default is this project.
     use super::*;
     use std::sync::mpsc::channel;
     use std::time::Instant;
+
+    /// One of these tests at a time: they count the engine's processes, which are all children of the one test program.
+    static TURN: Mutex<()> = Mutex::new(());
+
+    fn turn() -> std::sync::MutexGuard<'static, ()> {
+        TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 
     fn setup(name: &str) -> (Engine, std::sync::mpsc::Receiver<Msg>, PathBuf) {
         let root = std::env::var_os("WAVEFORM_TEST_ROOT").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".."));
@@ -992,15 +1018,29 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("waveform-engine-test-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("songs")).unwrap();
-        // Two songs from the engine's own synthetic test song (stviz.analyze.synth_song).
-        let script = format!(
-            "import wave, numpy as np\nfrom stviz import analyze as A\ns = A.synth_song()\nfor n, sec in (('One', 24), ('Two', 40)):\n    p = (np.clip(s[: 48000 * sec], -1, 1) * 32767).astype('<i2')\n    w = wave.open(r'{}\\\\' + n + '.wav', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(p.tobytes()); w.close()\n",
-            dir.join("songs").display()
-        );
-        let status = Command::new(&location.python).args(["-c", &script]).current_dir(&location.root).env("PYTHONPATH", &location.root).status().unwrap();
-        assert!(status.success());
+        song(&dir.join("songs").join("One.wav"), 24);
+        song(&dir.join("songs").join("Two.wav"), 40);
         let (tx, rx) = channel();
         (Engine::new(location, tx, egui::Context::default()), rx, dir)
+    }
+
+    /// The start of the engine's own test song (`stviz/analyze.py`, `synth_song`): a kick every half second over a tone,
+    /// quiet up to 20 s, then loud.
+    fn song(path: &Path, seconds: u32) {
+        const RATE: u32 = 48_000;
+        let samples = (0..seconds * RATE).flat_map(|i| {
+            let t = f64::from(i) / f64::from(RATE);
+            let since = if t >= 1.0 { t % 0.5 } else { 1.0 };
+            let turn = |hz: f64, t: f64| (std::f64::consts::TAU * hz * t).sin();
+            let kick = if since < 0.3 { turn(60.0, since) * (-since / 0.04).exp() } else { 0.0 };
+            let x = (kick + 0.3 * turn(440.0, t)) * if t >= 20.0 { 1.0 } else { 0.12 };
+            [(x.clamp(-1.0, 1.0) * 32767.0) as i16; 2]
+        });
+        let data: Vec<u8> = samples.flat_map(i16::to_le_bytes).collect();
+        let bytes = |n: u32| n.to_le_bytes();
+        let format = [&bytes(16)[..], &[1, 0, 2, 0], &bytes(RATE), &bytes(RATE * 4), &[4, 0, 16, 0]].concat();
+        let size = data.len() as u32;
+        std::fs::write(path, [b"RIFF", &bytes(36 + size)[..], b"WAVEfmt ", &format, b"data", &bytes(size), &data].concat()).unwrap();
     }
 
     fn job(dir: &Path, songs: &[&str]) -> Value {
@@ -1048,18 +1088,22 @@ mod tests {
         panic!("the render did not end");
     }
 
-    fn engine_processes(root: &Path) -> usize {
-        // python.exe and ffmpeg.exe started from this engine's folder (an installed copy's runtime).
-        let out = Command::new("powershell")
-            .args(["-NoProfile", "-Command", "Get-Process python,ffmpeg -ErrorAction SilentlyContinue | ForEach-Object { $_.Path }"])
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout).lines().filter(|p| Path::new(p).starts_with(root)).count()
+    /// The engine's processes and their ffmpeg's: the children of this test, and theirs.
+    fn engine_processes() -> Vec<String> {
+        let script = format!(
+            "$all = Get-CimInstance Win32_Process -Filter \"Name = 'WaveForm.exe' or Name = 'ffmpeg.exe'\"
+             $ours = @($all | Where-Object ParentProcessId -eq {})
+             @($ours) + @($all | Where-Object {{ $_.ParentProcessId -in $ours.ProcessId }}) | ForEach-Object {{ \"$($_.ProcessId) of $($_.ParentProcessId): $($_.CommandLine)\" }}",
+            std::process::id()
+        );
+        let out = Command::new("powershell").args(["-NoProfile", "-Command", &script]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()
     }
 
     #[test]
     #[ignore]
     fn renders_stops_and_renders_again() {
+        let _turn = turn();
         let (engine, rx, dir) = setup("render");
         engine.render(1, job(&dir, &["One"]));
         let (kinds, code) = events_until_exit(&rx, |_| {});
@@ -1082,9 +1126,9 @@ mod tests {
         eprintln!("stopped: {kinds:?} exit {code:?}");
         assert!(stopped && !kinds.iter().any(|k| k == "Done"));
         std::thread::sleep(Duration::from_millis(500));
-        if engine.location.is_bundled() {
-            assert_eq!(engine_processes(&engine.location.root), 0, "python or ffmpeg left behind");
-        }
+        // The picture lane has its own process, ready for pictures.
+        let left = engine_processes();
+        assert!(left.len() <= 1, "the engine or ffmpeg left behind: {left:#?}");
         assert!(dir.join("out").join("Two.part.mp4").exists(), "a stopped render leaves its .part.mp4");
 
         // The next render of that song works (and clears the .part.mp4).
@@ -1092,6 +1136,7 @@ mod tests {
         let (_, code) = events_until_exit(&rx, |_| {});
         assert_eq!(code, Some(0));
         assert!(dir.join("out").join("Two.mp4").exists() && !dir.join("out").join("Two.part.mp4").exists());
+        engine.shut_down(); // its picture process would be counted by the next test
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1112,10 +1157,10 @@ mod tests {
     #[test]
     #[ignore]
     fn the_picture_lane_keeps_its_process_for_the_song() {
+        let _turn = turn();
         let (engine, rx, dir) = setup("stills");
         let song = |name: &str| dir.join("songs").join(format!("{name}.wav")).to_string_lossy().to_string();
         let item = |look: &str, at: &str, tag: &str| StillItem { look: look.into(), at: at.into(), out: dir.join(format!("{tag}.jpg")), colors: None };
-        let pythons = || engine_processes(&engine.location.root);
 
         // Two batches of one song: both answered, by one process that stays between them.
         let first = vec![item("emblem", "drop", "a1"), item("ocean", "calm", "a2")];
@@ -1130,9 +1175,8 @@ mod tests {
         let got = stills_answered(&rx, &second.iter().map(|i| i.out.clone()).collect::<Vec<_>>());
         eprintln!("second batch: {got:?} in {:?}", started.elapsed());
         assert_eq!(got.iter().map(|(_, ok)| *ok).collect::<Vec<_>>(), [true, true, false], "a look that does not exist fails alone");
-        if engine.location.is_bundled() {
-            assert!(pythons() <= 2, "the lane's process and its spare, no more");
-        }
+        let lane = engine_processes();
+        assert!((1..=2).contains(&lane.len()), "the lane's process and its spare, no more: {lane:#?}");
 
         // Another song while the process is idle: it takes the song.
         let other = vec![item("emblem", "calm", "b1")];
@@ -1163,9 +1207,7 @@ mod tests {
         // Stopped (an update, the app's end): the next batch starts another process and is answered.
         engine.stop_stills();
         std::thread::sleep(Duration::from_millis(300));
-        if engine.location.is_bundled() {
-            assert_eq!(pythons(), 0, "Stop ends the lane's processes, the idle ones too");
-        }
+        assert_eq!(engine_processes(), [""; 0], "Stop ends the lane's processes, the idle ones too");
         let after = vec![item("cubes", "drop", "b2")];
         engine.stills(&song("Two"), after.clone());
         let got = stills_answered(&rx, &[after[0].out.clone()]);
@@ -1184,15 +1226,14 @@ mod tests {
 
         engine.shut_down();
         std::thread::sleep(Duration::from_millis(500));
-        if engine.location.is_bundled() {
-            assert_eq!(pythons(), 0, "the lane's process ends with the engine");
-        }
+        assert_eq!(engine_processes(), [""; 0], "the lane's process ends with the engine");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     #[ignore]
     fn a_failing_song_says_why_and_the_batch_goes_on() {
+        let _turn = turn();
         let (engine, rx, dir) = setup("failing");
         std::fs::write(dir.join("songs").join("Broken.wav"), b"not a wave file").unwrap();
         engine.render(1, job(&dir, &["Broken", "One"]));
@@ -1205,6 +1246,7 @@ mod tests {
         eprintln!("batch: {kinds:?} failed: {failed:?}");
         assert!(failed.is_some_and(|m| !m.is_empty()));
         assert!(kinds.iter().any(|k| k == "Done"), "the batch went on after the failure");
+        engine.shut_down(); // its picture process would be counted by the next test
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

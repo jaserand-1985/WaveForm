@@ -14,7 +14,7 @@ from PIL import Image
 
 REPO = Path(__file__).resolve().parents[2]
 PY = REPO / ".venv" / "Scripts" / "python.exe"
-RS_BIN = REPO / "engine" / "target" / "debug" / "waveform-engine.exe"
+RS_BIN = Path(os.environ.get("WAVEFORM_ENGINE") or REPO / "engine/target/debug/waveform-engine.exe")     # or WaveForm.exe, which answers the same
 FIXED_NS = 1_750_000_000_123_456_700
 
 sys.path.insert(0, str(REPO))
@@ -88,7 +88,7 @@ def run_py(root: Path, cmd: str, req=None):
 
 def run_rs(root: Path, cmd: str, req=None):
     r = subprocess.run(
-        [str(RS_BIN), "--root", str(root), cmd],
+        [str(RS_BIN), "--engine", "--root", str(root), cmd],
         input=json.dumps({} if req is None else req).encode("utf-8"),
         capture_output=True,
         cwd=str(root),

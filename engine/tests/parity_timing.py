@@ -27,6 +27,7 @@ sys.path.insert(0, str(REPO))
 from stviz import config, lyrics, timing  # noqa: E402
 
 BIN = REPO / "engine/target/debug"
+ENGINE = [os.environ.get("WAVEFORM_ENGINE") or BIN / "waveform-engine.exe", "--engine"]     # WAVEFORM_ENGINE: WaveForm.exe, which answers the same
 TITLE = "Night Drive"
 WORDS = ("above the clouds a sea of white up here I'm safe as I can be unstoppable don't let go hold me closer never fall apart tonight "
          "see for far fire higher and I’d you're (oh) oh-oh, rock'n'roll naïve Straße 夢の中で ДОМ 24/7 — … é! light, lights lightning").split()
@@ -170,7 +171,7 @@ def make_root(root: Path, songs: Path) -> Path:
 
 
 def call(engine: str, root: Path, cmd: str, req: dict, appdata: Path, **more: str) -> tuple[int, list[dict], str]:
-    exe = [sys.executable, "-m", "stviz.api"] if engine == "py" else [BIN / "waveform-engine.exe", "--root", root]
+    exe = [sys.executable, "-m", "stviz.api"] if engine == "py" else [*ENGINE, "--root", root]
     env = dict(os.environ, PYTHONPATH=str(root), LOCALAPPDATA=str(appdata), **more)
     r = subprocess.run([*exe, cmd], input=json.dumps(req).encode(), capture_output=True, cwd=root, env=env)
     return r.returncode, [json.loads(line) for line in r.stdout.decode().splitlines()], r.stderr.decode("utf-8", "replace")
