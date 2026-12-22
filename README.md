@@ -41,7 +41,7 @@
 the middle (WaveForm's, or your own logo), the spectrum round it, the cover behind. **Pick** puts one look of your
 choice on every song you add, and **On drops** picks a second one that every drop switches to. **Sets** are looks that go
 together, one click for all of it: a calm sea that turns to lightning on the drop, northern lights that give way to a
-black hole, a city at night that opens onto a neon road. Twenty come with WaveForm, and **Save as set…** keeps your own:
+black hole, a city at night that opens onto a neon road. Twenty-six come with WaveForm, and **Save as set…** keeps your own:
 two looks, their rings, and a song's colors and reactions if you like. **Story** changes the look with the song: a
 sunrise over a planet for the opening, Saturn for the verse, a nebula while it builds and a black hole on the drop. Seven
 stories come with WaveForm, and a click on any part of the song picks another look for it. Each look shows on your own song before you

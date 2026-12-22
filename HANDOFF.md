@@ -55,7 +55,12 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   at most, none over 3. A scan of the video found no still or black frame outside its fades, and no jump but the drops and the
   hardest hits of the last one, where the whole record lights up. They have not given their verdict yet.
 - In that video the leap starts on the frame of the drop, all three times, 4 to 11 ms after the treble's attack in the sound and 14 to
-  56 ms before the bass. Whether it feels right is the owner's to judge by ear. No set and no story uses the look yet.
+  56 ms before the bass. Whether it feels right is the owner's to judge by ear.
+- Six ready-made sets use it (the owner of this copy: "Add sets"): the record comes on the drop in Gold Record (Saturn before it, in
+  gold), Hot Wax (Volcano, in ember), Record Label (Emblem) and Live Wire (Voltage), and the night flight stands before the drop in
+  Moving Magnet (Magnetar on it) and Icarus (Eclipse II on it). `look -- qa` on three songs with hard drops: flash 2.0 a second at most,
+  none over 3, red 0.5, dark 0, fog 0, drop/x 1.14 to 4.26, jump 15.7 at most (Live Wire). Left out because it got darker on the drop
+  (0.66 to 0.91): the night flight before Voltage. No story uses the look yet.
 
 ## Cathedral, Leviathan and Volcano, three new looks under Pick (2026-12-22; not released)
 
