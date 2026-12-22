@@ -364,7 +364,10 @@ mod tests {
                 assert_eq!(events, expected.iter().map(|(&i, &m)| (i, m)).collect::<Vec<_>>());
                 let rings: Vec<_> = table.rows.iter().filter(|r| r[2] > 0.).map(|r| r[0] as usize).collect();
                 assert_eq!(rings, expected.iter().filter_map(|(&i, &m)| m.then_some(i)).collect::<Vec<_>>());
-                assert!(expected.keys().all(|&i| f.scalars.impact[i] == 1.));
+                assert!(expected.keys().all(|&i| f.scalars.impact[i] == 1. && f.drop_age(i) == 0.));
+                if let Some(&first) = expected.keys().next().filter(|&&i| i > 0) {
+                    assert_eq!((f.drop_age(first - 1), f.drop_age(first + 1)), (99., 1. / fps as f32));
+                }
             }
         }
     }

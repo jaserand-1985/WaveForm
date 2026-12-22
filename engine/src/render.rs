@@ -512,6 +512,9 @@ impl Renderer {
             gpu.write(self.memory, growth::COLS as u32, growth::ROWS as u32, Format::Grey, &growth.rings);
             run.set("u_grown", growth.at(now.index, show.frames.fps));
         }
+        if scene.reads("u_drop_age") {
+            run.set("u_drop_age", f64::from(now.drop_age));
+        }
         if scene.reads("u_strokes") {
             run.set("u_strokes", &show.wingbeat().at(now.time)[..]);
         }

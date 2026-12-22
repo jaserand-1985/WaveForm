@@ -51,8 +51,8 @@ vec3 fire(){ return dye(mix(C_MID, C_HI, 0.45)); }          // what the crater i
 vec3 moonlight(){ return dye(mix(pow(textureLod(u_art, vec2(0.5), 20.0).rgb, vec3(2.2)), C_MID, 1.0 - 0.6 * u_has_art) + 0.01); }
 
 // ------------------------------------------------------------------------------------------------ time
-// Seconds since the last drop began, a soft one too: u_impact falls by this law from the first frame of each.
-float dropAge(){ return u_impact > 1e-20 ? -0.5 * log(min(u_impact, 1.0)) : 99.0; }
+uniform float u_drop_age;              // seconds since the last drop began, a soft one too. 99 before the first
+float dropAge(){ return u_drop_age; }
 float opening(){ return u_drop * (1.0 - 0.5 * sq(u_impact)); }
 float building(){ return sqrt(sat(u_build)); }              // u_build is the square of this, which runs evenly to the drop
 float lately(int n){ return sat((u_clock_ago[n] / (float(n) * 2.0 / 15.0) - 0.45) / 0.90); }

@@ -262,8 +262,9 @@ as flat ovals. 756,000 points are the spray, the wake, the bubbles and the life 
 
 - A pose that a build leads up to and a drop goes on from has to be the same on both sides of the drop's first frame. The way up is
   worked out from `u_build`, the leap from the seconds since the drop, and both meet in the same two constants.
-- `u_impact` is `exp(-2 * seconds)` since every drop, soft ones too, so `-0.5 * log(u_impact)` is the drop's age. `u_hits[0]` is not:
-  a soft drop has no ring. The meta needs `"soft_rise": 0.0`.
+- A scene that moves by the time since a drop declares `uniform float u_drop_age;` itself (seconds, 99 before the first drop).
+  `u_hits[0]` does not tell it: a soft drop has no ring. Nor does `u_impact`: beside a second look with a `soft_rise` it
+  swells in on a soft drop, and a time worked out from it runs backwards.
 
 **Volcano** (`volcano.glsl`, **Look → Pick**) is a height over the ground met by walking the ray, a volume of smoke, and 545,000 points
 (sparks, fountain, thrown rocks, embers). The rivers lie in the valleys of the same function that makes the mountain.

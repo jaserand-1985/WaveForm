@@ -62,6 +62,8 @@ pub struct Moment {
     /// The kick's weight for the camera.
     pub zoom: f32,
     pub impact: f32,
+    /// Seconds since the last drop began.
+    pub drop_age: f32,
     pub build: f32,
     /// How big the moment is, 0 to 1.
     pub big: f32,
@@ -145,6 +147,7 @@ impl<'a> Playback<'a> {
             kick: hits.kick,
             zoom: hits.zoom,
             impact,
+            drop_age: f.drop_age(i),
             build,
             big,
             rings: hits.rings,

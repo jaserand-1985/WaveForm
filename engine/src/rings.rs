@@ -191,6 +191,11 @@ impl Frames {
         }
         [impact, drop, build, style.song * gain(s.energy[i], drop)]
     }
+
+    /// Seconds since the last drop began, a soft one too, however its light comes in. 99 before the first.
+    pub fn drop_age(&self, i: usize) -> f32 {
+        self.events.iter().rev().find(|e| e.0 <= i).map_or(99., |e| (i - e.0) as f32 / self.fps as f32)
+    }
 }
 
 impl HitTable {
