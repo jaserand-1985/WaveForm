@@ -354,10 +354,11 @@ pub struct Listener {
 }
 
 impl Listener {
-    /// `library` and `model`: where `speech` keeps them. `text`: the song's written lyrics, to know their language.
-    pub fn new(library: &Path, model: &Path, song: &Path, text: &str) -> Result<Self, String> {
+    /// `library`, `card` (None: listen on the processor) and `model`: where `speech` keeps them. `text`: the song's
+    /// written lyrics, to know their language.
+    pub fn new(library: &Path, card: Option<&Path>, model: &Path, song: &Path, text: &str) -> Result<Self, String> {
         let sound = decode(song)?;
-        let mut model = Model::load(library, model)?;
+        let mut model = Model::load(library, card, model)?;
         let language = if english(text) { c"en".to_owned() } else { language(&mut model, &sound)? };
         let tokens = Tokens::new(model.vocabulary());
         Ok(Self { model, tokens, language, mel: Mel::of(&sound), seconds: sound.len() as f64 / RATE as f64 })
@@ -381,6 +382,12 @@ fn language(model: &mut Model, sound: &[f32]) -> Result<CString, String> {
     }
     let most = votes.iter().map(|(_, n)| *n).max().unwrap_or(0);
     votes.into_iter().find(|(_, n)| *n == most).map(|(l, _)| l).ok_or_else(|| "the song has no sound".into())
+}
+
+impl Listener {
+    pub fn on_card(&self) -> bool {
+        self.model.on_card
+    }
 }
 
 impl Ear for Listener {

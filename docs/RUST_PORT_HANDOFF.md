@@ -296,8 +296,13 @@ Known differences from Python, on purpose or left for later:
 - [`whisper.rs`](../engine/src/whisper.rs) runs whisper.cpp's released Windows library (build b5907, version 1.9.6), loaded while the
   engine runs. So the engine needs no C++ to build, and nothing is added to the installer. The structures it passes are laid out
   for that release only: loading checks known defaults and refuses another one. A new release means checking them again.
-- [`speech.rs`](../engine/src/speech.rs) downloads the library (9 MB) and the 8-bit large-v3-turbo model (874 MB) to
-  `%LOCALAPPDATA%\WaveForm\speech`, on request only. The addresses are pinned, and each file is checked against its SHA-256 before use.
+  It runs on the graphics card when the PC has one with its own memory, of any make (Vulkan), and on the processor otherwise.
+- [`listener.rs`](../engine/src/listener.rs) has a second engine process (`listen`) do it. When a card runs out of room or its driver
+  fails, the library ends the process it is in. The song is then timed again on the processor, which costs only time.
+- [`speech.rs`](../engine/src/speech.rs) downloads the library (9 MB), its part for graphics cards (38 MB) and the 8-bit large-v3-turbo
+  model (874 MB) to `%LOCALAPPDATA%\WaveForm\speech`, on request only. The addresses are pinned, and each file is checked against its
+  SHA-256 before use. whisper.cpp's releases have no Vulkan part for Windows, so it comes from llama.cpp's release b12359. The source
+  files of ggml that were compared, the Vulkan ones among them, are identical there and in whisper.cpp b5907: change both together.
   [`http.rs`](../engine/src/http.rs) uses Windows' own WinHTTP.
 - [`listen.rs`](../engine/src/listen.rs) is what faster-whisper does around the model: the spectrogram, text to tokens and back, words cut
   from a window's tokens, where to listen next and the song's language. whisper.cpp gets one 30-second window at a time.
@@ -314,11 +319,13 @@ Known differences from Python, on purpose or left for later:
 | `commands` | 59 `lyrics` requests one after the other: the answers and every file they leave are equal, 12 refused by both. `speech` answers alike. |
 | `renders` | What is done before a render in 192 cases of settings, songs, timings already there and the model here or not. All equal. |
 | `windows` | faster-whisper's own steps: spectrograms within 0.00004, 9,128 tokens equal, 23,025 words cut alike from 2,874 windows. |
-| `listening` | A minute of Windows' voices over a beat, timed by both through `lyrics`. Same words heard, same lines in doubt. 83 % of the times within 20 ms, 94 % within 60 ms, none over 320 ms apart. |
+| `listening` | A minute of Windows' voices over a beat, timed by both through `lyrics`, Rust once on the graphics card and once on the processor. Same words heard, same lines in doubt. 89 % of the card's times within 20 ms and 94 % within 60 ms (processor 83 % and 94 %), none over 320 ms apart. Python took 44 s, the card 4 s, the processor 68 s. A card without room: the same lines and words, timed by the processor. |
 
 The last two parts need both engines' models: `--models` takes the folder that holds `WaveForm\speech`.
-33 deliberate mistakes, such as a window of 29 s instead of 30 or a usual word of up to 0.72 s instead of 0.7, all made it fail.
-`tests/api_test.py` pointed at the Rust engine now passes to its end. A real download took both files into a folder with an accented
+`--no-card` is for a PC without a graphics card of its own: otherwise the script fails when none was used.
+37 deliberate mistakes, such as a window of 29 s instead of 30, a usual word of up to 0.72 s instead of 0.7 or a card that is never
+used, all made it fail. A listening process killed partway was tried by hand: the processor finished the song.
+`tests/api_test.py` pointed at the Rust engine now passes to its end. A real download took the files into a folder with an accented
 name, and two songs timed in one process from there came out the same.
 
 **Word times are not all the same as Python's.** The plan asked for 99 % within 20 ms. Written lines placed in the sound reach
@@ -326,18 +333,34 @@ that (99.3 % of 136 times, all within 40 ms). Words heard in one pass do not (96
 largest gaps are at words after a pause, where the model's attention is on nothing. whisper.cpp leaves one token (`<|transcribe|>`)
 out of the prompt it reads word times from. Python's own model without it moves 7.5 % of its starts by more than 20 ms, so this is
 what a small change does. Against the moments the voices really start each word, the two are about as good: 116 ms off on average
-in both on that recording, and 66 ms (Python) and 75 ms (Rust) inside the lines of the script's own. The script checks this too.
+in both on that recording, and 66 ms (Python and Rust's card) and 75 ms (Rust's processor) inside the lines of the script's own. The script checks this too.
 
-**It is slower than Python**: about 14 s for each 30-second window or placed line on that computer, against 7 s. Nearly all of
-it is the model's encoder. A shorter encoder window takes 3 to 5 s, but only 90 to 97 % of the times then stay within 20 ms, so it is not used.
-whisper.cpp also publishes a build with OpenBLAS (`whisper-blas-bin-x64.zip`, 22 MB), which was not tried.
+**On a graphics card it is far faster than Python**, which listens on the processor. An 84-second recording on that computer, its
+words heard and 5 lines placed (RTX 2060 SUPER, Ryzen 5 5600G):
+
+| | Load | Hear | Place | Together |
+| --- | --- | --- | --- | --- |
+| Rust, graphics card (Vulkan) | 1.4 s | 2.8 s | 2.4 s | 6.6 s |
+| Python, processor | 6.8 s | 33.7 s | 38.1 s | 78.6 s |
+
+The words were the same as Python's, with 95.7 % of their starts within 20 ms. After an installation, or a new driver, the first
+song takes about 20 s more: the driver prepares the card's programs and keeps them.
+
+Tried and left out:
+
+- NVIDIA's own version (CUDA, 736 MB, NVIDIA only): 6.4 s on that recording, so not worth its size.
+- whisper.cpp's build with OpenBLAS for the processor (22 MB): about 15 % faster than the plain one, which takes about 14 s for each
+  30-second window or placed line.
+- A shorter encoder window: 3 to 5 s instead of 14 on the processor, but only 90 to 97 % of the times then stay within 20 ms.
 
 Known differences from Python, on purpose or left for later:
 
 - The two engines keep different files in the same folder. A PC that has Python's model (1.7 GB) downloads the new one and keeps the old.
 - The library needs Microsoft's Visual C++ runtime with OpenMP (`MSVCP140`, `VCRUNTIME140`, `VCRUNTIME140_1`, `VCOMP140`). A PC without it
   gets a message that says so. The installer should bring it (Phase 5).
-- `README.md` and `THIRD-PARTY-NOTICES.md` still describe Python's downloads. They change with the app (Phase 5).
+- A graphics chip that is part of the processor is not used: none could be tried here, and it is not sure to be faster.
+- Only an NVIDIA card was tried. AMD and Intel cards use the same library.
+- `README.md` and `THIRD-PARTY-NOTICES.md` still describe Python's downloads. They change with the app (Phase 5), and then name llama.cpp too.
 - Python's own wording when a request is malformed (`"timing": 3`) is not copied. Both refuse it.
 - Not compared: real songs, singing, languages other than English in the listening itself, processors other than an AMD Ryzen 5 5600G.
 
@@ -505,9 +528,11 @@ The timing test uses the engine's binary, the `timing` example, ffmpeg and, for 
    - Still to verify: real songs, when the owner asks for renders, and other graphics cards.
 4. **Phase 4 — Lyric Auto-Timing (`lyrics`, `speech`; matches Python on a spoken recording)**
    - Done: all of `stviz/timing.py`, with **whisper.cpp** in place of `faster-whisper` / `ctranslate2`.
-   - Still to verify: real songs. The owner judges word times by ear.
+   - Done: listening on the graphics card, with the processor as the way out.
+   - Still to verify: real songs, and AMD and Intel cards. The owner judges word times by ear.
 5. **Phase 5 — Integration & Packaging**
    - Wire `engine` into `ui/` (Cargo workspace or path dependency): call fast read/edit commands directly in-process, and keep **process isolation** for `render` (and optionally `stills`) via `WaveForm.exe --worker render` inside the existing Windows Job Object so Stop cleanly kills `ffmpeg` and GPU driver crashes stay isolated.
+   - `lyrics` and `render` start their own program again with `listen` ([`listener.rs`](../engine/src/listener.rs)). `WaveForm.exe` must answer that before the app calls either inside itself.
    - Remove embedded Python and Python wheels from `build.ps1` and `installer/WaveForm.iss` (bundle only `WaveForm.exe`, `shaders/`, `assets/`, `ffmpeg.exe`, `ffprobe.exe`).
    - Update `.github/workflows/ci.yml` and `.github/workflows/release.yml`; keep the static CRT check and `--self-check`.
 

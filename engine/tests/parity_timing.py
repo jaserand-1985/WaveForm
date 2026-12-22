@@ -3,7 +3,8 @@
 
 Parts: words, commands, renders, windows, listening. --only NAME runs one. The last two need both engines' speech models: give
 the folder that holds WaveForm\\speech with --models (an installed copy's is %LOCALAPPDATA%); without it they are left
-out. Listening speaks its own test recording with the voices that come with Windows, and takes about three minutes.
+out. Listening speaks its own test recording with the voices that come with Windows, has Rust listen on the graphics card
+and on the processor (--no-card: this PC has no card of its own), and takes about four minutes.
 """
 import argparse
 import json
@@ -30,6 +31,9 @@ TITLE = "Night Drive"
 WORDS = ("above the clouds a sea of white up here I'm safe as I can be unstoppable don't let go hold me closer never fall apart tonight "
          "see for far fire higher and I’d you're (oh) oh-oh, rock'n'roll naïve Straße 夢の中で ДОМ 24/7 — … é! light, lights lightning").split()
 models: Path | None = None
+no_card = False
+HIDDEN = {"GGML_VK_VISIBLE_DEVICES": "99"}                    # no such card: Rust listens on the processor
+FULL = {"GGML_VK_FORCE_MAX_ALLOCATION_SIZE": "1000000", "GGML_VK_FORCE_MAX_BUFFER_SIZE": "1000000"}     # the library ends its process
 
 
 def ask(todo: list[dict]) -> list:
@@ -165,9 +169,9 @@ def make_root(root: Path, songs: Path) -> Path:
     return root
 
 
-def call(engine: str, root: Path, cmd: str, req: dict, appdata: Path) -> tuple[int, list[dict], str]:
+def call(engine: str, root: Path, cmd: str, req: dict, appdata: Path, **more: str) -> tuple[int, list[dict], str]:
     exe = [sys.executable, "-m", "stviz.api"] if engine == "py" else [BIN / "waveform-engine.exe", "--root", root]
-    env = dict(os.environ, PYTHONPATH=str(root), LOCALAPPDATA=str(appdata))
+    env = dict(os.environ, PYTHONPATH=str(root), LOCALAPPDATA=str(appdata), **more)
     r = subprocess.run([*exe, cmd], input=json.dumps(req).encode(), capture_output=True, cwd=root, env=env)
     return r.returncode, [json.loads(line) for line in r.stdout.decode().splitlines()], r.stderr.decode("utf-8", "replace")
 
@@ -257,13 +261,19 @@ def renders(tmp: Path) -> str:
     here, nowhere = tmp / "here", tmp / "nowhere"
     speech = here / "WaveForm/speech"
     source = (REPO / "engine/src/speech.rs").read_text(encoding="utf-8")
-    library, model = re.findall(r'name: "([^"]+)"', source)
-    size = int(re.findall(r"bytes: ([\d_]+)", source)[1].replace("_", ""))
-    (speech / library).mkdir(parents=True)
-    (speech / library / "complete").touch()
+    *archives, model = re.findall(r'name: "([^"]+)"', source)
+    sizes = [int(n.replace("_", "")) for n in re.findall(r"bytes: (\d[\d_]+)", source)]
+    for archive in archives:
+        (speech / archive).mkdir(parents=True)
+        (speech / archive / "complete").touch()
     (speech / model).touch()
     subprocess.run(["fsutil", "sparse", "setflag", speech / model], check=True, capture_output=True)
-    os.truncate(speech / model, size)
+    os.truncate(speech / model, sizes[-1])
+    for file, size in zip([*(speech / a / "complete" for a in archives), speech / model], sizes, strict=True):     # each one is needed
+        file.rename(tmp / "away")
+        assert call("rs", root, "speech", {}, here)[1] == [{"ready": False, "to_fetch": size}], file
+        (tmp / "away").rename(file)
+    assert call("rs", root, "speech", {}, here)[1] == [{"ready": True, "to_fetch": 0}]
 
     def refuse(*_):
         raise RuntimeError("cannot be loaded")
@@ -455,42 +465,50 @@ def listening(tmp: Path) -> str:
     songs.mkdir()
     truth = recording(tmp, songs / f"{TITLE}.wav")
     lrc, spent, heard = {}, {}, {}
-    for engine in ("py", "rs"):                               # one after the other: each takes every core
-        root = make_root(tmp / engine, songs)
+
+    def timed(who: str, song: str, text: str, **env: str) -> str:
+        root = tmp / who if (tmp / who).is_dir() else make_root(tmp / who, songs)
         clock = time.time()
-        code, out, err = call(engine, root, "lyrics", {"song": TITLE, "text": WRITTEN, "time": True}, models)
-        spent[engine] = time.time() - clock
+        code, out, err = call(who, root, "lyrics", {"song": song, "text": text, "time": True}, models, **env)
+        spent[who] = time.time() - clock
         assert code == 0, (out, err[-3000:])
         *steps, last = out
         fracs = [s["frac"] for s in steps]
-        assert all(list(s) == ["event", "frac"] for s in steps) and fracs == sorted(fracs) and fracs[-1] == 1.0 and len(fracs) > 3, steps
+        assert all(list(s) == ["event", "frac"] for s in steps) and fracs == sorted(fracs) and fracs[-1] == 1.0 and len(fracs) > (3 if song == TITLE else 2), steps
         assert last["timed"] == "auto" and last["model"] and last["marked"] and last["to_fetch"] == 0, last
-        lrc[engine], heard[engine] = (root / f"lyrics/{TITLE}.lrc").read_text(encoding="utf-8"), last["heard"]
-    a, b = (lyrics.editor_lines(lrc[e]) for e in lrc)
-    # Everything but the times is the same: the lines, their words, which of them are in doubt.
-    bare = [re.sub(r"\d\d:\d\d\.\d\d", "", text) for text in lrc.values()]
-    assert bare[0] == bare[1] and heard["py"] == heard["rs"], f"Python ({heard['py']})\n{lrc['py']}\nRust ({heard['rs']})\n{lrc['rs']}"
-    sung = [k for k, line in enumerate(a) if "Nobody" not in line["text"]]
-    far = np.array([y - x for k in sung for x, y in zip([*a[k]["words"], a[k]["end"]], [*b[k]["words"], b[k]["end"]], strict=True)])
-    off = {}                                                  # each word's start against the voice's, first words apart
-    for name, lines in (("py", a), ("rs", b)):
-        known = [(x, y, i) for line in lines if len(truth.get(line["text"], ())) == len(line["words"]) for i, (x, y) in enumerate(zip(line["words"], truth[line["text"]]))]
-        off[name] = np.array([abs(x - y) for x, y, i in known if i > 0]), np.array([abs(x - y) for x, y, i in known if i == 0])
-    assert len(off["rs"][1]) >= 5 and len(off["rs"][0]) >= 30, off
+        lrc[who], heard[who] = (root / f"lyrics/{song}.lrc").read_text(encoding="utf-8"), last["heard"]
+        return err
+
+    bare = lambda text: re.sub(r"\d\d:\d\d\.\d\d", "", text)
     ms = lambda x: f"{x * 1000:.0f} ms"
-    near = [(np.abs(far) < limit).mean() for limit in (0.025, 0.065)]
-    report = (f"{len(far)} times: {near[0]:.0%} within 20 ms, {near[1]:.0%} within 60 ms, at most {ms(np.abs(far).max())} apart; "
-              f"from the voices' own times words are {ms(off['py'][0].mean())} off in Python and {ms(off['rs'][0].mean())} in Rust, "
-              f"first words {ms(off['py'][1].mean())} and {ms(off['rs'][1].mean())}; "
-              f"{heard['rs']:.0%} of the words heard by both; Python took {spent['py']:.0f} s, Rust {spent['rs']:.0f} s")
-    good = (near[0] > 0.75 and near[1] > 0.9 and np.abs(far).max() < 0.5 and abs(np.median(far)) < 0.005
-            and off["rs"][0].mean() < off["py"][0].mean() + 0.02 and off["rs"][1].mean() < off["py"][1].mean() + 0.06)
-    assert good, f"{report}\n{lrc['py']}\n{lrc['rs']}"
+    ways = {"processor": HIDDEN} if no_card else {"card": {}, "processor": HIDDEN}
+    for who, env in {"py": {}, **ways}.items():               # one after the other: each takes every core
+        timed(who, TITLE, WRITTEN, **env)
+    lines = {who: lyrics.editor_lines(text) for who, text in lrc.items()}
+    off = {}                                                  # each word's start against the voice's, first words apart
+    for who, own in lines.items():
+        known = [(x, y, i) for line in own if len(truth.get(line["text"], ())) == len(line["words"]) for i, (x, y) in enumerate(zip(line["words"], truth[line["text"]]))]
+        off[who] = np.array([abs(x - y) for x, y, i in known if i > 0]), np.array([abs(x - y) for x, y, i in known if i == 0])
+        assert len(off[who][1]) >= 5 and len(off[who][0]) >= 30, off
+    report = [f"{heard['py']:.0%} of the words heard by all; from the voices' own times words are {ms(off['py'][0].mean())} off in Python "
+              f"({spent['py']:.0f} s), first words {ms(off['py'][1].mean())}"]
+    for who in ways:
+        # Everything but the times is the same: the lines, their words, which of them are in doubt.
+        assert bare(lrc["py"]) == bare(lrc[who]) and heard["py"] == heard[who], f"Python ({heard['py']})\n{lrc['py']}\nRust, {who} ({heard[who]})\n{lrc[who]}"
+        far = np.array([y - x for a, b in zip(lines["py"], lines[who]) if "Nobody" not in a["text"]
+                        for x, y in zip([*a["words"], a["end"]], [*b["words"], b["end"]], strict=True)])
+        near = [(np.abs(far) < limit).mean() for limit in (0.025, 0.065)]
+        report.append(f"on the {who}: {len(far)} times, {near[0]:.0%} within 20 ms of Python's, {near[1]:.0%} within 60 ms, at most "
+                      f"{ms(np.abs(far).max())} apart; {ms(off[who][0].mean())} and {ms(off[who][1].mean())} off ({spent[who]:.0f} s)")
+        good = (near[0] > 0.75 and near[1] > 0.9 and np.abs(far).max() < 0.5 and abs(np.median(far)) < 0.005
+                and off[who][0].mean() < off["py"][0].mean() + 0.02 and off[who][1].mean() < off["py"][1].mean() + 0.06)
+        assert good, f"{report}\n{lrc['py']}\n{lrc[who]}"
 
     # Before a render: an automatic timing under older rules is made again, and what it says is what Python says.
-    short, root = songs / "Short.wav", tmp / "rs"
+    short, first = songs / "Short.wav", next(iter(ways))
+    root, written = tmp / first, f"{SUNG[0][3]}\n{SUNG[1][3]}\n"
     recording(tmp, short, 14)
-    (root / "lyrics/Short.txt").write_text(f"{SUNG[0][3]}\n{SUNG[1][3]}\n", encoding="utf-8")
+    (root / "lyrics/Short.txt").write_text(written, encoding="utf-8")
     notes = []
     for engine in ("py", "rs"):
         (root / "lyrics/Short.lrc").write_text(f"[re:{timing.AUTO} (2)]\n[00:01.00]Old\n", encoding="utf-8")
@@ -504,16 +522,29 @@ def listening(tmp: Path) -> str:
         assert timing.rules_of(text) == timing.RULES and [line["text"] for line in lyrics.editor_lines(text)] == [SUNG[0][3], SUNG[1][3]], text
         assert said and said[-1] == 1.0, said
     assert notes[0] == notes[1] and "timed by listening" in notes[1], notes
-    return f"{report}; before a render both say {notes[1]!r}"
+    report.append(f"before a render both say {notes[1]!r}")
+
+    # The card was really used, and when it gives up the song is timed all the same.
+    if not no_card:
+        assert ask([dict(do="listen", song=str(short), text=written)])[0]["card"], "no graphics card was used (--no-card if this PC has none)"
+        again = "again, on the processor only"
+        assert again not in timed("card", "Short", written)
+        assert again in timed("full", "Short", written, **FULL)
+        a, b = (np.array([t for line in lyrics.editor_lines(lrc[who]) for t in line["words"]]) for who in ("card", "full"))
+        assert bare(lrc["card"]) == bare(lrc["full"]) and np.abs(a - b).max() < 0.5, f"{lrc['card']}\n{lrc['full']}"
+        report.append("a card that gives up costs only time")
+    return "; ".join(report)
 
 
 def main() -> None:
-    global models
+    global models, no_card
     parts = {p.__name__: p for p in (words, commands, renders, windows, listening)}
     args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     args.add_argument("--only", choices=parts)
     args.add_argument("--models", type=Path, help="the folder that holds WaveForm\\speech with both engines' models")
+    args.add_argument("--no-card", action="store_true", help="this PC has no graphics card of its own: listen on the processor only")
     given = args.parse_args()
+    no_card = given.no_card
     models = given.models and given.models.resolve()
     if models:
         os.environ["LOCALAPPDATA"] = str(models)

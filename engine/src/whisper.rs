@@ -8,7 +8,7 @@
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::Path;
 use std::ptr::null;
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 
 /// Frames of 10 ms in a window, and mel bands in a frame.
 pub const WINDOW: usize = 3000;
@@ -18,6 +18,8 @@ const GREEDY: c_int = 0;
 const BEAM_SEARCH: c_int = 1;
 /// The attention heads of large-v3-turbo that follow the sound.
 const LARGE_V3_TURBO: c_int = 14;
+/// ggml-backend.h's type of a graphics card with its own memory.
+const DEDICATED: c_int = 1;
 
 /// The layouts below are whisper.h's at the release `speech` pins; `Library::load` checks them against known defaults.
 #[repr(C)]
@@ -190,8 +192,11 @@ mod dll {
 unsafe extern "C" fn quiet(_level: c_int, _text: *const c_char, _data: *mut c_void) {}
 
 impl Library {
-    fn load(dir: &Path) -> Result<Self, String> {
+    /// The library in `dir`, and which graphics card to use, if `card`, the part of it that does, finds one. Not one
+    /// that is part of the processor: a laptop may list that first, and it is not sure to be faster than the processor.
+    fn load(dir: &Path, card: Option<&Path>) -> Result<(Self, Option<c_int>), String> {
         let ggml = dll::File::open(&dir.join("ggml.dll"))?;
+        let base = dll::File::open(&dir.join("ggml-base.dll"))?;
         let whisper = dll::File::open(&dir.join("whisper.dll"))?;
         let folder = CString::new(dir.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
         // SAFETY: names and types are whisper.h's and ggml-backend.h's.
@@ -202,6 +207,18 @@ impl Library {
             static PICKED: Once = Once::new();
             let pick: unsafe extern "C" fn(*const c_char) = ggml.function(c"ggml_backend_load_all_from_path")?;
             PICKED.call_once(|| pick(folder.as_ptr()));
+            static CARD: OnceLock<Option<c_int>> = OnceLock::new();
+            let add: unsafe extern "C" fn(*const c_char) -> *mut c_void = ggml.function(c"ggml_backend_load")?;
+            let count: unsafe extern "C" fn(*mut c_void) -> usize = base.function(c"ggml_backend_reg_dev_count")?;
+            let get: unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void = base.function(c"ggml_backend_reg_dev_get")?;
+            let kind: unsafe extern "C" fn(*mut c_void) -> c_int = base.function(c"ggml_backend_dev_type")?;
+            let find = |file: &Path| {
+                let file = CString::new(file.to_string_lossy().as_bytes()).ok()?;
+                let cards = add(file.as_ptr());
+                let count = if cards.is_null() { 0 } else { count(cards) };
+                (0..count).position(|k| kind(get(cards, k)) == DEDICATED).map(|k| k as c_int)
+            };
+            let card = card.and_then(|file| *CARD.get_or_init(|| find(file)));
             let context_defaults = whisper.function::<unsafe extern "C" fn() -> ContextParams>(c"whisper_context_default_params")?();
             let full: unsafe extern "C" fn(c_int) -> FullParams = whisper.function(c"whisper_full_default_params")?;
             let library = Self {
@@ -229,7 +246,7 @@ impl Library {
             if !known {
                 return Err("the speech program is not the version this engine knows".into());
             }
-            Ok(library)
+            Ok((library, card))
         }
     }
 }
@@ -244,6 +261,8 @@ pub struct Token {
 pub struct Model {
     library: Library,
     context: Context,
+    /// It runs on the graphics card.
+    pub on_card: bool,
     threads: c_int,
     /// Tokens below this are text; the ones from `first_time` on are times.
     pub end_of_text: i32,
@@ -273,26 +292,35 @@ unsafe extern "C" fn follow(_: *mut c_void, _: *mut c_void, _: *const TokenData,
     }
 }
 
+/// The model in memory: that of graphics card `card`, or the computer's.
+fn open(library: &Library, file: &CStr, card: Option<c_int>) -> Result<Context, String> {
+    let params = ContextParams {
+        use_gpu: card.is_some(),
+        gpu_device: card.unwrap_or(0),
+        flash_attn: false, // it hides the attention the word times are read from
+        dtw_token_timestamps: true,
+        dtw_aheads_preset: LARGE_V3_TURBO,
+        ..library.context_defaults
+    };
+    // SAFETY: a null-terminated path and whisper.h's own parameters.
+    let context = unsafe { (library.init)(file.as_ptr(), params) };
+    if context.is_null() { Err("the speech model cannot be loaded: it is damaged, or there is not enough memory".into()) } else { Ok(context) }
+}
+
 impl Model {
-    pub fn load(library: &Path, model: &Path) -> Result<Self, String> {
-        let library = Library::load(library)?;
-        let path = CString::new(model.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
-        let params = ContextParams {
-            use_gpu: false,
-            flash_attn: false, // it hides the attention the word times are read from
-            dtw_token_timestamps: true,
-            dtw_aheads_preset: LARGE_V3_TURBO,
-            ..library.context_defaults
+    /// `card`: the library that runs it on the graphics card, which is many times faster. None: on the processor.
+    pub fn load(library: &Path, card: Option<&Path>, model: &Path) -> Result<Self, String> {
+        let (library, card) = Library::load(library, card)?;
+        let file = CString::new(model.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
+        // A card without enough free memory: then the processor.
+        let (context, on_card) = match open(&library, &file, card) {
+            Err(_) if card.is_some() => (open(&library, &file, None)?, false),
+            context => (context?, card.is_some()),
         };
-        // SAFETY: a null-terminated path and whisper.h's own parameters.
-        let context = unsafe { (library.init)(path.as_ptr(), params) };
-        if context.is_null() {
-            return Err("the speech model cannot be loaded: it is damaged, or there is not enough memory".into());
-        }
         let threads = std::thread::available_parallelism().map_or(8, |n| n.get()).div_ceil(2).max(4) as c_int;
         // SAFETY: a loaded context.
         let (end_of_text, first_time) = unsafe { ((library.token_eot)(context), (library.token_beg)(context)) };
-        let model = Self { library, context, threads, end_of_text, first_time };
+        let model = Self { library, context, on_card, threads, end_of_text, first_time };
         // SAFETY: as above.
         if unsafe { (model.library.n_mels)(context) } as usize != BANDS {
             return Err("the speech model is not the one this engine knows".into());

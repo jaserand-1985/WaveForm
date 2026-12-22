@@ -7,7 +7,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 use waveform_engine::listen::{Listener, Mel, Timed, Tokens, Word, assign, stretches, timed};
 use waveform_engine::timing::{self, Ear, Heard};
-use waveform_engine::{config, lyrics, speech, whisper};
+use waveform_engine::{api, config, lyrics, speech, whisper};
 
 fn strings(v: &Value) -> Vec<String> {
     v.as_array().into_iter().flatten().map(|s| s.as_str().unwrap_or_default().to_string()).collect()
@@ -112,7 +112,7 @@ fn answer(q: &Value) -> Result<Value, String> {
             json!(mel.len())
         }
         "tokens" => {
-            let tokens = Tokens::new(whisper::Model::load(&speech::library(), &speech::model())?.vocabulary());
+            let tokens = Tokens::new(whisper::Model::load(&speech::library(), None, &speech::model())?.vocabulary());
             let texts = strings(&q["texts"]);
             let one = |text: &String| {
                 let ids = tokens.encode(text);
@@ -124,7 +124,8 @@ fn answer(q: &Value) -> Result<Value, String> {
         "listen" => {
             let clock = std::time::Instant::now();
             let text = q["text"].as_str().unwrap_or_default();
-            let mut ear = Listener::new(&speech::library(), &speech::model(), Path::new(q["song"].as_str().unwrap_or_default()), text)?;
+            let card = (q["card"] != false).then(speech::card);
+            let mut ear = Listener::new(&speech::library(), card.as_deref(), &speech::model(), Path::new(q["song"].as_str().unwrap_or_default()), text)?;
             let loaded = clock.elapsed().as_secs_f64();
             let heard = if q["only"] == "places" { Vec::new() } else { ear.hear(&mut |_| ())? };
             let done = clock.elapsed().as_secs_f64();
@@ -133,13 +134,18 @@ fn answer(q: &Value) -> Result<Value, String> {
                 places.push(ear.place(p[0].as_str().unwrap_or_default(), p[1].as_f64().unwrap_or(0.), p[2].as_f64().unwrap_or(0.))?);
             }
             let heard: Vec<_> = heard.iter().map(|w| json!([w.word, w.start, w.end])).collect();
-            json!({ "heard": heard, "places": places, "seconds": [loaded, done - loaded, clock.elapsed().as_secs_f64() - done] })
+            json!({ "heard": heard, "places": places, "card": ear.on_card(), "seconds": [loaded, done - loaded, clock.elapsed().as_secs_f64() - done] })
         }
         _ => return Err(format!("cannot do {kind:?}")),
     })
 }
 
 fn main() {
+    // The engine starts itself again to listen, and here this is the engine.
+    if let Some(command) = std::env::args().nth(1) {
+        let request = std::io::read_to_string(stdin()).expect("a request");
+        std::process::exit(api::dispatch(Path::new("."), &command, &serde_json::from_str(&request).expect("JSON")));
+    }
     for line in stdin().lock().lines() {
         let line = line.expect("a request a line");
         let q: Value = serde_json::from_str(&line).expect("JSON");

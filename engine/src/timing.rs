@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::config;
 use crate::difflib::{self, Change};
 use crate::lyrics::{self, AUTO, CHECKS, EditorLine, HAND, RULES};
-use crate::{listen, speech};
+use crate::{listen, listener, speech};
 
 /// A word heard in the song, with its start and end in seconds.
 #[derive(Clone, Debug, PartialEq)]
@@ -299,6 +299,15 @@ pub fn time_lines(ear: &mut dyn Ear, lines: &[String], duration: f64, title: &st
     Ok((to_lrc(lines, &full, title, &format!("{AUTO} ({RULES})"), &checks), hits as f64 / all.len() as f64))
 }
 
+/// `say` for work that may start over: the bar waits until the second try is as far.
+fn onward(say: &mut dyn FnMut(f64)) -> impl FnMut(f64) {
+    let mut most = 0f64;
+    move |x| {
+        most = most.max(x);
+        say(most);
+    }
+}
+
 /// Times a song's written lyrics by listening to it (`time_lines`).
 pub fn time_lyrics(song: &Path, text: &str, duration: f64, title: &str, say: &mut dyn FnMut(f64), skip_parens: bool) -> Result<(String, f64), String> {
     let lines = lyrics::written_lines(text, skip_parens);
@@ -308,7 +317,12 @@ pub fn time_lyrics(song: &Path, text: &str, duration: f64, title: &str, say: &mu
     if !speech::ready() {
         return Err("the speech model is not downloaded".into());
     }
-    let mut ear = listen::Listener::new(&speech::library(), &speech::model(), song, text)?;
+    let say = &mut onward(say);
+    if let Some(done) = listener::time_lines(song, text, &lines, duration, title, say) {
+        return Ok(done);
+    }
+    eprintln!("{title}: listening did not work: again, on the processor only");
+    let mut ear = listen::Listener::new(&speech::library(), None, &speech::model(), song, text)?;
     time_lines(&mut ear, &lines, duration, title, say)
 }
 
@@ -468,6 +482,13 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_second_try_does_not_move_the_bar_back() {
+        let mut seen = Vec::new();
+        [0.35, 0.92, 0.35, 0.92, 1.].into_iter().for_each(onward(&mut |x| seen.push(x)));
+        assert_eq!(seen, [0.35, 0.92, 0.92, 0.92, 1.]);
+    }
 
     /// `python -m stviz.timing`: a short song as it might be heard.
     #[test]

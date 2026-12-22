@@ -26,6 +26,8 @@ struct Download {
     url: &'static str,
     bytes: u64,
     sha256: &'static str,
+    /// The libraries to unpack from it, by how their names start. Empty: it is no archive.
+    libraries: &'static [&'static str],
 }
 
 /// whisper.cpp 1.9.6, its Windows build. After a change: `whisper.rs` holds the layouts of its structures.
@@ -34,6 +36,16 @@ const LIBRARY: Download = Download {
     url: "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip",
     bytes: 9_168_428,
     sha256: "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b",
+    libraries: &["ggml", "whisper"],
+};
+/// What runs it on graphics cards of any make (Vulkan). whisper.cpp's own releases have none for Windows. This one is
+/// llama.cpp's, whose ggml folder at this release is the same as whisper.cpp's above: they change together.
+const CARD: Download = Download {
+    name: "llama.cpp-b12359-vulkan",
+    url: "https://github.com/ggml-org/llama.cpp/releases/download/b12359/llama-b12359-bin-win-vulkan-x64.zip",
+    bytes: 38_090_643,
+    sha256: "e8d18c6e4210cca87e7307c2ea78363ac8d158e4e1397358ec96ab70b53a0d5e",
+    libraries: &["ggml-vulkan"],
 };
 /// Whisper large-v3 turbo with 8-bit weights.
 const MODEL: Download = Download {
@@ -41,7 +53,21 @@ const MODEL: Download = Download {
     url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q8_0.bin",
     bytes: 874_188_075,
     sha256: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1",
+    libraries: &[],
 };
+const ALL: [Download; 3] = [LIBRARY, CARD, MODEL];
+
+impl Download {
+    /// Where it is kept: an archive's folder, or the file itself.
+    fn path(&self) -> PathBuf {
+        folder().join(self.name)
+    }
+
+    fn is_here(&self) -> bool {
+        let path = self.path();
+        if self.libraries.is_empty() { fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == self.bytes) } else { path.join("complete").is_file() }
+    }
+}
 
 fn folder() -> PathBuf {
     let base = ["LOCALAPPDATA", "USERPROFILE"].iter().find_map(|name| std::env::var_os(name).filter(|v| !v.is_empty()));
@@ -50,29 +76,26 @@ fn folder() -> PathBuf {
 
 /// The folder of the library that runs the model.
 pub fn library() -> PathBuf {
-    folder().join(LIBRARY.name)
+    LIBRARY.path()
+}
+
+/// The part of the library that runs the model on the graphics card.
+pub fn card() -> PathBuf {
+    CARD.path().join("ggml-vulkan.dll")
 }
 
 pub fn model() -> PathBuf {
-    folder().join(MODEL.name)
-}
-
-fn have_library() -> bool {
-    library().join("complete").is_file()
-}
-
-fn have_model() -> bool {
-    fs::metadata(model()).is_ok_and(|m| m.is_file() && m.len() == MODEL.bytes)
+    MODEL.path()
 }
 
 /// Lyrics can be timed.
 pub fn ready() -> bool {
-    have_library() && have_model()
+    to_fetch() == 0
 }
 
 /// How many bytes `fetch` still has to download (0: ready).
 pub fn to_fetch() -> u64 {
-    [(have_library(), LIBRARY.bytes), (have_model(), MODEL.bytes)].iter().filter(|(have, _)| !have).map(|(_, bytes)| bytes).sum()
+    ALL.iter().filter(|d| !d.is_here()).map(|d| d.bytes).sum()
 }
 
 /// `url` to `to`, checked against its SHA-256 before it takes that name. `got`: how many bytes came with each piece.
@@ -107,22 +130,24 @@ pub fn fetch(say: &mut dyn FnMut(u64, u64)) -> Result<(), String> {
     };
     let failed = |e: std::io::Error| format!("{}: {e}", folder().display());
     fs::create_dir_all(folder()).map_err(failed)?;
-    if !have_library() {
-        let archive = folder().join(format!("{}.zip", LIBRARY.name));
-        download(LIBRARY.url, &archive, LIBRARY.sha256, &mut got)?;
-        fs::create_dir_all(library()).map_err(failed)?;
+    for item in ALL.iter().filter(|d| !d.is_here()) {
+        let path = item.path();
+        if item.libraries.is_empty() {
+            download(item.url, &path, item.sha256, &mut got)?;
+            continue;
+        }
+        let archive = folder().join(format!("{}.zip", item.name));
+        download(item.url, &archive, item.sha256, &mut got)?;
+        fs::create_dir_all(&path).map_err(failed)?;
         for (name, bytes) in unzip(&fs::read(&archive).map_err(failed)?).ok_or("the speech program cannot be unpacked")? {
-            // The archive also has programs and other libraries, which nothing here uses.
+            // The archives also have programs and other libraries, which nothing here uses.
             let name = name.rsplit('/').next().unwrap_or_default();
-            if name.ends_with(".dll") && (name.starts_with("ggml") || name.starts_with("whisper")) {
-                fs::write(library().join(name), bytes).map_err(failed)?;
+            if name.ends_with(".dll") && item.libraries.iter().any(|start| name.starts_with(start)) {
+                fs::write(path.join(name), bytes).map_err(failed)?;
             }
         }
-        fs::write(library().join("complete"), LIBRARY.sha256).map_err(failed)?;
+        fs::write(path.join("complete"), item.sha256).map_err(failed)?;
         let _ = fs::remove_file(archive);
-    }
-    if !have_model() {
-        download(MODEL.url, &model(), MODEL.sha256, &mut got)?;
     }
     Ok(())
 }

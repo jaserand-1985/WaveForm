@@ -16,6 +16,7 @@ pub mod hits;
 #[cfg(windows)]
 mod http;
 pub mod listen;
+mod listener;
 pub mod looks;
 pub mod lyric_sheet;
 pub mod lyric_track;
