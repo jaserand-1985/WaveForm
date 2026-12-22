@@ -57,6 +57,22 @@ Asked for with a job's `drop_look`; the app has it in Pick (*On drops*) and in i
   most, `preview.flash_rate`). A bright outline of the first look may not cover the second one: that is what
   `drop_circle` is for.
 
+### A story: a look for each part of the song
+
+`engine/src/story.rs` cuts a song into parts: `open` (until the music gets going), `verse` (the body), `build` (the 8 s
+before a drop, less when there is less room), `drop`, `break` (the quiet after a drop), `last` (the last drop, when there
+are two or more) and `end`. Without drops there are only `open`, `verse` and `end`. A job's `parts` gives some of them a
+look; `look` plays the verses and `drop_look` the drops. A part without one plays the verses' look, `last` the drops', and
+`build` keeps what is on screen. A look with `parts` empty is drawn as before, to the bit.
+
+- A main drop cuts in 0.05 s, as in 1a. Everywhere else the look changes with a wipe (`u_wipe` in `post/composite.glsl` and
+  `post/down.glsl`, the same `share()` in both): into a verse, a build or a soft drop the new world opens out of the cover, and
+  into a break or the ending it closes in from the edges. A frame never draws more than two looks.
+- The colours are one song's all the way through. Each look keeps its own ring.
+- The ready-made stories are the sets in `ui/src/sets.json` that have `parts`. Before adding one:
+  `look -- sheet "set:Name" --song a.mp3 --at parts`, then `--at turns` (halfway through every change), and `qa "set:Name"`.
+  `look -- parts "set:Name" --song a.mp3` prints when each part is.
+
 ## 1b. Disc, ring and visibility
 
 Every world is built around the album cover in a disc (`docs/ART_DIRECTION.md` section 3). The
@@ -124,7 +140,7 @@ cargo run --example look -- sheet myscene --song a.mp3 --at 53 --step 0.033 --n 
 cargo run --example look -- qa myscene --song a.mp3                                    # the numbers of a whole song
 ```
 
-A look can be `one>two` (the second takes the drops), `one:palette`, `set:Name`, `sets` or `looks`. Every option stands at the
+A look can be `one>two` (the second takes the drops), `one:palette`, `set:Name`, `sets`, `stories` or `looks`. Every option stands at the
 top of `engine\examples\look.rs`. (Until 2026-12-22 this was `python -m stviz.preview`; the Python engine is retired.)
 `shaders/scenes/_disctest.glsl` is a minimal working example of all of the above.
 

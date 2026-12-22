@@ -19,6 +19,7 @@ use crate::pillow;
 use crate::projection::{Frames, frame_at};
 use crate::scenes;
 use crate::stage::{Song, Stage};
+use crate::story::{self, Part, Role, Roles};
 
 const FPS: usize = 60;
 
@@ -221,9 +222,14 @@ impl Asked<'_> {
             Some(id) => Some(format!("circle_{}", ring_of(id, &scenes::disc_spec(self.root, &self.man[id])?.1, given("drop_ring")))),
             None => None,
         };
+        let mut parts = Roles::new();
+        for (part, id) in looks::resolve_parts(item.get("parts"), self.cfg, self.man)? {
+            let circle = format!("circle_{}", ring_of(&id, &scenes::disc_spec(self.root, &self.man[&id])?.1, None));
+            parts.insert(part, Role { look: id, circle });
+        }
         let seed = self.req.get("seed").and_then(Value::as_f64).unwrap_or(0.37);
         let circle = Some(format!("circle_{ring}"));
-        let dressed = Look { main: look.clone(), drop, palette: palette.to_string(), seed, circle, mood: self.mood, drop_circle, appearance: None };
+        let dressed = Look { main: look.clone(), drop, palette: palette.to_string(), seed, circle, mood: self.mood, drop_circle, parts, ..Look::default() };
         let act = stage.prepare(self.cfg, song, &dressed, own.as_ref(), FPS)?;
         let rgb = stage.still(&act, moment(&act.show.frames, song, at)?)?;
         save(Path::new(out), &rgb, stage.size)?;
@@ -231,7 +237,8 @@ impl Asked<'_> {
     }
 }
 
-/// The frame shown at a time in seconds, or at one of three moments: "calm", "groove", or "drop", a kick in the first one.
+/// The frame shown at a time in seconds, at one of three moments ("calm", "groove", or "drop", a kick in the first one), or
+/// in one of the song's parts (`story::Part`). A part the song does not have is shown at the moment most like it.
 pub fn moment(f: &Frames, song: &Song, at: &str) -> Result<usize, String> {
     let s = &f.scalars;
     // Land on a hit, so that what moves with the music shows.
@@ -250,6 +257,32 @@ pub fn moment(f: &Frames, song: &Song, at: &str) -> Result<usize, String> {
         let off = |i: usize| (s.energy[i] - target).abs();
         hit_near(pool[1..].iter().fold(pool[0], |best, &i| if off(i) < off(best) { i } else { best }), f.fps / 2)
     };
+    if at != "drop"
+        && let Some(part) = Part::named(at)
+    {
+        let Some(span) = story::spans(f).into_iter().find(|s| s.part == part) else {
+            return moment(
+                f,
+                song,
+                if part == Part::Last {
+                    "drop"
+                } else if part == Part::Build {
+                    "groove"
+                } else {
+                    "calm"
+                },
+            );
+        };
+        // Where the part shows what it is: a drop open, a build near its top, the others past their first moments.
+        let long = span.end - span.start;
+        let into = match part {
+            Part::Last => (5 * f.fps).min(long / 2),
+            Part::Build => long * 3 / 4,
+            Part::Open => long * 2 / 3,
+            _ => long / 2,
+        };
+        return Ok(hit_near(span.start + into, f.fps / 2));
+    }
     Ok(match at {
         "calm" => pick(0.2),
         "groove" => pick(0.8),
@@ -258,7 +291,7 @@ pub fn moment(f: &Frames, song: &Song, at: &str) -> Result<usize, String> {
             hit_near(song.drops().first().map_or_else(loudest, |d| ((d[0] + 5.) * f.fps as f64) as usize), f.fps)
         }
         _ => {
-            let ms = api::ms_of_str(at).ok_or_else(|| format!("\"{at}\" is not a moment: calm, groove, drop or a time in seconds"))?;
+            let ms = api::ms_of_str(at).ok_or_else(|| format!("\"{at}\" is not a moment: calm, groove, drop, a part of the song or a time in seconds"))?;
             frame_at(ms.max(0) as usize, 1000, f.fps).min(f.n - 1)
         }
     })

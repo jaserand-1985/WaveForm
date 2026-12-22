@@ -42,7 +42,9 @@ the middle (WaveForm's, or your own logo), the spectrum round it, the cover behi
 choice on every song you add, and **On drops** picks a second one that every drop switches to. **Sets** are looks that go
 together, one click for all of it: a calm sea that turns to lightning on the drop, northern lights that give way to a
 black hole, a city at night that opens onto a neon road. Fourteen come with WaveForm, and **Save as set…** keeps your own:
-two looks, their rings, and a song's colors and reactions if you like. Each look shows on your own song before you
+two looks, their rings, and a song's colors and reactions if you like. **Story** changes the look with the song: a
+sunrise over a planet for the opening, Saturn for the verse, a nebula while it builds and a black hole on the drop. Seven
+stories come with WaveForm, and a click on any part of the song picks another look for it. Each look shows on your own song before you
 render it.
 
 **Phoenix**, under **Pick**, is a bird of fire with the song's cover for its heart. Its wings beat with the kicks and
@@ -126,7 +128,7 @@ each look's own colors, size, brightness and vignette, and to Settings' reaction
    your music folder. WaveForm reads `.mp3`, `.m4a`, `.flac`, `.wav` and `.mp4`, and never changes them. A song's
    embedded cover art (or a video's first frame) becomes the cover in its video. **Clear…** empties the list again
    (your files stay where they are).
-3. **Choose a look** in the middle: Fits each song, Default, Pick or Sets. Calm, groove and drop show how it looks at each
+3. **Choose a look** in the middle: Fits each song, Default, Pick, Sets or Story. Calm, groove and drop show how it looks at each
    part of the song.
 4. **Check the drops** (optional): **Drops**, top right, shows where the song's drops are.
 5. **Add to the queue** and press **Render**. Videos go to `Videos\WaveForm`, each named after its song; change the

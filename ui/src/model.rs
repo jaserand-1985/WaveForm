@@ -8,7 +8,7 @@ use std::time::Instant;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::sets::Set;
+use crate::sets::{Part, Set};
 
 #[derive(Deserialize, Default, Clone)]
 #[serde(default)]
@@ -120,6 +120,13 @@ pub struct SavedLook {
     /// The look its drops switch to.
     pub drop: Option<String>,
     pub circle: Option<String>,
+    /// The looks of a story's other parts.
+    pub parts: BTreeMap<Part, Role>,
+}
+
+#[derive(Deserialize, Default, Clone)]
+pub struct Role {
+    pub look: String,
 }
 
 impl SavedLook {
@@ -131,7 +138,8 @@ impl SavedLook {
 
     /// As its pictures are asked for.
     pub fn pictured(&self) -> Set {
-        Set { drop: self.drop.clone(), ..Set::of(&self.main) }
+        let parts = self.parts.iter().map(|(&part, role)| (part, role.look.clone())).collect();
+        Set { drop: self.drop.clone(), parts, ..Set::of(&self.main) }
     }
 }
 
@@ -385,6 +393,9 @@ pub struct Queued {
     /// The look its drops switch to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drop_look: Option<String>,
+    /// The looks of the song's other parts, in a story.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parts: BTreeMap<Part, String>,
     /// The colors its set asks for, over the song's own as they were.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colors: Option<Value>,
@@ -396,6 +407,9 @@ impl Queued {
         let mut job = serde_json::json!({"songs": [self.title], "look": self.look, "redo": self.redo.word(), "quality": self.quality, "settings": self.settings});
         if let Some(drop) = &self.drop_look {
             job["drop_look"] = Value::from(drop.as_str());
+        }
+        if !self.parts.is_empty() {
+            job["parts"] = serde_json::json!(self.parts);
         }
         if let Some(colors) = &self.colors {
             job["colors"] = colors.clone();
@@ -583,6 +597,7 @@ mod tests {
             quality: "draft".into(),
             settings: settings.clone(),
             drop_look: None,
+            parts: BTreeMap::new(),
             colors: None,
         };
         let job = queued.job();
@@ -590,8 +605,9 @@ mod tests {
         // Kept across a restart (main.rs Saved.queue).
         let back: Vec<Queued> = serde_json::from_str(&serde_json::to_string(&[&queued]).unwrap()).unwrap();
         assert_eq!(back[0].job(), job);
-        let pair = Queued { drop_look: Some("voltage".into()), colors: Some(serde_json::json!({"hue": 40.0})), ..queued };
+        let pair = Queued { parts: [(Part::Open, "clouds".to_string())].into(), drop_look: Some("voltage".into()), colors: Some(serde_json::json!({"hue": 40.0})), ..queued };
         let job = pair.job();
+        assert_eq!(job["parts"], serde_json::json!({"open": "clouds"}));
         assert_eq!((&job["drop_look"], &job["colors"]), (&serde_json::json!("voltage"), &serde_json::json!({"hue": 40.0})));
         let back: Queued = serde_json::from_str(&serde_json::to_string(&pair).unwrap()).unwrap();
         assert_eq!(back.job(), job);

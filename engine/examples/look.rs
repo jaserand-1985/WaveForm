@@ -5,8 +5,10 @@
 //!     cargo run --example look -- qa phoenix,set:Firebird --song a.mp3
 //!     cargo run --example look -- bench phoenix,nebula --song a.mp3
 //!
-//! A look is `id`, `id>id on the drops`, either with `:palette`, or `set:Name`. `sets` is every ready-made set, `looks` every
-//! look the app shows. `--palette all` is the 16 named ones. A scene whose file starts with `_` can be drawn too.
+//! A look is `id`, `id>id on the drops`, either with `:palette`, or `set:Name`. `sets` is every ready-made set, `stories` those
+//! with a look for each part of the song, `looks` every look the app shows. `--at parts` is a moment in each part of the song,
+//! `--at turns` the middle of each change of look. `parts <look> --song a.mp3` says when they are,
+//! and `--parts open=ocean,end=ocean` gives looks to parts. `--palette all` is the 16 named ones. A scene whose file starts with `_` can be drawn too.
 //!
 //! sheet  one picture as it is, several side by side with their names. --size 960x540 --samples 2 --cols 3 --tile 640
 //!        --out previews/look.png (.jpg writes a JPEG)
@@ -23,7 +25,7 @@ use image::{GrayImage, RgbImage, imageops};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     io::{Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -37,6 +39,7 @@ use waveform_engine::{
     scenes,
     stage::{Act, Song, Stage},
     still,
+    story::{self, Part, Role},
 };
 
 const FPS: usize = 30;
@@ -62,6 +65,7 @@ struct Asked {
     rings: [Option<String>; 2],
     palette: String,
     colors: Option<Value>,
+    parts: BTreeMap<Part, String>,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +76,8 @@ struct Set {
     ring: Option<String>,
     drop_ring: Option<String>,
     colors: Option<Value>,
+    #[serde(default)]
+    parts: BTreeMap<Part, String>,
 }
 
 impl Tool {
@@ -104,11 +110,19 @@ impl Tool {
     }
 
     fn asked(&self, list: &str) -> Result<Vec<Asked>, String> {
-        let of_set = |s: Set| Asked { name: s.name, main: s.look, drop: s.drop, rings: [s.ring, s.drop_ring], palette: "cover".into(), colors: s.colors };
+        let of_set = |s: Set| Asked {
+            name: s.name,
+            main: s.look,
+            drop: s.drop,
+            rings: [s.ring, s.drop_ring],
+            palette: "cover".into(),
+            colors: s.colors,
+            parts: s.parts,
+        };
         let mut all = vec![];
         for item in list.split(',') {
-            if item == "sets" {
-                all.extend(self.sets()?.into_iter().map(of_set));
+            if item == "sets" || item == "stories" {
+                all.extend(self.sets()?.into_iter().filter(|s| item == "sets" || !s.parts.is_empty()).map(of_set));
             } else if item == "looks" {
                 for id in looks::visuals(&scenes::manifest(&self.root)) {
                     all.extend(self.asked(&id)?);
@@ -124,13 +138,21 @@ impl Tool {
                 } else {
                     named.split(',').map(String::from).collect::<Vec<_>>()
                 };
+                let parts = self.own_parts()?;
                 for palette in every {
                     let name = if palette == "cover" { pair.to_string() } else { format!("{pair} {palette}") };
-                    all.push(Asked { name, main: main.to_string(), drop: drop.clone(), rings: [None, None], palette, colors: None });
+                    all.push(Asked { name, main: main.to_string(), drop: drop.clone(), rings: [None, None], palette, colors: None, parts: parts.clone() });
                 }
             }
         }
         Ok(all)
+    }
+
+    /// `--parts open=ocean,end=ocean`: looks for parts of the song.
+    fn own_parts(&self) -> Result<BTreeMap<Part, String>, String> {
+        let wrong = "--parts is part=look, with commas between";
+        let pairs = self.given.get("parts").into_iter().flat_map(|p| p.split(','));
+        pairs.map(|p| p.split_once('=').and_then(|(part, id)| Some((Part::named(part)?, id.to_string()))).ok_or(wrong.to_string())).collect()
     }
 
     fn prepare<'a>(&self, stage: &mut Stage, song: &'a Song, asked: &Asked, seed: f64, fps: usize) -> Result<Act<'a>, String> {
@@ -147,6 +169,7 @@ impl Tool {
             mood: song.mood().ok(),
             drop_circle: asked.drop.as_deref().map(|id| ring(id, &asked.rings[1])).transpose()?,
             appearance: None,
+            parts: asked.parts.iter().map(|(&part, id)| Ok((part, Role { look: id.clone(), circle: ring(id, &None)? }))).collect::<Result<_, String>>()?,
         };
         let own = cover::tuning(&self.root, asked.colors.as_ref())?;
         stage.prepare(&self.cfg, song, &look, own.as_ref(), fps)
@@ -160,8 +183,7 @@ impl Tool {
         for look in asked {
             for seed in self.get("seed", "0.37").split(',') {
                 let act = self.prepare(&mut stage, &song, look, seed.parse().map_err(|_| "--seed takes numbers")?, 60)?;
-                for at in self.get("at", "drop").split(',') {
-                    let first = still::moment(&act.show.frames, &song, at)?;
+                for (at, first) in self.moments(&act, &song)? {
                     for k in 0..many {
                         let i = (first + (k as f64 * step * 60.).round() as usize).min(act.show.frames.n - 1);
                         let rgb = stage.still(&act, i)?;
@@ -179,6 +201,38 @@ impl Tool {
         std::fs::create_dir_all(out.parent().ok_or("--out names a file")?).map_err(|e| e.to_string())?;
         still::save(&out, picture.as_raw(), picture.dimensions())?;
         println!("{}  {} x {}  drops {:?} s", out.display(), picture.width(), picture.height(), song.drops());
+        Ok(())
+    }
+
+    /// The frames `--at` names, by name.
+    fn moments(&self, act: &Act, song: &Song) -> Result<Vec<(String, usize)>, String> {
+        let f = &act.show.frames;
+        let mut all = vec![];
+        for at in self.get("at", "drop").split(',') {
+            match at {
+                "parts" => all.extend(story::spans(f).iter().map(|s| (s.part.word().to_string(), (s.start + s.end) / 2))),
+                "turns" => {
+                    let turns = act.cues.windows(2).enumerate().filter(|(_, c)| c[0].mix < 0.5 && c[1].mix >= 0.5);
+                    all.extend(turns.map(|(i, c)| (format!("{} to {}", act.cast[c[1].from].0, act.cast[c[1].to].0), i + 1)));
+                }
+                _ => all.push((at.to_string(), still::moment(f, song, at)?)),
+            }
+        }
+        Ok(all)
+    }
+
+    /// The parts of the song, and the look that plays each.
+    fn parts(&self, asked: &[Asked]) -> Result<(), String> {
+        let song = self.song()?;
+        let mut stage = Stage::new(&self.root, 320, 180, 1)?;
+        for look in asked {
+            let act = self.prepare(&mut stage, &song, look, 0.37, 60)?;
+            println!("{}", look.name);
+            for s in story::spans(&act.show.frames) {
+                let cue = act.cues[s.end - 1];
+                println!("  {:6} {:7.2} to {:7.2} s  {}", s.part.word(), s.start as f64 / 60., s.end as f64 / 60., act.cast[cue.to].0);
+            }
+        }
         Ok(())
     }
 
@@ -237,7 +291,11 @@ impl Tool {
             let me = std::env::current_exe().map_err(|e| e.to_string())?;
             let start = |k: usize| {
                 // The name says which look: its own words, or its set's.
-                let word = if look.colors.is_some() || look.rings.iter().any(Option::is_some) { format!("set:{}", look.name) } else { words(look) };
+                let word = if look.colors.is_some() || look.parts != self.own_parts()? || look.rings.iter().any(Option::is_some) {
+                    format!("set:{}", look.name)
+                } else {
+                    words(look)
+                };
                 Command::new(&me).args(["part", &word, "--part", &format!("{k}/{jobs}")]).args(&given).stdout(Stdio::piped()).spawn().map_err(|e| e.to_string())
             };
             let parts = (0..jobs).map(start).collect::<Result<Vec<_>, _>>()?;
@@ -346,7 +404,7 @@ fn numbers(rows: &[Vec<f32>], song: &Song) -> Result<String, String> {
 
 fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
-    let usage = "look sheet|qa|bench <looks> --song <file> (the top of engine/examples/look.rs says the rest)";
+    let usage = "look sheet|qa|bench|parts <looks> --song <file> (the top of engine/examples/look.rs says the rest)";
     let (what, list) = (args.next().ok_or(usage)?, args.next().ok_or(usage)?);
     let mut given = HashMap::new();
     while let Some(key) = args.next() {
@@ -359,6 +417,7 @@ fn main() -> Result<(), String> {
     let asked = tool.asked(&list)?;
     match what.as_str() {
         "sheet" => tool.sheet(&asked),
+        "parts" => tool.parts(&asked),
         "qa" => tool.qa(&asked),
         "bench" => tool.bench(&asked),
         "part" => {

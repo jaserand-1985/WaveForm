@@ -69,6 +69,7 @@ pub enum LookMode {
     Default,
     Pick,
     Sets,
+    Story,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, Debug)]
@@ -77,11 +78,19 @@ pub enum Moment {
     Groove,
     #[default]
     Drop,
+    /// A part of the song other than its drops, for a story.
+    Part(sets::Part),
 }
 
 impl Moment {
+    /// The moment a part of the song is pictured at.
+    pub fn of(part: sets::Part) -> Moment {
+        if part == sets::Part::Drop { Moment::Drop } else { Moment::Part(part) }
+    }
+
     pub fn word(self) -> &'static str {
         match self {
+            Moment::Part(part) => part.word(),
             Moment::Calm => "calm",
             Moment::Groove => "groove",
             Moment::Drop => "drop",
@@ -119,6 +128,8 @@ struct Saved {
     set: String,
     /// The sets saved here (JSON, `sets::Set`).
     sets: String,
+    /// The story shown, as it was last changed (JSON).
+    story: String,
     moment: Moment,
     // Not what to do with songs already made: every start is "Skip them", so a "Make again" chosen once does not
     // replace finished videos in a later session unasked. A song queued with it keeps it: the queue says so.
@@ -147,6 +158,11 @@ pub struct App {
     /// The set chosen, by its name, and the ones saved here.
     pub set: String,
     pub sets: Vec<sets::Set>,
+    /// The story shown: one of the sets with a look for each part of the song, or one with looks changed here. The part
+    /// in the large picture, and whether the gallery picks that part's look now.
+    pub story: sets::Set,
+    pub part: sets::Part,
+    pub casting: bool,
     /// The name being typed for a set of the looks picked, and whether the song's own colors go into it.
     pub naming_set: Option<(String, bool)>,
     /// The first click on a set's Delete, which asks: the set.
@@ -260,6 +276,7 @@ impl App {
         }
         let mut saved: Saved = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default();
         // A development aid for screenshots: start in another look mode.
+        let mut shown_part = None;
         match std::env::var("WAVEFORM_LOOK").as_deref() {
             Ok("pick") => saved.mode = LookMode::Pick,
             Ok("default") => saved.mode = LookMode::Default,
@@ -270,6 +287,13 @@ impl App {
                 (saved.mode, saved.picked, saved.drop_look) = (LookMode::Pick, main.to_string(), drop);
             }
             // sets, sets:<name>
+            // story, story:<name>, story:<name>:<part>: that part's look being picked.
+            Ok(look) if look.starts_with("story") => {
+                let mut words = look[5..].trim_start_matches(':').split(':');
+                let name = words.next().unwrap_or_default();
+                let story = sets::ready_made().iter().find(|s| s.name == name).cloned().unwrap_or_default();
+                (saved.mode, saved.story, shown_part) = (LookMode::Story, serde_json::to_string(&story).unwrap_or_default(), words.next().and_then(sets::Part::named));
+            }
             Ok(look) if look.starts_with("sets") => (saved.mode, saved.set) = (LookMode::Sets, look[4..].trim_start_matches(':').to_string()),
             _ => {}
         }
@@ -277,6 +301,9 @@ impl App {
         let ctx = cc.egui_ctx.clone();
         updater.set_status_callback(move || ctx.request_repaint());
         let mut app = App::bare(saved, updater);
+        if let Some(part) = shown_part {
+            (app.part, app.casting) = (part, true);
+        }
         // WAVEFORM_FAKE_CRASH=what it was doing: the banner as after a crash (a development aid for screenshots).
         app.closed_unexpectedly = std::env::var("WAVEFORM_FAKE_CRASH").ok().or_else(report::started);
         app.settings_open = std::env::var("WAVEFORM_SHEET").is_ok_and(|s| s == "settings");
@@ -318,6 +345,9 @@ impl App {
             on_drops: false,
             set: saved.set,
             sets: serde_json::from_str(&saved.sets).unwrap_or_default(),
+            story: serde_json::from_str(&saved.story).unwrap_or_default(),
+            part: sets::Part::Drop,
+            casting: false,
             naming_set: None,
             deleting_set: None,
             moment: saved.moment,
@@ -1107,6 +1137,7 @@ impl eframe::App for App {
             drop_look: self.drop_look.clone(),
             set: self.set.clone(),
             sets: serde_json::to_string(&self.sets).unwrap_or_default(),
+            story: serde_json::to_string(&self.story).unwrap_or_default(),
             moment: self.moment,
             queue: serde_json::to_string(&queue).unwrap_or_default(),
         };
@@ -1410,7 +1441,7 @@ mod screen {
             assert!(s.clashes.is_empty(), "{state}: {:?}", s.clashes);
         };
         check(&mut s, "the main screen");
-        for mode in [LookMode::Sets, LookMode::Pick, LookMode::Default, LookMode::Fits] {
+        for mode in [LookMode::Story, LookMode::Sets, LookMode::Pick, LookMode::Default, LookMode::Fits] {
             s.app.mode = mode;
             check(&mut s, &format!("the Look column in {mode:?}"));
         }
@@ -1452,7 +1483,7 @@ mod screen {
             assert_eq!(s.app.get_str(&["video", "quality"], ""), key, "clicking {name}");
             assert_eq!(s.app.mode, mode, "clicking the quality {name} changed the look mode");
         }
-        for (name, m) in [("Sets", LookMode::Sets), ("Pick", LookMode::Pick), ("Default", LookMode::Default), ("Fits each song", LookMode::Fits)] {
+        for (name, m) in [("Story", LookMode::Story), ("Sets", LookMode::Sets), ("Pick", LookMode::Pick), ("Default", LookMode::Default), ("Fits each song", LookMode::Fits)] {
             s.click(name);
             assert_eq!(s.app.mode, m, "clicking {name}");
             assert_eq!(s.app.get_str(&["video", "quality"], ""), "draft", "clicking the look mode {name} changed the quality");
@@ -1658,6 +1689,71 @@ mod screen {
         s.app.settings["look"]["circle"] = serde_json::json!(false);
         s.settle();
         assert!(s.find("Spikes").is_none(), "rings off in Settings: no Ring row");
+    }
+
+    /// A story: a click on a part of the song shows it and lets the gallery pick its look, the changed story is kept under
+    /// a name, and it goes into the queue with every part.
+    #[test]
+    fn a_story_is_changed_part_by_part_and_kept() {
+        use sets::Part;
+        let mut app = app();
+        if let Some(info) = app.info.as_mut() {
+            for look in ["saturn", "periapsis", "orbit", "nebula", "aurora_ii", "magnetar"] {
+                info.visuals.push(model::Visual { id: look.into(), title: look.to_uppercase(), kind: "world".into(), rings: vec!["none".into()], ..Default::default() });
+            }
+        }
+        app.mode = LookMode::Story;
+        let mut s = Screen::sized(app, Vec2::new(1280.0, 1200.0));
+        s.settle();
+        assert_eq!((s.app.story.name.as_str(), s.app.casting), ("Odyssey", false), "the one ready-made story this version has the looks of");
+        assert!(s.find("In Bloom").is_none());
+        let song = s.app.info.as_ref().unwrap().songs[0].clone();
+        assert_ne!(s.app.set_still(&song, &sets::Set::of("orbit"), Moment::of(Part::Open)), s.app.still(&song, "orbit", Moment::Drop), "a part has a picture of its own");
+
+        s.click("Break: AURORA_II");
+        s.settle();
+        assert_eq!((s.app.part, s.app.casting), (Part::Break, true));
+        s.click("NEBULA");
+        s.settle();
+        assert_eq!(s.app.story.own_look(Part::Break), Some("nebula"));
+        assert!(s.find("Break: NEBULA").is_some());
+        s.click("Build: NEBULA");
+        s.settle();
+        s.click("No change");
+        s.settle();
+        assert_eq!(s.app.story.own_look(Part::Build), None);
+        assert!(s.find("Build: same").is_some());
+        s.click("Verse: SATURN");
+        s.settle();
+        assert!(s.find("Same as Verse").is_none(), "the verse always has a look");
+        assert!(s.clashes.is_empty(), "{:?}", s.clashes);
+
+        s.click("Save as\u{2026}");
+        s.settle();
+        assert_eq!(s.app.naming_set.as_ref().unwrap().0, "My Odyssey");
+        s.click("Save");
+        s.settle();
+        assert_eq!((s.app.story.name.as_str(), s.app.mode, s.app.casting, s.app.sets.len()), ("My Odyssey", LookMode::Story, false, 1));
+        let info = s.app.info.clone().unwrap();
+        s.app.add_to_queue(&info, &["A Song".to_string()], false);
+        let q = s.app.queue.last().unwrap();
+        assert_eq!(q.job()["parts"], serde_json::json!({"open": "orbit", "break": "nebula", "last": "magnetar", "end": "orbit"}));
+        assert_eq!((q.look.as_str(), q.drop_look.as_deref()), ("saturn", Some("periapsis")));
+        assert!(q.look_words.starts_with("My Odyssey: ORBIT, SATURN, PERIAPSIS, NEBULA"), "{}", q.look_words);
+
+        s.click("Odyssey");
+        s.settle();
+        assert_eq!(s.app.story.own_look(Part::Break), Some("aurora_ii"), "the ready-made one is as it was");
+        s.click("My Odyssey");
+        s.settle();
+        s.click("Delete\u{2026}");
+        s.settle();
+        s.click("Delete this set");
+        s.settle();
+        assert_eq!((s.app.sets.len(), s.app.story.name.as_str()), (0, "Odyssey"));
+        s.app.mode = LookMode::Sets;
+        s.settle();
+        assert!(s.find("Odyssey").is_none(), "stories are not among the sets");
     }
 
     /// A look picked can have another on its drops, and both are kept as a set with their rings and the song's own colors:

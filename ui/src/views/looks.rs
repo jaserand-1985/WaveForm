@@ -1,5 +1,6 @@
-//! Look: Fits each song / Default / Pick / Sets, the gallery of visuals rendered on the first selected song,
-//! and the chosen look large at three moments. A look picked can switch to a second one on every drop. Pictures come from the engine's still lane, one at
+//! Look: Fits each song / Default / Pick / Sets / Story, the gallery of visuals rendered on the first selected song,
+//! and the chosen look large at three moments. A look picked can switch to a second one on every drop; a story has a look
+//! for each part of the song, shown large one part at a time. Pictures come from the engine's still lane, one at
 //! a time, and are kept on disk (cache.rs), so a second visit is instant.
 
 use std::collections::HashSet;
@@ -10,7 +11,7 @@ use serde_json::json;
 
 use crate::engine::StillItem;
 use crate::model::{Info, Song, Visual};
-use crate::sets::{self, Set};
+use crate::sets::{self, Part, Set, part_label};
 use crate::theme::{self, QUIET, R_PANEL};
 use crate::views;
 use crate::{App, LookMode, Moment};
@@ -24,6 +25,7 @@ impl App {
             (LookMode::Default, "Default", "The channel look, in the version set in Settings"),
             (LookMode::Pick, "Pick", "One look for every song selected, and another on its drops if you like"),
             (LookMode::Sets, "Sets", "Looks that go together, with everything chosen: one click"),
+            (LookMode::Story, "Story", "The look changes with the song: opening, verse, build, drop, break, last drop and ending"),
         ];
         views::segmented(ui, &mut self.mode, &options, true);
         ui.add_space(4.0);
@@ -35,12 +37,24 @@ impl App {
         }
         let no_selection = self.selected.is_empty();
         let default = self.default_look(&info);
+        let stories = if self.mode == LookMode::Story { self.sets_shown(&info, true) } else { Vec::new() };
+        if self.mode == LookMode::Story && !(self.story.is_story() && self.story.is_known(&info)) {
+            self.story = stories.first().map(|(story, _)| story.clone()).unwrap_or_default();
+        }
+        // A story's part whose look the gallery picks. It starts with "none of its own", which has no id.
+        let casting = self.mode == LookMode::Story && self.casting && self.story.is_story();
+        let plain = Visual { title: same_as(self.part), ..Default::default() };
+        let mut without = self.story.clone();
+        without.cast(self.part, None);
+        let fallback = without.look_in(self.part).to_string();
+        let look_of = |v: &Visual| if v.id.is_empty() { fallback.clone() } else { v.id.clone() };
         let shown: Vec<&Visual> = match self.mode {
             LookMode::Default => channel_looks(&info),
             // What "Fits each song" can choose from: not the retired ones, nor new ones not approved yet ("pick").
             LookMode::Fits => info.visuals.iter().filter(|v| v.kind != "legacy" && v.kind != "pick").collect(),
             LookMode::Pick => info.visuals.iter().collect(),
-            LookMode::Sets => Vec::new(),
+            LookMode::Story if casting => Some(&plain).filter(|_| self.part != Part::Verse).into_iter().chain(&info.visuals).collect(),
+            LookMode::Sets | LookMode::Story => Vec::new(),
         };
         if self.mode == LookMode::Pick && !info.visuals.iter().any(|v| v.id == self.picked) {
             self.picked = info.visuals.first().map(|v| v.id.clone()).unwrap_or_default();
@@ -56,16 +70,28 @@ impl App {
         } else {
             shown
         };
-        let sets = if self.mode == LookMode::Sets { self.sets_shown(&info) } else { Vec::new() };
+        let sets = match self.mode {
+            LookMode::Sets => self.sets_shown(&info, false),
+            LookMode::Story if !casting => stories.clone(),
+            _ => Vec::new(),
+        };
         let set = self.set_shown(&info).filter(|_| self.mode == LookMode::Sets);
         let chosen: Option<Set> = match self.mode {
             LookMode::Pick => Some(self.pick_set()),
             LookMode::Default => Some(Set::of(&default)),
             LookMode::Fits => song.as_ref().and_then(|s| s.look.as_ref()).map(|l| l.pictured()).filter(|s| s.is_known(&info)),
             LookMode::Sets => set.as_ref().map(|(set, _)| set.clone()),
+            LookMode::Story => Some(self.story.clone()).filter(Set::is_story),
         };
+        let telling = self.mode == LookMode::Story && chosen.is_some();
+        // The large picture: a story shows the part chosen in its strip.
+        let large = |app: &App, set: &Set| if telling { part_picture(set, app.part) } else { (set.clone(), app.moment) };
         if self.mode == LookMode::Pick {
             self.pair_row(ui, &info, song.as_ref());
+            ui.add_space(4.0);
+        }
+        if telling {
+            self.story_row(ui, song.as_ref());
             ui.add_space(4.0);
         }
 
@@ -81,11 +107,13 @@ impl App {
                 wanted.push((Set::of(&self.colors_look(&info, song)), self.moment));
             } else {
                 if let Some(set) = &chosen {
-                    wanted.push((set.clone(), self.moment));
+                    wanted.push(large(self, set));
                 }
-                wanted.extend(shown.iter().map(|v| (Set::of(&v.id), Moment::Drop)));
-                wanted.extend(sets.iter().flat_map(|(set, _)| [Moment::Calm, Moment::Drop].map(|m| (set.clone(), m))));
-                if let Some(set) = &chosen {
+                wanted.extend(shown.iter().map(|v| (Set::of(&look_of(v)), Moment::Drop)));
+                wanted.extend(sets.iter().flat_map(|(set, _)| tile_pictures(set)));
+                if let Some(set) = chosen.as_ref().filter(|_| telling) {
+                    wanted.extend(Part::ALL.map(|part| part_picture(set, part)));
+                } else if let Some(set) = &chosen {
                     wanted.extend([Moment::Calm, Moment::Groove, Moment::Drop].map(|m| (set.clone(), m)));
                 }
             }
@@ -94,8 +122,13 @@ impl App {
 
         let drops_off = song.as_ref().is_some_and(|s| s.drops.as_ref().and_then(serde_json::Value::as_array).is_some_and(Vec::is_empty))
             || self.settings.pointer("/timing/drops") == Some(&serde_json::Value::Bool(false));
+        let story_saved = stories.iter().find(|(s, _)| *s == self.story);
         let hint = match (self.mode, no_selection) {
             (_, true) => "No song selected: the pictures are of the last one shown.".to_string(),
+            (LookMode::Story, _) if drops_off => "Drops are off for this song: it plays the opening, the verse and the ending only.".to_string(),
+            (LookMode::Story, _) if casting => format!("Pick the look of this part. {}.", part_label(self.part).1),
+            (LookMode::Story, _) if story_saved.is_none() => "You changed this story. Save as… keeps it for any song.".to_string(),
+            (LookMode::Story, _) => format!("{} Click a part to change its look.", self.story.note).trim_start().to_string(),
             (LookMode::Pick | LookMode::Sets, _) if drops_off && chosen.as_ref().is_some_and(|s| s.drop.is_some()) => {
                 "Drops are off for this song: it keeps the first look all the way.".to_string()
             }
@@ -105,7 +138,7 @@ impl App {
             (LookMode::Pick, _) => "Every song selected gets the look picked here.".to_string(),
             (LookMode::Sets, _) => set.as_ref().map_or(String::new(), |(set, _)| format!("{}. {}", set.words(&info), set.note)),
         };
-        if let Some((mine, true)) = &set {
+        if let Some((mine, true)) = set.as_ref().or(story_saved.filter(|_| !casting)) {
             self.own_set_row(ui, &hint, &mine.name);
         } else {
             views::quiet(ui, hint);
@@ -131,8 +164,8 @@ impl App {
         // The ring round the cover, for a look picked here that has a choice of them (its scene's "rings").
         let ringed: Option<String> = chosen
             .as_ref()
-            .filter(|_| matches!(self.mode, LookMode::Pick | LookMode::Default) && self.rings_on())
-            .map(|set| set.drop.clone().filter(|_| on_drops).unwrap_or(set.look.clone()));
+            .filter(|_| (matches!(self.mode, LookMode::Pick | LookMode::Default) || casting) && self.rings_on())
+            .map(|set| if casting { set.look_in(self.part).to_string() } else { set.drop.clone().filter(|_| on_drops).unwrap_or(set.look.clone()) });
         let rings: Vec<String> = ringed
             .as_ref()
             .and_then(|id| info.visuals.iter().find(|v| &v.id == id))
@@ -143,13 +176,13 @@ impl App {
         // The large picture takes what is left under the gallery, at 16:9, at most the width.
         let width = ui.available_width();
         let large_h = (width * 9.0 / 16.0).min(ui.available_height() * 0.46).max(120.0);
-        let ring_h = if rings.is_empty() { 0.0 } else { RING_ROW_H };
+        let ring_h = if rings.is_empty() { 0.0 } else { RING_ROW_H } + if telling { PARTS_ROW_H } else { 0.0 };
         let gallery_h = (ui.available_height() - large_h - 52.0 - ring_h).max(110.0);
         let dim = if self.mode == LookMode::Fits || no_selection { 0.55 } else { 0.0 };
         // Keep Default's versions in one row even in the smallest window.
         let cell_width = match self.mode {
             LookMode::Default => 118.0,
-            LookMode::Sets => 168.0, // two pictures in one
+            LookMode::Sets | LookMode::Story if !casting => 168.0, // two pictures in one, or four
             _ => 128.0,
         };
         let columns = ((width + 8.0) / cell_width).floor().max(2.0) as usize;
@@ -173,10 +206,10 @@ impl App {
                 for row in group.chunks(columns) {
                     ui.horizontal(|ui| {
                         for (one, _) in row {
-                            let paths = [Moment::Calm, Moment::Drop].map(|m| picture(one, m));
-                            let ready = paths.each_ref().map(|p| p.as_deref().filter(|p| self.ready.contains(*p)));
+                            let paths: Vec<Option<PathBuf>> = tile_pictures(one).iter().map(|(set, m)| picture(set, *m)).collect();
+                            let ready: Vec<_> = paths.iter().map(|p| p.as_deref().filter(|p| self.ready.contains(*p))).collect();
                             let failed = paths.iter().any(is_failed);
-                            let selected = set.as_ref().is_some_and(|(s, _)| s.name == one.name);
+                            let selected = if telling { self.story.name == one.name } else { set.as_ref().is_some_and(|(s, _)| s.name == one.name) };
                             let response = views::tile(ui, tile_w, &ready, &one.name, selected, dim, true, song.is_some() && !failed);
                             let tip = if failed { "A picture of this set could not be made".to_string() } else { one.words(&info) };
                             if response.on_hover_text(tip).clicked() {
@@ -199,12 +232,13 @@ impl App {
                 for row in group.chunks(columns) {
                     ui.horizontal(|ui| {
                         for visual in row {
-                            let path = picture(&Set::of(&visual.id), Moment::Drop);
+                            let path = picture(&Set::of(&look_of(visual)), Moment::Drop);
                             let ready = path.as_ref().filter(|p| self.ready.contains(*p));
                             let selected = match self.mode {
                                 LookMode::Pick if on_drops => &visual.id == self.drop_look.as_ref().unwrap_or(&self.picked),
                                 LookMode::Pick => visual.id == self.picked,
                                 LookMode::Default => visual.id == default,
+                                LookMode::Story => visual.id == self.story.own_look(self.part).unwrap_or_default(),
                                 LookMode::Fits | LookMode::Sets => false,
                             };
                             let enabled = self.mode != LookMode::Fits;
@@ -235,6 +269,11 @@ impl App {
                 LookMode::Pick if on_drops => self.drop_look = Some(id).filter(|id| *id != self.picked),
                 LookMode::Pick => self.picked = id,
                 LookMode::Sets => (self.set, self.deleting_set) = (id, None),
+                LookMode::Story if casting => self.story.cast(self.part, Some(id).filter(|id| !id.is_empty())),
+                LookMode::Story => {
+                    self.story = stories.iter().find(|(s, _)| s.name == id).map(|(s, _)| s.clone()).unwrap_or_default();
+                    self.deleting_set = None;
+                }
                 LookMode::Default if id != default => self.set_setting(&["look", "default"], json!(id)),
                 _ => {}
             }
@@ -244,6 +283,11 @@ impl App {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             let title = match &chosen {
+                Some(set) if telling => {
+                    let changed = if story_saved.is_none() { ", changed" } else { "" };
+                    let look = info.look_title(set.look_in(self.part));
+                    format!("{}{changed}: {look} in the {}", set.name, part_label(self.part).0.to_lowercase())
+                }
                 Some(set) => {
                     let looks: Vec<String> = set.looks().map(|(id, _)| info.look_title(id)).collect();
                     let name = if set.name.is_empty() { looks.join(" + ") } else { set.name.clone() };
@@ -252,12 +296,13 @@ impl App {
                 None => "Picked for each song when it is made".to_string(),
             };
             // A long song title is cut here, not the moments beside it.
-            let room = ui.available_width() - if chosen.is_some() { 220.0 } else { 0.0 };
+            let moments = chosen.is_some() && !telling;
+            let room = ui.available_width() - if moments { 220.0 } else { 0.0 };
             ui.allocate_ui_with_layout(egui::Vec2::new(room.max(60.0), 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.add(egui::Label::new(egui::RichText::new(&title).color(theme::TEXT)).truncate()).on_hover_text(&title);
             });
             // The moments only mean something when there is a picture to show them in.
-            if chosen.is_some() {
+            if moments {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.set_max_width(210.0);
                     views::segmented(
@@ -273,6 +318,9 @@ impl App {
                 });
             }
         });
+        if telling {
+            self.parts_row(ui, &info);
+        }
         if let Some(id) = ringed.as_ref().filter(|_| !rings.is_empty()) {
             self.ring_row(ui, id, &rings);
         }
@@ -282,7 +330,8 @@ impl App {
         ui.allocate_rect(pic, egui::Sense::hover());
         match (&song, &chosen) {
             (Some(s), Some(set)) => {
-                let path = self.set_still(s, set, self.moment);
+                let (set, moment) = large(self, set);
+                let path = self.set_still(s, &set, moment);
                 let ready = self.ready.contains(&path).then_some(path.as_path());
                 let failed = self.failed.contains(&path);
                 let label = if failed { "This picture could not be made" } else { "Making the picture" };
@@ -300,6 +349,70 @@ impl App {
     /// a set.
     fn pair_row(&mut self, ui: &mut egui::Ui, info: &Info, song: Option<&Song>) {
         let own = song.and_then(|s| self.colors_for(s));
+        let ring_of = |id: &str| self.settings.pointer(&format!("/look/rings/{id}")).and_then(serde_json::Value::as_str).map(str::to_string);
+        let picked = Set { ring: ring_of(&self.picked), drop_ring: self.drop_look.as_deref().and_then(ring_of), ..self.pick_set() };
+        if self.naming_row(ui, picked, own.as_ref()) {
+            return;
+        }
+        let first = info.look_title(&self.picked);
+        let second = self.drop_look.as_ref().map(|d| info.look_title(d));
+        ui.horizontal(|ui| {
+            ui.scope(|ui| {
+                ui.set_width(ui.available_width() - 118.0);
+                let labels = (format!("Look: {first}"), format!("On drops: {}", second.as_deref().unwrap_or("same look")));
+                let options = [
+                    (false, labels.0.as_str(), "The gallery picks the look"),
+                    (true, labels.1.as_str(), "The gallery picks another look for the drops: every drop switches to it, and back after it"),
+                ];
+                views::segmented(ui, &mut self.on_drops, &options, true);
+            });
+            if views::button(ui, "Save as set…").on_hover_text("Keep these looks, their rings and this song's appearance under a name, for any song").clicked() {
+                self.naming_set = Some((second.map_or(first.clone(), |second| format!("{first} + {second}")), own.is_some()));
+            }
+        });
+    }
+
+    /// Over a story: whether the gallery shows the stories or the looks for the part chosen. And the way to keep it.
+    fn story_row(&mut self, ui: &mut egui::Ui, song: Option<&Song>) {
+        let own = song.and_then(|s| self.colors_for(s));
+        if self.naming_row(ui, Set { note: String::new(), ..self.story.clone() }, own.as_ref()) {
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.scope(|ui| {
+                ui.set_width(ui.available_width() - 92.0);
+                let part = format!("Look: {}", part_label(self.part).0);
+                let options = [
+                    (false, "Stories", "The gallery picks the story"),
+                    (true, part.as_str(), "The gallery picks the look for this part of the song. The strip under it picks the part"),
+                ];
+                views::segmented(ui, &mut self.casting, &options, true);
+            });
+            if views::button(ui, "Save as…").on_hover_text("Keep this story under a name of your own, for any song").clicked() {
+                let name = if sets::ready_made().iter().any(|s| s.name == self.story.name) { format!("My {}", self.story.name) } else { self.story.name.clone() };
+                self.naming_set = Some((name, false));
+            }
+        });
+    }
+
+    /// The parts of the song in order, each with its look. A click shows that part large, and the gallery picks its look.
+    fn parts_row(&mut self, ui: &mut egui::Ui, info: &Info) {
+        let holds = |part: Part| self.story.own_look(part).map_or("same".to_string(), |look| info.look_title(look));
+        let cells: Vec<(&str, String, bool)> = Part::ALL.iter().map(|&part| (part_label(part).0, holds(part), self.story.own_look(part).is_some())).collect();
+        let tips: Vec<String> = Part::ALL
+            .iter()
+            .zip(&cells)
+            .map(|(&part, (_, holds, own))| format!("{}: {}", part_label(part).1, if *own { holds.clone() } else { same_as(part).to_lowercase() }))
+            .collect();
+        let mut at = Part::ALL.iter().position(|p| *p == self.part).unwrap_or_default();
+        ui.add_space(4.0);
+        if views::cells(ui, &mut at, &cells, &tips) {
+            (self.part, self.casting) = (Part::ALL[at], true);
+        }
+    }
+
+    /// While a set is being named: the row that keeps `set` under the name typed. False: none is.
+    fn naming_row(&mut self, ui: &mut egui::Ui, set: Set, own: Option<&serde_json::Value>) -> bool {
         if let Some((name, with_colors)) = &mut self.naming_set {
             let (mut save, mut cancel) = (false, false);
             let taken = sets::ready_made().iter().any(|s| s.name.eq_ignore_ascii_case(name.trim()));
@@ -321,15 +434,13 @@ impl App {
                 cancel |= views::button(ui, "Cancel").clicked();
             });
             if save {
-                let ring_of = |id: &str| self.settings.pointer(&format!("/look/rings/{id}")).and_then(serde_json::Value::as_str).map(str::to_string);
-                let set = Set {
-                    name: name.trim().to_string(),
-                    ring: ring_of(&self.picked),
-                    drop_ring: self.drop_look.as_deref().and_then(ring_of),
-                    colors: own.filter(|_| *with_colors),
-                    ..self.pick_set()
-                };
-                (self.mode, self.set) = (LookMode::Sets, set.name.clone());
+                let colors = if *with_colors { set.colors_over(own) } else { set.colors.clone() };
+                let set = Set { name: name.trim().to_string(), colors, ..set };
+                if set.is_story() {
+                    (self.story, self.casting) = (set.clone(), false);
+                } else {
+                    (self.mode, self.set) = (LookMode::Sets, set.name.clone());
+                }
                 match self.sets.iter_mut().find(|s| s.name.eq_ignore_ascii_case(&set.name)) {
                     Some(old) => *old = set,
                     None => self.sets.push(set),
@@ -338,24 +449,9 @@ impl App {
             if save || cancel {
                 self.naming_set = None;
             }
-            return;
+            return true;
         }
-        let first = info.look_title(&self.picked);
-        let second = self.drop_look.as_ref().map(|d| info.look_title(d));
-        ui.horizontal(|ui| {
-            ui.scope(|ui| {
-                ui.set_width(ui.available_width() - 118.0);
-                let labels = (format!("Look: {first}"), format!("On drops: {}", second.as_deref().unwrap_or("same look")));
-                let options = [
-                    (false, labels.0.as_str(), "The gallery picks the look"),
-                    (true, labels.1.as_str(), "The gallery picks another look for the drops: every drop switches to it, and back after it"),
-                ];
-                views::segmented(ui, &mut self.on_drops, &options, true);
-            });
-            if views::button(ui, "Save as set…").on_hover_text("Keep these looks, their rings and this song's appearance under a name, for any song").clicked() {
-                self.naming_set = Some((second.map_or(first.clone(), |second| format!("{first} + {second}")), own.is_some()));
-            }
-        });
+        false
     }
 
     /// Under a set saved here: what is in it, and Delete, which asks once more.
@@ -372,6 +468,9 @@ impl App {
                 }
             } else if views::button(ui, "Delete this set").clicked() {
                 self.sets.retain(|s| s.name != name);
+                if self.story.name == name {
+                    self.story = Set::default(); // the first one there is, in the next frame
+                }
                 self.deleting_set = None;
             } else if views::button(ui, "Keep it").clicked() {
                 self.deleting_set = None;
@@ -384,15 +483,15 @@ impl App {
         Set { drop: self.drop_look.clone().filter(|d| *d != self.picked), ..Set::of(&self.picked) }
     }
 
-    /// The sets this version can make, the ones saved here (true) first.
-    fn sets_shown(&self, info: &Info) -> Vec<(Set, bool)> {
+    /// The sets, or the stories, this version can make, the ones saved here (true) first.
+    fn sets_shown(&self, info: &Info, stories: bool) -> Vec<(Set, bool)> {
         let own = self.sets.iter().map(|s| (s.clone(), true));
-        own.chain(sets::ready_made().iter().map(|s| (s.clone(), false))).filter(|(s, _)| s.is_known(info)).collect()
+        own.chain(sets::ready_made().iter().map(|s| (s.clone(), false))).filter(|(s, _)| s.is_story() == stories && s.is_known(info)).collect()
     }
 
     /// The set chosen, or the first one there is; true: saved here.
     pub fn set_shown(&self, info: &Info) -> Option<(Set, bool)> {
-        let sets = self.sets_shown(info);
+        let sets = self.sets_shown(info, false);
         sets.iter().find(|(s, _)| s.name == self.set).or(sets.first()).cloned()
     }
 
@@ -607,6 +706,9 @@ impl App {
         if let Some(drop) = &set.drop {
             look += &format!("|{drop}|{}", ring_of(drop, set.drop_ring.as_ref()));
         }
+        for (part, id) in &set.parts {
+            look += &format!("|{}={id}|{}", part.word(), ring_of(id, None));
+        }
         crate::cache::still_path(&root, &song.title, &song.file, &set.look, moment.word(), &look)
     }
 
@@ -665,6 +767,35 @@ impl App {
 
 /// The Ring row's height with the space above it, taken from the gallery so the large picture keeps its size.
 const RING_ROW_H: f32 = 36.0;
+
+/// The height of a story's strip of parts with the space above it, taken from the gallery like the Ring row's.
+const PARTS_ROW_H: f32 = 50.0;
+
+/// What a part of the song without a look of its own plays with.
+fn same_as(part: Part) -> String {
+    match part {
+        Part::Build => "No change".to_string(),
+        Part::Last => "Same as Drop".to_string(),
+        _ => "Same as Verse".to_string(),
+    }
+}
+
+/// The picture of one part of a story: its look on its own, so every story that has it there shares the picture.
+fn part_picture(story: &Set, part: Part) -> (Set, Moment) {
+    let look = story.look_in(part);
+    let ring = if look == story.look { &story.ring } else { &story.drop_ring };
+    let ring = ring.clone().filter(|_| part == Part::Verse || part == Part::Drop);
+    (Set { ring, colors: story.colors.clone(), ..Set::of(look) }, Moment::of(part))
+}
+
+/// The pictures of a tile: a set before a drop and in it, a story at four of its parts.
+fn tile_pictures(set: &Set) -> Vec<(Set, Moment)> {
+    if set.is_story() {
+        [Part::Open, Part::Verse, Part::Drop, Part::Last].map(|part| part_picture(set, part)).into()
+    } else {
+        [Moment::Calm, Moment::Drop].map(|m| (set.clone(), m)).into()
+    }
+}
 
 /// A ring style's name in the Ring row: "spikes" is Spikes.
 fn ring_label(style: &str) -> String {

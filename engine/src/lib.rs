@@ -39,6 +39,7 @@ pub mod shaders;
 pub mod speech;
 pub mod stage;
 pub mod still;
+pub mod story;
 mod structure;
 pub mod text;
 pub mod timeline;

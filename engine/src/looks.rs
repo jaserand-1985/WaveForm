@@ -12,6 +12,7 @@ use serde_json::{Map, Value};
 
 use crate::config;
 use crate::scenes;
+use crate::story::{Part, Role, Roles};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Look {
@@ -29,13 +30,18 @@ pub struct Look {
     /// Colors, framing and reactions asked for with the look (`cover::tuning`), in place of the song's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appearance: Option<Value>,
+    /// A story: the looks of the song's other parts. `main` plays the verses and `drop` the drops.
+    #[serde(default, skip_serializing_if = "Roles::is_empty")]
+    pub parts: Roles,
 }
 
 impl Look {
     /// The parts only a look that was asked for has, for its records.
     pub fn asked(&self) -> Map<String, Value> {
-        let circle = self.drop_circle.clone().map(|c| ("drop_circle".to_string(), Value::String(c)));
-        circle.into_iter().chain(self.appearance.clone().map(|a| ("appearance".to_string(), a))).collect()
+        let circle = self.drop_circle.clone().map(Value::String);
+        let parts = Some(&self.parts).filter(|p| !p.is_empty()).map(|p| serde_json::to_value(p).expect("looks by part"));
+        let all = [("drop_circle", circle), ("appearance", self.appearance.clone()), ("parts", parts)];
+        all.into_iter().filter_map(|(key, value)| Some((key.to_string(), value?))).collect()
     }
 }
 
@@ -46,6 +52,8 @@ pub struct Want {
     /// The look every drop switches to.
     pub drop: Option<String>,
     pub appearance: Option<Value>,
+    /// The looks of the other parts of the song (`story::spans`).
+    pub parts: BTreeMap<Part, String>,
 }
 
 /// Short names accepted for scenes (`looks.ALIAS`).
@@ -113,6 +121,20 @@ pub fn resolve(name: Option<&str>, cfg: &Value, man: &BTreeMap<String, Value>) -
 /// The look asked for in the drops of `main`. None when that is `main` itself.
 pub fn resolve_drop(name: Option<&str>, main: &str, cfg: &Value, man: &BTreeMap<String, Value>) -> Result<Option<String>, String> {
     Ok(resolve(name, cfg, man)?.filter(|id| id != main))
+}
+
+/// The looks asked for in a song's other parts, by the part's word.
+pub fn resolve_parts(asked: Option<&Value>, cfg: &Value, man: &BTreeMap<String, Value>) -> Result<BTreeMap<Part, String>, String> {
+    let wrong = || format!("\"parts\" gives looks to a song's parts: {}", Part::ALL.map(Part::word).join(", "));
+    let Some(asked) = asked else { return Ok(BTreeMap::new()) };
+    let mut parts = BTreeMap::new();
+    for (word, look) in asked.as_object().ok_or_else(wrong)? {
+        let part = Part::named(word).ok_or_else(wrong)?;
+        if let Some(id) = resolve(Some(look.as_str().ok_or_else(wrong)?), cfg, man)? {
+            parts.insert(part, id);
+        }
+    }
+    Ok(parts)
 }
 
 fn matches_affinity(meta: &Value, title: &str) -> bool {
@@ -370,7 +392,11 @@ pub fn choose<R: Rng + ?Sized>(
         drop_circle = Some(pick_circle(root, cfg, man, state, rng, mood, Some(asked))?);
         drop_scene = Some(asked.clone());
     }
-    Ok(Look { main, drop: drop_scene, palette, seed, circle, mood, drop_circle, appearance: want.appearance.clone() })
+    let mut parts = Roles::new();
+    for (&part, look) in &want.parts {
+        parts.insert(part, Role { look: look.clone(), circle: pick_circle(root, cfg, man, state, rng, mood, Some(look))? });
+    }
+    Ok(Look { main, drop: drop_scene, palette, seed, circle, mood, drop_circle, appearance: want.appearance.clone(), parts })
 }
 
 pub fn keep<R: Rng + ?Sized>(
@@ -396,7 +422,11 @@ pub fn keep<R: Rng + ?Sized>(
     };
     let circle = Some(ring(&look.main, look.circle.as_ref())?);
     let drop_circle = drop.as_ref().filter(|_| asked).map(|d| ring(d, look.drop_circle.as_ref())).transpose()?;
-    Ok(Look { drop, palette, circle, drop_circle, ..look.clone() })
+    let mut parts = Roles::new();
+    for (&part, role) in look.parts.iter().filter(|(_, role)| man.contains_key(&role.look)) {
+        parts.insert(part, Role { look: role.look.clone(), circle: ring(&role.look, Some(&role.circle))? });
+    }
+    Ok(Look { drop, palette, circle, drop_circle, parts, ..look.clone() })
 }
 
 pub fn looks_path(root: &Path) -> PathBuf {
@@ -471,7 +501,8 @@ fn parse_look_value(d: &Value) -> Option<Look> {
     let (circle, drop_circle) = (text("circle"), text("drop_circle"));
     let appearance = obj.get("appearance").filter(|v| v.is_object()).cloned();
     let mood = obj.get("mood").and_then(Value::as_array).filter(|a| a.len() == 2).and_then(|a| Some([a[0].as_f64()?, a[1].as_f64()?]));
-    Some(Look { main, drop, palette, seed, circle, mood, drop_circle, appearance })
+    let parts = obj.get("parts").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+    Some(Look { main, drop, palette, seed, circle, mood, drop_circle, appearance, parts })
 }
 
 /// Choose a non-overwriting output path for a song video (`__main__._video_name`).
@@ -483,6 +514,7 @@ pub fn video_name(base: &Path, look: &Look, man: &BTreeMap<String, Value>) -> Re
     let cleaned: String = title.chars().filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')).collect();
     let cleaned = cleaned.trim();
     let name = if cleaned.is_empty() { "again" } else { cleaned };
+    let name = if look.parts.is_empty() { name.to_string() } else { format!("{name} story") };
     let stem = config::stem_str(base);
     for n in 1..10000 {
         let suffix = if n == 1 { String::new() } else { format!(" {n}") };
@@ -570,7 +602,7 @@ mod tests {
         let song = Song { title: "Test", has_drops: true, mood: Some([0.5, 0.5]) };
         let (mut state, mut rng) = (serde_json::json!({}), rand::thread_rng());
         let appearance = Some(serde_json::json!({"hue": 40.0}));
-        let want = Want { look: Some("ocean".into()), drop: Some("clouds".into()), appearance };
+        let want = Want { look: Some("ocean".into()), drop: Some("clouds".into()), appearance, ..Want::default() };
         let look = choose(&root, song, &cfg, &man, &mut state, &mut rng, &want).unwrap();
         assert_eq!((look.drop.as_deref(), look.circle.as_deref(), look.drop_circle.as_deref()), (Some("clouds"), Some("circle_spikes"), Some("circle_wave")));
         let saved = parse_look_value(&serde_json::to_value(&look).unwrap()).unwrap();
@@ -578,8 +610,35 @@ mod tests {
         // A drop scene that luck picked goes when luck is off, and a look in its own drops is no second look.
         let lucky = Look { drop_circle: None, ..look };
         assert_eq!(keep(&root, &lucky, song, &cfg, &man, &mut state, &mut rng).unwrap().drop, None);
-        let same = Want { look: Some("ocean".into()), drop: Some("ocean".into()), appearance: None };
+        let same = Want { look: Some("ocean".into()), drop: Some("ocean".into()), ..Want::default() };
         assert_eq!(choose(&root, song, &cfg, &man, &mut state, &mut rng, &same).unwrap().drop, None);
+    }
+
+    #[test]
+    fn a_story_keeps_the_look_of_each_part() {
+        let root = repo_root();
+        let man = scenes::manifest(&root);
+        let mut cfg = config::load(None, &root, false).unwrap();
+        cfg["look"]["rings"] = serde_json::json!({"clouds": "wave"});
+        let song = Song { title: "Test", has_drops: true, mood: Some([0.5, 0.5]) };
+        let (mut state, mut rng) = (serde_json::json!({}), rand::thread_rng());
+        let asked = serde_json::json!({"open": "clouds", "last": "Gargantua"});
+        let parts = resolve_parts(Some(&asked), &cfg, &man).unwrap();
+        let want = Want { look: Some("ocean".into()), parts, ..Want::default() };
+        let look = choose(&root, song, &cfg, &man, &mut state, &mut rng, &want).unwrap();
+        assert_eq!(look.parts[&Part::Open], Role { look: "clouds".into(), circle: "circle_wave".into() });
+        assert_eq!((look.parts.len(), look.parts[&Part::Last].look.as_str()), (2, "periapsis"));
+        let mut saved = serde_json::to_value(&look).unwrap();
+        assert_eq!(look.asked()["parts"], saved["parts"]);
+        assert_eq!(keep(&root, &parse_look_value(&saved).unwrap(), song, &cfg, &man, &mut state, &mut rng).unwrap(), look);
+        // A part whose look this version does not have plays as if it had none.
+        saved["parts"]["open"]["look"] = "a look of a later version".into();
+        let kept = keep(&root, &parse_look_value(&saved).unwrap(), song, &cfg, &man, &mut state, &mut rng).unwrap();
+        assert_eq!(kept.parts.keys().collect::<Vec<_>>(), [&Part::Last]);
+        for wrong in [serde_json::json!({"chorus": "ocean"}), serde_json::json!({"open": 3}), serde_json::json!(["ocean"]), serde_json::json!({"open": "none"})]
+        {
+            assert!(resolve_parts(Some(&wrong), &cfg, &man).is_err(), "{wrong}");
+        }
     }
 
     #[test]

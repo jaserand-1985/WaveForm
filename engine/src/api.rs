@@ -626,6 +626,7 @@ pub fn cmd_info(root: &Path) -> Result<i32, String> {
                 "circle": l.circle,
                 "palette": l.palette,
                 "seed": l.seed,
+                "parts": l.parts,
             })
         });
         let lrc = lyrics::path_for(root, &title);

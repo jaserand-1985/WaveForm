@@ -15,6 +15,7 @@ use crate::playback::{CLOCKS, HISTORY, Moment, Pace, Playback, SPECTRUM, WAVE};
 use crate::sampling::Stream;
 use crate::scenes;
 use crate::shaders::{self, FULL, STRIPS, Source};
+use crate::story::Way;
 
 /// A scene's settings for the passes after it. Its meta "post" overrides any of these.
 #[derive(Clone, Copy, Deserialize)]
@@ -122,6 +123,11 @@ impl Scene {
         self.meta.get(key).and_then(Value::as_bool).unwrap_or(false)
     }
 
+    /// One of the Default looks, which have a badge in the disc and the cover as a backdrop.
+    pub fn is_channel(&self) -> bool {
+        self.meta.get("disc_art").and_then(Value::as_str) == Some("emblem")
+    }
+
     fn reads(&self, uniform: &str) -> bool {
         self.program.uniforms.contains_key(uniform)
     }
@@ -133,8 +139,9 @@ pub struct Shot {
     pub palette: [[f32; 3]; 5],
     /// 0 to 1, the same for a whole render.
     pub seed: f64,
-    /// How much of the drop's scene is on screen.
+    /// How much of the second scene is on screen, and how it takes the first one's place.
     pub mix: f64,
+    pub way: Way,
     /// 0 is black.
     pub fade: f64,
     /// Opacity of the title.
@@ -170,7 +177,7 @@ pub struct Renderer {
     memory: Texture,
     noise: Texture,
     black: Texture,
-    /// Behind the main scene, and behind the drop's when that one shows another picture.
+    /// Behind the scenes, and behind those that show another picture (`channel`).
     art: [Option<Texture>; 2],
     overlay: Option<Texture>,
     cover: Option<Texture>,
@@ -188,6 +195,9 @@ pub struct Renderer {
     lyrics: Option<Track>,
     /// How far the Default looks' figure moves up and how large it stays, to make room for lyrics (`lyrics::LAYOUT`).
     pub layout: (f64, f64),
+    /// The look the pictures were set for is a Default one (`Scene::is_channel`). A scene of the other kind has the second
+    /// picture behind it. `None`: whatever the first scene of a frame is.
+    pub channel: Option<bool>,
     /// The song's own framing (`cover::framing`): how much of the cover shows behind a look, its vignette, its light.
     pub framing: (f64, f64, f64),
 }
@@ -248,6 +258,7 @@ impl Renderer {
             react: React::default(),
             lyrics: None,
             layout: (0., 1.),
+            channel: None,
             framing: (0., 1., 1.),
             context,
         })
@@ -300,7 +311,7 @@ impl Renderer {
         self.context.texture(width, height, Format::Rgba, Some(rgba))
     }
 
-    /// The picture behind the scenes (`Dress::pictures`), and the drop scene's when it is another.
+    /// The picture behind the scenes (`Dress::pictures`), and the one behind scenes of the other kind (`channel`).
     pub fn set_art(&mut self, img: &RgbImage, drop: Option<&RgbImage>) -> Result<(), String> {
         for (k, img) in [Some(img), drop].into_iter().enumerate() {
             if let Some(old) = self.art[k].take() {
@@ -362,7 +373,7 @@ impl Renderer {
 
     /// Draw video frame `i`: width x height x 3 bytes of RGB, the top row first.
     ///
-    /// `drop` is the scene a drop brings in, `shot.mix` how much of it shows. A scene that does not show is not drawn,
+    /// `drop` is the scene that comes in, as on a drop, `shot.mix` how much of it shows. A scene that does not show is not drawn,
     /// unless it reads its own last frame: that one keeps going so it is alive when it comes in. `ring` is the ring
     /// layer drawn over both, turning into `drop_ring` by the mix when there is one. The disc is the main scene's, moving
     /// to the drop scene's by the mix.
@@ -391,13 +402,15 @@ impl Renderer {
         let fx: [f64; 7] = std::array::from_fn(|k| between(&main.fx, &other.fx, k));
         let [x, y, rest] = [0, 1, 2].map(|k| between(&main.disc, &other.disc, k));
         let mut disc = Disc { place: [x, y, show.radius(i, rest, fx[6])], rest, fx };
-        if self.layout != (0., 1.) && main.meta.get("disc_art").and_then(Value::as_str) == Some("emblem") {
+        let channel = self.channel.unwrap_or(main.is_channel());
+        if self.layout != (0., 1.) && channel {
             let ((lift, scale), [x, y, r]) = (self.layout, disc.place);
             (disc.place, disc.rest) = ([x * scale, y * scale + lift, r * scale], disc.rest * scale);
         }
 
         // The ring comes first, because a scene may mirror it.
-        let [art, drop_art] = [self.art[0], self.art[1].or(self.art[0])].map(|t| t.unwrap_or(self.black));
+        let art_of = |s: &Scene| if s.is_channel() == channel { self.art[0] } else { self.art[1].or(self.art[0]) }.unwrap_or(self.black);
+        let (art, drop_art) = (art_of(main), art_of(other));
         let around = |ring, art| Around { disc: &disc, kick_light, ring, art };
         let ringed = match (ring, drop_ring) {
             (Some(ring), Some(other)) if mix > 0.001 => {
@@ -547,6 +560,14 @@ impl Renderer {
     ) -> Result<Vec<u8>, String> {
         let gpu = &self.context;
         let texel = |w: u32, h: u32| [1. / f64::from(w), 1. / f64::from(h)];
+        let wipe = match shot.way {
+            Way::Fade => 0.,
+            Way::Open => 1.,
+            Way::Close => -1.,
+        };
+        let (aspect, [x, y, _]) = (f64::from(self.size.0) / f64::from(self.size.1), disc.place);
+        // Where the next look comes from or goes to, and the farthest corner from there.
+        let hub = [x, y, (aspect + x.abs()).hypot(1. + y.abs())];
         let alpha = [sides[0][0], sides[1][0]];
         let ring = ring.unwrap_or(self.black);
 
@@ -563,6 +584,9 @@ impl Renderer {
                 .set("u_texel", texel(size.0, size.1))
                 .set("u_inv_dst", texel(to.width, to.height))
                 .set("u_threshold", if first { post.threshold } else { -1. })
+                .set("u_wipe", if first { wipe } else { 0. })
+                .set("u_hub", hub)
+                .set("u_aspect", aspect)
                 .set("u_vis_use", if first { alpha } else { [0.; 2] });
             gpu.triangles(0..FULL);
             (from, size) = ([to.texture; 2], (to.width, to.height));
@@ -594,6 +618,9 @@ impl Renderer {
         let run = gpu.start(&self.composite);
         run.set("u_res", [f64::from(self.size.0), f64::from(self.size.1)])
             .set("u_mix", mix)
+            .set("u_wipe", wipe)
+            .set("u_hub", hub)
+            .set("u_aspect", aspect)
             .set("u_frame", now.index as f64)
             .set("u_fade", shot.fade)
             .set("u_overlay_a", shot.overlay)

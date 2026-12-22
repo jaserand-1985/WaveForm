@@ -69,6 +69,8 @@ A job:
     {"songs": ["Sea of Glass", "Unseen"] | "all" | "new",
      "look": "random" | "default" | "<visual id>",
      "drop_look": "<visual id>",                               optional, with a "look": the one every drop switches to
+     "parts": {"open": "<visual id>", ...},                    optional, with a "look": a story, the looks of the song's other parts
+                                                               (open, build, break, last, end; docs/SCENES.md 1a)
      "colors": { ...as `colors` below saves them... },         optional, with a "look": in place of the song's own
      "redo": "skip" | "new" | "keep",
      "quality": "draft" | "standard" | "high",
@@ -85,7 +87,7 @@ Events of `render`, in order:
     {"event":"look","index":1,"title":"...","text":"ocean + ring spikes | colors from the cover | seed 0.5598 ...",
      "seconds":182.0,"drops":[[52.6,74.2],...],"rings":[52.6,...],"look":{"main","drop","circle","palette","seed","mood"}}
      with a "drop_look" `text` starts "ocean -> voltage on drops + ring spikes" and `look` has "drop_circle", the second
-     look's ring; with "colors", `look` has them as "appearance"
+     look's ring; with "parts", `look` has them as "parts" ({"open": {"look", "circle"}}); with "colors", `look` has them as "appearance"
     {"event":"progress","index":1,"frame":812,"frames":10920,"fps":41.3,"eta_s":244.7}      at most 4 a second
     {"event":"done","index":1,"title":"...","path":"...mp4","seconds":265.1,"mb":512.3,"flash":1.4,"flash_over_s":0.0}
     {"event":"failed","index":1,"title":"...","message":"..."}
@@ -124,7 +126,7 @@ If the app needs something the engine does not say, add it to `stviz/api.py`, it
       src/main.rs        window, fonts, theme, single instance
       src/engine.rs      the child process: spawn, Job Object, a reader thread that turns lines into messages
       src/model.rs       what the app knows: songs, visuals, settings, the queue, the run in progress
-      src/sets.rs        sets: two looks, rings and colors under one name; sets.json has the ready-made ones
+      src/sets.rs        sets and stories: looks, rings and colors under one name; sets.json has the ready-made ones
       src/theme.rs       every colour, size and radius in one place
       src/views/         songs.rs  looks.rs  run.rs  settings.rs  problems.rs
       src/cache.rs       pictures on disk: covers and look stills, keyed and aged
@@ -193,6 +195,10 @@ selected songs is always visible.
 - *Sets*: looks that go together under one name (`ui/src/sets.rs`): the ones saved here first, then the ready-made ones
   (`ui/src/sets.json`). A tile is the set before a drop on its left half and in it on its right half. A set's colors and
   reactions go over each song's own and into its job; they are not saved to the song.
+- *Story*: a look for each part of the song, the ready-made ones and the ones saved here (sets with `parts`). A tile shows
+  four parts: opening, verse, drop, last drop. In place of calm / groove / drop, a strip names the seven parts and the look of
+  each; a click on one shows it large and turns the gallery into that part's looks (first tile: none of its own), and
+  *Stories* turns it back. The large picture is that part's look alone at that part's moment, so stories share pictures.
 With no song selected the gallery shows the last pictures it had, dimmed.
 
 **Render.** A summary in words ("3 songs, high quality, about 1.6 GB, 14 min"), the question about songs that

@@ -281,6 +281,8 @@ impl App {
                 Some((set, _)) => Some(set),
                 None => return,
             },
+            LookMode::Story if self.story.is_known(info) => Some(self.story.clone()),
+            LookMode::Story => return,
         };
         let look = match &set {
             Some(set) => set.look.clone(),
@@ -315,7 +317,7 @@ impl App {
                     _ => "fits its mood".to_string(),
                 },
                 LookMode::Default => format!("{} (default)", name(&default)),
-                LookMode::Pick | LookMode::Sets => {
+                LookMode::Pick | LookMode::Sets | LookMode::Story => {
                     let set = set.clone().unwrap_or_default();
                     // The ring chosen for it in the Look column, if any (else the one that suits the song).
                     let ring = settings.pointer(&format!("/look/rings/{}", set.look)).and_then(serde_json::Value::as_str).map(str::to_string);
@@ -332,6 +334,7 @@ impl App {
                 quality: quality.clone(),
                 settings: settings.clone(),
                 drop_look: set.as_ref().and_then(|s| s.drop.clone()),
+                parts: set.as_ref().map(|s| s.parts.clone()).unwrap_or_default(),
                 colors,
             };
             match at {
@@ -485,6 +488,7 @@ impl App {
             } else if [Some(&item.look), item.drop_look.as_ref()]
                 .into_iter()
                 .flatten()
+                .chain(item.parts.values())
                 .any(|look| !matches!(look.as_str(), "random" | "default") && !info.visuals.iter().any(|v| &v.id == look))
             {
                 Some(format!("Its look ({}) is not in this version of WaveForm: add it again with another.", item.look_words))
@@ -548,7 +552,7 @@ impl App {
                     let (id, ring) = first.split_once(" + ring ").unwrap_or((first, "none"));
                     // "ocean -> voltage on drops"
                     let (id, drop) = id.split_once(" -> ").map_or((id, None), |(id, drop)| (id, drop.strip_suffix(" on drops")));
-                    let look = crate::model::SavedLook { main: id.to_string(), drop: drop.map(str::to_string), circle: Some(ring.to_string()) };
+                    let look = crate::model::SavedLook { main: id.to_string(), drop: drop.map(str::to_string), circle: Some(ring.to_string()), ..Default::default() };
                     let short = self.info.as_ref().map_or(id.to_string(), |i| look.words(i));
                     views::quiet(ui, short).on_hover_text(text);
                     let target = if current.frames > 0.0 { (current.frame / current.frames) as f32 } else { 0.0 };

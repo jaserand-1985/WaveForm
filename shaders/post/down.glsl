@@ -3,17 +3,33 @@
 // scene (A/B mixed, so a scene transition blooms correctly) and applies a soft threshold.
 uniform sampler2D u_a, u_b, u_r;   // u_r: ring layer, premultiplied (black in every pass but the first)
 uniform float u_mix;
+uniform float u_wipe, u_aspect;
+uniform vec3  u_hub;         // where a wipe starts or ends (p units), and how far the farthest corner is from there
 uniform vec2  u_vis_use;     // per scene: 1 = its alpha is disc visibility, 0 = ignore it (feedback state, later passes)
 uniform vec2  u_texel;       // 1 / source size
 uniform vec2  u_inv_dst;     // 1 / destination size
 uniform float u_threshold;   // < 0 : no threshold (every pass but the first)
 out vec4 o;
 
+// How much of the second scene shows at uv. A story's looks change with a wipe: the new one opens out of the cover
+// (u_wipe 1) or closes in on it from the edges (-1). The same in composite.glsl.
+float share(vec2 uv){
+    if (u_wipe == 0.0) return u_mix;
+    vec2 p = (uv - 0.5) * vec2(2.0 * u_aspect, 2.0) - u_hub.xy;
+    float a = atan(p.y, p.x);
+    float r = length(p) / u_hub.z * (1.0 + 0.05 * sin(3.0 * a + 1.0) + 0.035 * sin(7.0 * a - 2.0));   // 0 the cover, about 1 the farthest corner
+    float far = u_wipe > 0.0 ? u_mix : 1.0 - u_mix;
+    float edge = far * 1.5;                                  // past the corners at the end, soft edge and all
+    float inside = smoothstep(edge, edge - 0.38, r);
+    return u_wipe > 0.0 ? inside : 1.0 - inside;
+}
+
 vec3 S(vec2 uv){
     vec4 A = texture(u_a, uv), B = texture(u_b, uv);
-    float vis = clamp(mix(mix(1.0, A.a, u_vis_use.x), mix(1.0, B.a, u_vis_use.y), u_mix), 0.0, 1.0);
+    float k = share(uv);
+    float vis = clamp(mix(mix(1.0, A.a, u_vis_use.x), mix(1.0, B.a, u_vis_use.y), k), 0.0, 1.0);
     vec4 r = texture(u_r, uv) * vis;                  // the world may stand in front of the disc and ring
-    return mix(A.rgb, B.rgb, u_mix) * (1.0 - r.a) + r.rgb;
+    return mix(A.rgb, B.rgb, k) * (1.0 - r.a) + r.rgb;
 }
 
 void main(){

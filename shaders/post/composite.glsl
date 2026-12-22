@@ -10,6 +10,8 @@ uniform vec2  u_disc_light;  // per scene: the pixels under the badge carry gain
 uniform vec3  u_meter_left, u_meter_right; // sampled from the recoloured badge
 uniform vec2  u_res;
 uniform float u_mix;
+uniform float u_wipe, u_aspect;
+uniform vec3  u_hub;         // where a wipe starts or ends (p units), and how far the farthest corner is from there
 uniform float u_bloom_k, u_exposure, u_vignette, u_ca, u_grain, u_sat, u_contrast;
 uniform float u_vignette_k;                       // the song's own (cover.framing): the vignette's darkening to this power, 1 as the look has it
 uniform float u_fade;        // 0 = black .. 1
@@ -37,14 +39,28 @@ out vec4 o;
 uint  hashu(uint x){ x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16; return x; }
 float rnd(vec2 px, float k){ return float(hashu(uint(px.x) ^ hashu(uint(px.y) ^ hashu(uint(u_frame + k * 7919.0)))) >> 8) / 16777216.0; }
 
-float V(vec4 A, vec4 B){        // disc visibility: the world's alpha
-    return clamp(mix(mix(1.0, A.a, u_vis_use.x), mix(1.0, B.a, u_vis_use.y), u_mix), 0.0, 1.0);
+// How much of the second scene shows at uv. A story's looks change with a wipe: the new one opens out of the cover
+// (u_wipe 1) or closes in on it from the edges (-1). The same in down.glsl.
+float share(vec2 uv){
+    if (u_wipe == 0.0) return u_mix;
+    vec2 p = (uv - 0.5) * vec2(2.0 * u_aspect, 2.0) - u_hub.xy;
+    float a = atan(p.y, p.x);
+    float r = length(p) / u_hub.z * (1.0 + 0.05 * sin(3.0 * a + 1.0) + 0.035 * sin(7.0 * a - 2.0));   // 0 the cover, about 1 the farthest corner
+    float far = u_wipe > 0.0 ? u_mix : 1.0 - u_mix;
+    float edge = far * 1.5;                                  // past the corners at the end, soft edge and all
+    float inside = smoothstep(edge, edge - 0.38, r);
+    return u_wipe > 0.0 ? inside : 1.0 - inside;
+}
+
+float V(vec4 A, vec4 B, float k){        // disc visibility: the world's alpha
+    return clamp(mix(mix(1.0, A.a, u_vis_use.x), mix(1.0, B.a, u_vis_use.y), k), 0.0, 1.0);
 }
 
 vec3 S(vec2 uv){
     vec4 A = texture(u_a, uv), B = texture(u_b, uv);
-    vec4 r = texture(u_r, uv) * V(A, B);
-    return mix(A.rgb, B.rgb, u_mix) * (1.0 - r.a) + r.rgb;
+    float k = share(uv);
+    vec4 r = texture(u_r, uv) * V(A, B, k);
+    return mix(A.rgb, B.rgb, k) * (1.0 - r.a) + r.rgb;
 }
 
 vec3 tonemap(vec3 c){
@@ -181,15 +197,16 @@ void main(){
     // Nothing past the sprite's own edge: a disc drawn smaller (lyrics) reads its mipmaps, whose border is not clear.
     vec4 cv = texture(u_cover, 0.5 + vec2(0.5, -0.5) * q * u_cover_k) * step(max(abs(q.x), abs(q.y)) * u_cover_k, 1.0);
     vec4 A = texture(u_a, uv), B = texture(u_b, uv);
+    float k = share(uv);
     if (u_disc_light.x + u_disc_light.y > 0.0 && cv.a > 0.0){
         // Use only pixels completely behind the opaque part of the ring.
         float inset = smoothstep(2.5, 4.5, (1.0 - length(q)) * u_disc.z * u_res.y * 0.5);
         vec3 unit = vec3(1.0, 0.0, 0.0);
-        vec3 light = mix((A.rgb - unit) * u_disc_light.x, (B.rgb - unit) * u_disc_light.y, u_mix);
+        vec3 light = mix((A.rgb - unit) * u_disc_light.x, (B.rgb - unit) * u_disc_light.y, k);
         vec3 emission = u_meter_left * light.g + u_meter_right * light.b;
         cv.rgb = min(cv.rgb + inset * (cv.rgb * light.r + emission), vec3(cv.a));
     }
-    cv *= V(A, B) * u_fade;
+    cv *= V(A, B, k) * u_fade;
     vec3 hz = pow(tonemap(bloom * u_exposure), vec3(1.0 / 2.2)) * u_cover_haze;
     c = c * (1.0 - cv.a) + cv.rgb + hz * max(cv.a - cv.rgb, 0.0);          // screen blend of the haze, premultiplied
     vec4 ov = texture(u_overlay, fuv) * u_overlay_a * u_fade;               // premultiplied alpha

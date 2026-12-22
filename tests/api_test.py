@@ -87,6 +87,27 @@ with tempfile.TemporaryDirectory() as d:
     code, out, err = call("render", job)
     made = [Path(e["path"]).name for e in out if e.get("event") == "done"]
     assert code == 0 and made == ["Api Test (Default v3 2).mp4"], (made, err[-800:])   # and again: a number, never over one
+    # A story: a look for each part of the song, kept with the video, and pictured part by part. A part or a look that does
+    # not exist is refused, and so are parts without a look.
+    shutil.rmtree(d / "out")
+    parts = {"open": "clouds", "build": "nebula", "end": "clouds"}
+    code, out, err = call("render", {**job, "look": "ocean", "drop_look": "voltage", "parts": parts, "settings": {**job["settings"], "timing": {"drops": True}}})
+    told = next(e for e in out if e.get("event") == "look")
+    print("story: exit", code, told["text"], told["look"])
+    assert code == 0 and {p: r["look"] for p, r in told["look"]["parts"].items()} == parts and (d / "out" / "Api Test.mp4").is_file(), (out[-2:], err[-800:])
+    for wrong in ({"parts": {"chorus": "clouds"}}, {"parts": {"open": "no_such_look"}}, {"look": "random", "parts": parts}):
+        code, out, _ = call("render", {**job, "look": "ocean", **wrong})
+        assert code == 2 and out[0]["event"] == "error", (wrong, out)
+    items = [{"look": "ocean", "drop_look": "voltage", "parts": parts, "at": at, "out": str(d / "pic" / f"story_{at}.jpg")} for at in ("open", "verse", "drop", "last", "end")]
+    code, out, err = call("still", {"song": str(d / "songs" / "Api Test.wav"), "width": 320, "height": 180, "items": items})
+    assert code == 0 and all(o["path"] for o in out), (out, err[-800:])
+    # The opening is drawn with its own look, not the verses' (the cover in its middle is scaled once for the whole story).
+    items = [{"look": look, "at": "open", "out": str(d / "pic" / f"{look}_open.jpg")} for look in ("clouds", "ocean")]
+    call("still", {"song": str(d / "songs" / "Api Test.wav"), "width": 320, "height": 180, "items": items})
+    from PIL import Image
+    story, clouds, ocean = (np.asarray(Image.open(d / "pic" / f"{name}_open.jpg").convert("RGB"), float) for name in ("story", "clouds", "ocean"))
+    near, far = np.abs(story - clouds).mean(), np.abs(story - ocean).mean()
+    assert near < 1 and far > 5 * max(near, 0.2), ("a story's opening is not its look", near, far)
     code, out, err = call("still", {"song": str(d / "songs" / "Api Test.wav"), "look": "default_v2", "at": 21, "width": 480, "height": 270, "out": str(d / "pic" / "v2.png")})
     print("still: exit", code, out)
     assert code == 0 and Path(out[0]["path"]).stat().st_size > 5000, err[-800:]

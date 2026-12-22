@@ -21,6 +21,7 @@ use waveform_engine::{
     render::{Renderer, Shot},
     rings::Style,
     scenes,
+    story::Way,
 };
 
 #[derive(Deserialize)]
@@ -131,7 +132,7 @@ fn main() -> Result<(), String> {
         for ask in &case.frames {
             let t = show.at(ask.i).time;
             let overlay = case.card.as_ref().map_or(ask.overlay, |c| title_alpha(t, &c.mode) * (1. - draw.lyrics_presence(t)));
-            let shot = Shot { palette, seed: case.seed, mix: ask.mix, fade: ask.fade, overlay };
+            let shot = Shot { palette, seed: case.seed, mix: ask.mix, way: Way::Fade, fade: ask.fade, overlay };
             let rgb = draw.frame(&show, ask.i, &mut main, drop.as_mut(), ring.as_mut(), drop_ring.as_mut(), &shot)?;
             if ask.keep {
                 out.extend(rgb);

@@ -12,5 +12,12 @@
   {"name": "Inferno", "look": "cubes", "drop": "eclipse_ii", "colors": {"from": "inferno"}, "note": "A glowing city of blocks, then a sun on fire."},
   {"name": "Overload", "look": "emblem", "drop": "voltage", "note": "The logo in the middle, struck by lightning on every drop."},
   {"name": "From the Ashes", "look": "eclipse_ii", "drop": "phoenix", "colors": {"from": "ember"}, "note": "A dark sun, and on the drop a bird of fire breaks out of it."},
-  {"name": "Firebird", "look": "heartwood", "drop": "phoenix", "note": "A tree of light grows, and a firebird rises from it on the drop."}
+  {"name": "Firebird", "look": "heartwood", "drop": "phoenix", "note": "A tree of light grows, and a firebird rises from it on the drop."},
+  {"name": "Odyssey", "look": "saturn", "drop": "periapsis", "parts": {"open": "orbit", "build": "nebula", "break": "aurora_ii", "last": "magnetar", "end": "orbit"}, "note": "Sunrise over a planet, past Saturn, through a nebula and into a black hole."},
+  {"name": "Rebirth", "look": "heartwood", "drop": "eclipse_ii", "parts": {"open": "clouds", "last": "phoenix", "end": "clouds"}, "colors": {"from": "ember"}, "note": "A tree grows under a burning sky. On the last drop a phoenix rises."},
+  {"name": "Storm at Sea", "look": "aurora", "drop": "voltage", "parts": {"open": "ocean", "build": "clouds", "break": "ocean", "last": "periapsis", "end": "ocean"}, "note": "A calm sea, clouds coming in, lightning, and then the sky opens."},
+  {"name": "City of Sound", "look": "skyline", "drop": "gridrun", "parts": {"open": "bokeh", "build": "cubes", "break": "bokeh", "last": "voltage", "end": "skyline"}, "colors": {"from": "vapor"}, "note": "City lights, towers of sound, and out onto the neon road."},
+  {"name": "In Bloom", "look": "mandala", "drop": "mandala_ii", "parts": {"open": "heartwood", "build": "cymatics", "break": "heartwood", "last": "default_v4", "end": "heartwood"}, "note": "From a seed to a flower to wings of glass, with a tree that keeps growing between them."},
+  {"name": "Clockwork", "look": "cymatics", "drop": "astrolux", "parts": {"open": "blob", "last": "mandala_ii", "end": "blob"}, "colors": {"from": "gold"}, "note": "Golden glass, golden sound and golden machinery."},
+  {"name": "Center Stage", "look": "emblem", "drop": "default_v4", "parts": {"open": "default_v3", "build": "cymatics", "break": "default_v3", "last": "voltage", "end": "emblem"}, "note": "The logo in the middle all the way, with a bigger show around it on every drop."}
 ]

@@ -158,6 +158,7 @@ impl App {
         let default = self.default_look(info);
         match self.mode {
             LookMode::Sets => self.set_shown(info).map_or(default, |(set, _)| set.look),
+            LookMode::Story if self.story.is_known(info) => self.story.look_in(self.part).to_string(),
             LookMode::Pick if info.visuals.iter().any(|v| v.id == self.picked) => self.picked.clone(),
             LookMode::Fits => song.look.as_ref().map(|l| l.main.clone()).filter(|m| info.visuals.iter().any(|v| &v.id == m)).unwrap_or(default),
             _ => default,

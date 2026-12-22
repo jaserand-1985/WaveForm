@@ -292,6 +292,9 @@ impl StillItem {
                 item[key] = json!(value);
             }
         }
+        if self.set.is_story() {
+            item["parts"] = json!(self.set.parts);
+        }
         item
     }
 }

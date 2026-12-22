@@ -55,10 +55,11 @@ pub fn render(root: &Path, job: &Value) -> Result<i32, String> {
     let want = Want {
         drop: looks::resolve_drop(text("drop_look"), look.as_deref().unwrap_or_default(), &cfg, &man)?,
         appearance: cover::tuning(root, given("colors"))?,
+        parts: looks::resolve_parts(given("parts"), &cfg, &man)?,
         look,
     };
-    if want.look.is_none() && (want.drop.is_some() || want.appearance.is_some()) {
-        return Err("\"drop_look\" and \"colors\" go with a \"look\" that is asked for".into());
+    if want.look.is_none() && (want.drop.is_some() || want.appearance.is_some() || !want.parts.is_empty()) {
+        return Err("\"drop_look\", \"parts\" and \"colors\" go with a \"look\" that is asked for".into());
     }
     let redo = match given("redo").map(|r| r.as_str().unwrap_or("?")) {
         None | Some("") if want.look.is_some() => Redo::New,
@@ -240,6 +241,8 @@ fn tenths(x: f64) -> f64 {
 /// A look in words, for the app's log.
 fn describe(look: &Look) -> String {
     let drop = look.drop.as_ref().map(|d| format!(" -> {d} on drops")).unwrap_or_default();
+    let parts: Vec<_> = look.parts.iter().map(|(part, role)| format!("{} {}", part.word(), role.look)).collect();
+    let drop = if parts.is_empty() { drop } else { format!("{drop} ({})", parts.join(", ")) };
     let ring = look.circle.as_ref().map(|c| format!(" + ring {}", c.strip_prefix("circle_").unwrap_or(c))).unwrap_or_default();
     let colors = match look.palette.as_str() {
         "cover" => "colors from the cover".to_string(),
@@ -319,6 +322,8 @@ mod tests {
         assert_eq!(describe(&look), "ocean + ring bars | colors from the cover | seed 0.3700 | song energy 0.50, brightness 0.25");
         look = Look { drop: Some("clouds".into()), palette: "ember".into(), circle: None, mood: None, ..look };
         assert_eq!(describe(&look), "ocean -> clouds on drops | palette ember | seed 0.3700");
+        look.parts.insert(crate::story::Part::Open, crate::story::Role { look: "blob".into(), circle: "circle_none".into() });
+        assert_eq!(describe(&look), "ocean -> clouds on drops (open blob) | palette ember | seed 0.3700");
     }
 
     #[test]

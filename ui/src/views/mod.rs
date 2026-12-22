@@ -85,6 +85,37 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T,
     changed
 }
 
+/// A row of cells with two lines each, a name and what it holds, one of them chosen: a story's parts. The hint is the
+/// cell's tooltip, and a quiet cell has nothing of its own. True: a cell was clicked, the chosen one too.
+pub fn cells(ui: &mut Ui, chosen: &mut usize, cells: &[(&str, String, bool)], tips: &[String]) -> bool {
+    let (outer, row) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::hover());
+    ui.painter().rect(outer, R_CONTROL, theme::BG, Stroke::new(1.0, HAIRLINE), StrokeKind::Inside);
+    let wide = (outer.width() - 4.0) / cells.len() as f32;
+    let mut clicked = false;
+    for (i, (name, holds, own)) in cells.iter().enumerate() {
+        let rect = Rect::from_min_size(Pos2::new(outer.left() + 2.0 + wide * i as f32, outer.top() + 2.0), Vec2::new(wide, outer.height() - 4.0));
+        let response = ui.interact(rect, row.id.with(("cell", i)), Sense::click()).on_hover_text(&tips[i]);
+        let selected = *chosen == i;
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, format!("{name}: {holds}")));
+        let hot = ui.ctx().animate_bool_with_time(response.id, selected, theme::EASE);
+        let fill = if response.hovered() && !selected { HOVER.gamma_multiply(0.8) } else { RAISED.gamma_multiply(hot) };
+        ui.painter().rect_filled(rect, R_CONTROL - 1, fill);
+        if selected {
+            ui.painter().rect_stroke(rect, R_CONTROL - 1, Stroke::new(1.0, HAIRLINE_HOVER), StrokeKind::Inside);
+        }
+        let (bright, words) = (selected || response.hovered(), ui.painter().with_clip_rect(rect.shrink(3.0).intersect(ui.clip_rect())));
+        words.text(rect.center_top() + Vec2::new(0.0, 4.0), Align2::CENTER_TOP, *name, theme::small(), if bright { TEXT } else { QUIET });
+        let color = if *own { theme::CYAN } else { QUIET.gamma_multiply(0.7) };
+        words.text(rect.center_bottom() - Vec2::new(0.0, 4.0), Align2::CENTER_BOTTOM, holds, theme::small(), color);
+        focus_ring(ui, &response, R_CONTROL);
+        if response.clicked() {
+            *chosen = i;
+            clicked = true;
+        }
+    }
+    clicked
+}
+
 /// The one large accent button of a view (Render). A soft glow under it; quiet when disabled.
 pub fn primary_button(ui: &mut Ui, text: &str, enabled: bool, danger: bool) -> Response {
     accent_button_sized(ui, Vec2::new(ui.available_width(), 44.0), text, 16.0, enabled, danger)
@@ -212,8 +243,17 @@ pub fn tile(ui: &mut Ui, width: f32, pictures: &[Option<&Path>], name: &str, sel
             ui.painter().rect_filled(pic.expand(k as f32 * 2.5), R_PANEL + k * 2, VIOLET.gamma_multiply(0.07 * sel / k as f32));
         }
     }
-    picture(ui, pic, pictures.first().copied().flatten(), "", R_PANEL, dim, waiting);
-    if let Some(&second) = pictures.get(1) {
+    if pictures.len() == 4 {
+        // A storyboard: the pictures whole, two by two.
+        let size = (pic.size() - Vec2::splat(2.0)) / 2.0;
+        for (k, path) in pictures.iter().enumerate() {
+            let at = pic.min + Vec2::new((k % 2) as f32, (k / 2) as f32) * (size + Vec2::splat(2.0));
+            picture(ui, Rect::from_min_size(at, size), *path, "", 3, dim, waiting);
+        }
+    } else {
+        picture(ui, pic, pictures.first().copied().flatten(), "", R_PANEL, dim, waiting);
+    }
+    if let (Some(&second), 2) = (pictures.get(1), pictures.len()) {
         let half = Rect::from_min_max(Pos2::new(pic.center().x, pic.top()), pic.max);
         let mut right = ui.new_child(egui::UiBuilder::new().max_rect(pic));
         right.set_clip_rect(half.intersect(ui.clip_rect()));

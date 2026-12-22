@@ -35,6 +35,18 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Still Python: `tests\api_test.py` (it asks `WaveForm.exe` what the app asks), scripts in `tools\`, CI's `reference` job.
   `tools\drop_score.py` scores the Python drop finder only: before the Rust finder is changed it needs a Rust counterpart.
 
+## Song story: the look changes with the song (2026-12-22; not released)
+
+- The owner of this copy picked it from a list of ideas: "the look changes through the whole song (intro, verse, build, drop,
+  ending)". `engine/src/story.rs` finds the parts and says which look is on screen when (`docs/SCENES.md`, section 1a);
+  `Look.parts` keeps them in `looks.json`, the sidecar and the `look` event, only when there are any.
+- Videos of one or two looks come out as before: 25 frames (three sets, a pair and a look on its own) were the same to the bit.
+- The app: the Story mode (`ui/src/views/looks.rs`), seven ready-made stories (`ui/src/sets.json`). A story saved in the app is a
+  set with `parts`, in `Saved.sets`; the one being changed is `Saved.story`.
+- Seen part by part and through every change on a synthetic hard-hitting song: 2.5 flashes a second at most, none over 3.
+- The parts come from the drops and from how loud the song is, not from its words. Whether they fit a song is the owner's to
+  judge by ear: `look -- parts` prints them, and moving a drop in the app moves its build and break with it.
+
 ## Phoenix, a new look under Pick (2026-12-22; not released)
 
 - The owner of this copy asked for "a bird of fire whose wings beat with the kick. It burns down as the song builds, then is

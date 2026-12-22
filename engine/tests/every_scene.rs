@@ -39,16 +39,7 @@ fn every_look_and_ring_draws() {
     let cases = worlds.iter().map(|id| (id.to_string(), first(id))).chain(rings.iter().map(|ring| ("clouds".to_string(), ring.to_string())));
     let mut wrong = vec![];
     for (main, ring) in cases {
-        let look = Look {
-            main: main.clone(),
-            drop: None,
-            palette: "cover".into(),
-            seed: 0.37,
-            circle: Some(ring.clone()),
-            mood: None,
-            drop_circle: None,
-            appearance: None,
-        };
+        let look = Look { main: main.clone(), palette: "cover".into(), seed: 0.37, circle: Some(ring.clone()), ..Look::default() };
         let act = match stage.prepare(&cfg, &song, &look, None, 60) {
             Ok(act) => act,
             Err(e) => {
