@@ -13,6 +13,7 @@ pub mod encode;
 pub mod flash;
 pub mod font;
 pub mod gpu;
+pub mod growth;
 pub mod hits;
 #[cfg(windows)]
 mod http;

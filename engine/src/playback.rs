@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::analyze::{RATE, SR, mono};
 use crate::badge::Motion;
+use crate::growth::Growth;
 use crate::hits::ease;
 use crate::onsets::percentile;
 use crate::projection::{ExactEvent, Frames, Track, frame_at};
@@ -42,6 +43,7 @@ pub struct Playback<'a> {
     /// How smooth the song itself is. A scene may ask for smoother hits than this (`style.soft`).
     pub soft: f32,
     voltage: OnceCell<Arc<Vec<Discharge>>>,
+    growth: OnceCell<Growth>,
     clocks: Clocks,
 }
 
@@ -94,7 +96,7 @@ impl<'a> Playback<'a> {
         let frames = track.analysis.project(events, fps)?;
         let table = frames.hit_table(style);
         let badge = track.badge(&frames, events, &table.rows)?;
-        Ok(Self { track, frames, table, badge, style, soft: song.soft, voltage: OnceCell::new(), clocks: Clocks::default() })
+        Ok(Self { track, frames, table, badge, style, soft: song.soft, voltage: OnceCell::new(), growth: OnceCell::new(), clocks: Clocks::default() })
     }
 
     pub fn at(&self, i: usize) -> Moment {
@@ -145,6 +147,11 @@ impl<'a> Playback<'a> {
             let _ = self.voltage.set(self.track.voltage(&self.frames, &self.badge)?);
         }
         Ok(&self.voltage.get().expect("set above")[i])
+    }
+
+    /// Heartwood's memory of the whole song, worked out on first use.
+    pub fn growth(&self) -> &Growth {
+        self.growth.get_or_init(|| Growth::new(&self.track.analysis.music.spec))
     }
 
     /// `HISTORY` rows of `SPECTRUM` bytes, now first. Rows from before the song are silent.

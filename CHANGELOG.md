@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Look: Heartwood, under Pick. The song grows a tree of light out of its cover, which rests on dark water. Low notes run through the low boughs and high notes through the top of the crown, bass goes down into the roots, and the water's surface is the sound wave. Every blossom is a note that was played, opened at its moment and as large as it was loud, and it lights up when its pitch sounds again: each song grows its own tree. While a drop builds the blossoms close and the light runs home to the cover; when it lands the light climbs back through the tree and the petals fly. Quiet parts let petals fall and float. At the end the whole song goes by once more, blossom by blossom.
+
 ## 0.1.0.74
 
 - Astrolux: the crystal blades round the cover move more with the music. A blade sinks to a sliver while its part of the sound is silent, and each sound sends it further than before, as far in quiet parts as in drops.

@@ -21,6 +21,15 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
+## Heartwood, a new look under Pick (2026-12-21; not released)
+
+- The owner asked for a look of the engine's best, not made for one song. `heartwood.glsl`: a tree of light the song grows
+  out of its cover; what drives what stands at the top of the file. Role `"pick"` until the owner approves it.
+- It is the first look that remembers a whole song: `stviz/growth.py` and `engine/src/growth.rs` (`docs/SCENES.md`).
+- `preview qa` on a song with hard drops, a synthetic break at 174 BPM and a synthetic piano piece: flash 0.0, over 0,
+  dark 0, fog 0, jump 1.6 at most, drop/x 1.82 and 2.21. 74 ms a frame at 1440p with 4 samples on an RTX 2060 SUPER
+  (Nebula: 107).
+
 ## Astrolux's blades, the owner's floor and ceiling (2026-12-21; released in 0.1.0.74)
 
 - The owner, on High drafts of One More Day after 0.1.0.73: the floor they meant was while music plays ("make it

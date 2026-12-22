@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::cover::Middle;
 use crate::gpu::{Blend, Context, Format, Program, Target, Texture};
+use crate::growth;
 use crate::lyric_track::{Now, Track};
 use crate::playback::{CLOCKS, HISTORY, Moment, Pace, Playback, SPECTRUM, WAVE};
 use crate::sampling::Stream;
@@ -155,6 +156,8 @@ pub struct Renderer {
     samples: usize,
     spectrum: Texture,
     wave: Texture,
+    /// The whole song, for a scene that remembers it (`growth.rs`).
+    memory: Texture,
     noise: Texture,
     black: Texture,
     art: Option<Texture>,
@@ -217,6 +220,7 @@ impl Renderer {
             samples,
             spectrum: context.texture(SPECTRUM as u32, HISTORY as u32, Format::Grey, None)?,
             wave: context.texture(WAVE as u32, 1, Format::Pair, None)?,
+            memory: context.texture(growth::COLS as u32, growth::ROWS as u32, Format::Grey, None)?,
             noise: context.cube(64, &Stream::noise().bytes(4 * 64 * 64 * 64))?,
             black: context.texture(1, 1, Format::Rgba, Some(&[0; 4]))?,
             art: None,
@@ -248,7 +252,7 @@ impl Renderer {
         let (disc, _, fx) = scenes::disc_spec(&self.root, &meta)?;
         let program = self.context.scene(&self.root, &meta)?;
         let running = self.context.start(&program);
-        for (unit, name) in ["u_spec", "u_wave", "u_prev", "u_art", "u_noise", "u_ring"].into_iter().enumerate() {
+        for (unit, name) in ["u_spec", "u_wave", "u_prev", "u_art", "u_noise", "u_ring", "u_memory"].into_iter().enumerate() {
             running.set(name, unit as i32);
         }
         let ask = |key: &str| meta.get(key).filter(|v| !v.is_null()).cloned();
@@ -457,6 +461,12 @@ impl Renderer {
         }
         if scene.reads("u_discharge") {
             run.set("u_discharge", &show.discharge(now.index)?[..]);
+        }
+        if scene.reads("u_memory") || scene.reads("u_grown") {
+            let growth = show.growth();
+            gpu.bind(6, self.memory); // first: writing binds it to the unit in use
+            gpu.write(self.memory, growth::COLS as u32, growth::ROWS as u32, Format::Grey, &growth.rings);
+            run.set("u_grown", growth.at(now.index, show.frames.fps));
         }
         let clock = (scene.reads("u_clock") || scene.reads("u_clock_ago")).then(|| show.clock(now.index, scene.pace));
 

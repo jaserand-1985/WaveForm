@@ -1168,6 +1168,27 @@ def test_particles():
         eng.close()
 
 
+def test_growth():
+    """Heartwood's memory of a song (stviz/growth.py): the tree only grows, faster where it is loud, the same at every
+    frame rate, and a note stays where it was played."""
+    G = importlib.import_module("stviz.growth")
+    song = A.synth_song()
+    trees = {fps: G.Growth(A.analyze_pcm(song, fps)) for fps in (60, 30)}
+    f, t = A.analyze_pcm(song, 60), trees[60]
+    assert t.grown[0] == 0 and abs(t.grown[-1] - 1) < 1e-9 and (np.diff(t.grown) > 0).all(), "the tree shrank or stood still"
+    assert t.rings.shape == (G.ROWS, G.COLS) and t.rings.dtype == np.uint8 and t.rings.any()
+    assert (t.rings == trees[30].rings).all() and all(t.at(2 * i, 60) == trees[30].at(i, 30) for i in range(0, f.n // 2, 97))
+    level = f.spec.mean(1)
+    pace = np.gradient(t.grown)
+    assert pace[level > np.percentile(level, 80)].mean() > 1.5 * pace[level < np.percentile(level, 20)].mean(), "loud music grows it no faster"
+    i = int(level.argmax())
+    row = min(int(t.grown[i] * G.ROWS), G.ROWS - 1)
+    heard = f.spec[i].reshape(G.COLS, -1).mean(1) * 255
+    assert (t.rings[row] >= heard - 1).all(), "the loudest moment is not in its step"
+    src = (gl.SH / "scenes" / "heartwood.glsl").read_text(encoding="utf-8")
+    assert "uniform sampler2D u_memory" in src and "uniform float u_grown" in src
+
+
 def test_voltage():
     """Voltage's electricity is worked out a song ahead (stviz/voltage.py) and read by its shader: the two agree on the
     table, a strike is on its drum's frame at every frame rate, the sky answers the volume, the badge stays clean."""
@@ -1326,7 +1347,7 @@ def test_sync():
 def main():
     tests = [("1 analysis", A.selftest), ("2 scenes", test_scenes), ("2b badge motion", test_badge_motion), ("3 looks", test_looks),
              ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection), ("5c timing", test_timing), ("5c2 drop score", test_scorer), ("5c3 approval", test_approval), ("5c4 kick weights", test_kick_weights), ("5d beat", test_beats), ("5e returns", test_returns), ("5f lifts", test_lifts),
-             ("5b channel look", test_channel_look), ("5g a look's clock", test_clock), ("5h particles", test_particles), ("5j voltage", test_voltage), ("5i cover fit", test_cover_fit),
+             ("5b channel look", test_channel_look), ("5g a look's clock", test_clock), ("5h particles", test_particles), ("5j voltage", test_voltage), ("5k growth", test_growth), ("5i cover fit", test_cover_fit),
              ("6 pipeline", test_pipeline), ("6b GPU encoding", test_gpu_encoding),
              ("7 a/v sync", test_sync)]
     bad = 0

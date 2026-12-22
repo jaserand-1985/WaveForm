@@ -198,6 +198,18 @@ worked out a song ahead in `stviz/voltage.py` and handed over as `u_discharge`, 
 once a song for a scene that reads it. It works on the analysis' 60 Hz ticks, so every frame rate shows the same events and a
 seek needs no run-up. `voltage.ROWS` and the array's size in `common.glsl` must agree (`tests\acceptance.py` 5j).
 
+**Heartwood** (`heartwood.glsl`, **Look → Pick**) is a tree of light the song grows out of the cover: 1,857,592 points in six
+pools (wood, roots, blossoms, petals, the bud that is the song's clock, motes). It remembers the whole song, not the last
+seconds. `stviz/growth.py` (`engine/src/growth.rs` in the app) works out once a song how far the tree has grown at each tick,
+0 to 1, faster where the song is loud (`u_grown`), and how loud each of 32 bands was during each of 256 equal steps of that
+growth (`u_memory`, x the band, y the step). A blossom looks its own note up there. A scene that wants either declares
+`uniform sampler2D u_memory; uniform float u_grown;` itself; both engines then bind them (`tests\acceptance.py` 5k).
+
+- A strand's way through the crown comes from its number alone: each fork halves a cell of the crown, by height and then
+  round the trunk. So the twigs fill the crown evenly for every seed, and any point can be worked out without its neighbours.
+- A strand of points looks brighter where it runs toward the camera. `along` divides that out.
+- The whole song goes by again in its last seconds, before the picture fades.
+
 ## 2. Art direction (the rules that make it look expensive)
 
 1. **Dark stage, bright hero.** Background stays below ~0.05 linear; one clear subject carries
