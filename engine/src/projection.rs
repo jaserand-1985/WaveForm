@@ -189,13 +189,17 @@ impl Frames {
     /// flash, a soft drop fades to it, and between two drops less than 2 s apart it stays.
     pub fn whole_drops(&self) -> Vec<f32> {
         let fps = self.fps as f64;
+        let rise = |main: bool| if main { 0.05 } else { 0.5 };
         let mut mix = vec![0_f64; self.n];
         for (k, &(a, b, main)) in self.events.iter().enumerate() {
-            let end = self.events.get(k + 1).map_or(b, |next| if ((next.0 as f64) - b as f64) / fps < 2. { next.0.max(b) } else { b });
-            let rise = if main { 0.05 } else { 0.5 };
+            let end = match self.events.get(k + 1) {
+                // It stays until the next drop has come in all the way, so the first look never shows through.
+                Some(&(next, _, main)) if (next as f64 - b as f64) / fps < 2. => (next as f64 + rise(main) * fps).max(b as f64),
+                _ => b as f64,
+            };
             for (i, x) in mix.iter_mut().enumerate().skip(a) {
-                let come = hits::ease((i - a + 1) as f64 / fps / rise);
-                let go = hits::ease((i as f64 - end as f64) / fps / 1.2);
+                let come = hits::ease((i - a + 1) as f64 / fps / rise(main));
+                let go = hits::ease((i as f64 - end) / fps / 1.2);
                 *x = x.max(come.min(1. - go));
             }
         }
@@ -402,6 +406,22 @@ mod tests {
         assert!(build[300..].iter().all(|&v| v == 0.));
         assert_eq!((impact[300], impact[421]), (1., 1.));
         assert!((impact[315] - (-1_f32).exp()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_second_look_stays_between_close_drops() {
+        let track = Track::listen(vec![[0.; 2]; 48_000 * 60], false).unwrap();
+        for fps in [30, 60] {
+            let mut f = track.analysis.project(&[], fps).unwrap();
+            // A soft drop half a second after a main one, a main one a second after that, and one 3 s later.
+            f.events = [(10., 20., true), (20.5, 30., false), (31., 40., true), (43., 50., false)]
+                .map(|(a, b, main)| ((a * fps as f64) as usize, (b * fps as f64) as usize, main))
+                .to_vec();
+            let mix = f.whole_drops();
+            assert_eq!(mix[10 * fps - 1], 0.);
+            assert!(mix[10 * fps + fps / 10..=40 * fps].iter().all(|&x| x == 1.), "the first look shows through");
+            assert_eq!((mix[42 * fps], mix[44 * fps], mix[52 * fps]), (0., 1., 0.));
+        }
     }
 
     #[test]

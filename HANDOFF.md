@@ -54,8 +54,9 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   uses them yet.
 - Leviathan and Volcano read the seconds since the drop from the engine (`u_drop_age`, `docs/SCENES.md`). Worked out from `u_impact`
   they ran backwards for 0.2 s on a soft drop beside a second look with a `soft_rise`.
-- Seen and left as it is: where a soft drop begins less than 2 s after another drop, `Frames::whole_drops` lets the first look through
-  by up to a fifth for half a second, with every pair (the last drop fades out from where the soft one starts to fade in).
+- Fixed for every pair (the owner of this copy: "Fix it"): where a soft drop began less than 2 s after another drop, the first look
+  showed through by up to a fifth for half a second. `Frames::whole_drops` now keeps the second look until the next drop is all the
+  way in. Stories never had this: they take close drops as one.
 
 ## Song story: the look changes with the song (2026-12-22; not released)
 
