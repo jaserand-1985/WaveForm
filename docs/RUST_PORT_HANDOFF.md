@@ -1,9 +1,8 @@
 # Rust Engine Port Handoff (2026-12-21)
 
-**Phases 1 to 3 are implemented: the Rust CLI analyzes songs, draws every look and makes finished videos.** It answers
-every command of `stviz/api.py` except `lyrics` and `speech`, which are Phase 4. Stills, the app's picture lane and videos match
-Python's on synthetic songs. The historical 37-song benchmark remains unverified, and no real song has been rendered with it.
-The desktop app still calls Python.
+**Phases 1 to 4 are implemented: the Rust CLI answers every command of `stviz/api.py`.** It analyzes songs, draws every look, makes
+finished videos and times lyrics by listening, and matches Python on synthetic songs. The historical 37-song benchmark remains
+unverified, and no real song has been rendered or listened to with it. The desktop app still calls Python: Phase 5 is next.
 
 ## Start here on the fork
 
@@ -20,7 +19,7 @@ code from that branch. The last merge brought in v0.1.0.74.
 The [earlier plan](RUST_PORT_PLAN.md) describes a separate worktree, multiple crates, an eight-phase
 schedule and a CTranslate2 speech helper. This handoff uses the later five-phase proposal and the
 single crate actually on disk. The owner selected **whisper.cpp without Python** for lyric timing.
-Use the earlier plan's parity criteria alongside this roadmap. No speech backend has been ported yet.
+Use the earlier plan's parity criteria alongside this roadmap.
 The [desktop request flow](AUTHENTICATION.md) still goes through Python.
 
 ### Phase 2 checkpoint
@@ -286,14 +285,63 @@ Each candidate is now scored once, as in Python.
 
 Known differences from Python, on purpose or left for later:
 
-- Lyrics without times are not timed when a song is rendered (Phase 4). The log says so. Timed lyrics in a song's tags are used.
 - Python keeps the analysis of a song on disk, so it opens a song it has seen faster. Rust listens again in each new process.
 - A title that is not found gets no "Did you mean". `Ctrl+C` in a terminal ends the process without a last event.
 - `still` also finds songs added from outside the folder by title. An extension other than `.jpg` or `.jpeg` makes a PNG.
 - A song ffmpeg cannot read gets the same sentence in `still` as in `render`. `_errors.log` has the message, not a traceback.
 - Not compared: AMD and Intel cards and encoders, real songs, 1440p and 4K videos.
 
-**Next:** Phase 4, `lyrics` and `speech`.
+### Phase 4: `lyrics` and `speech`
+
+- [`whisper.rs`](../engine/src/whisper.rs) runs whisper.cpp's released Windows library (build b5907, version 1.9.6), loaded while the
+  engine runs. So the engine needs no C++ to build, and nothing is added to the installer. The structures it passes are laid out
+  for that release only: loading checks known defaults and refuses another one. A new release means checking them again.
+- [`speech.rs`](../engine/src/speech.rs) downloads the library (9 MB) and the 8-bit large-v3-turbo model (874 MB) to
+  `%LOCALAPPDATA%\WaveForm\speech`, on request only. The addresses are pinned, and each file is checked against its SHA-256 before use.
+  [`http.rs`](../engine/src/http.rs) uses Windows' own WinHTTP.
+- [`listen.rs`](../engine/src/listen.rs) is what faster-whisper does around the model: the spectrogram, text to tokens and back, words cut
+  from a window's tokens, where to listen next and the song's language. whisper.cpp gets one 30-second window at a time.
+  A written line is placed by making the model write exactly that line and reading when its attention moves on from each word.
+- [`timing.rs`](../engine/src/timing.rs) ports the matching, the times of words not heard, the doubts, timing by hand and `prepare`, which
+  times a song's lyrics just before its video is made. [`difflib.rs`](../engine/src/difflib.rs) compares texts as Python's module does.
+- [`lyric_sheet.rs`](../engine/src/lyric_sheet.rs) answers `lyrics`: every change the app's Lyrics sheet makes.
+
+[Timing parity](../engine/tests/parity_timing.py) compares both engines:
+
+| Part | Result |
+| --- | --- |
+| `words` | 10,585 cases, nearly all random, of matching, filling, doubts, whole timings, timing by hand (107 refused) and corrected words. All equal. |
+| `commands` | 59 `lyrics` requests one after the other: the answers and every file they leave are equal, 12 refused by both. `speech` answers alike. |
+| `renders` | What is done before a render in 192 cases of settings, songs, timings already there and the model here or not. All equal. |
+| `windows` | faster-whisper's own steps: spectrograms within 0.00004, 9,128 tokens equal, 23,025 words cut alike from 2,874 windows. |
+| `listening` | A minute of Windows' voices over a beat, timed by both through `lyrics`. Same words heard, same lines in doubt. 83 % of the times within 20 ms, 94 % within 60 ms, none over 320 ms apart. |
+
+The last two parts need both engines' models: `--models` takes the folder that holds `WaveForm\speech`.
+33 deliberate mistakes, such as a window of 29 s instead of 30 or a usual word of up to 0.72 s instead of 0.7, all made it fail.
+`tests/api_test.py` pointed at the Rust engine now passes to its end. A real download took both files into a folder with an accented
+name, and two songs timed in one process from there came out the same.
+
+**Word times are not all the same as Python's.** The plan asked for 99 % within 20 ms. Written lines placed in the sound reach
+that (99.3 % of 136 times, all within 40 ms). Words heard in one pass do not (96 % of the starts on an 84-second recording). The
+largest gaps are at words after a pause, where the model's attention is on nothing. whisper.cpp leaves one token (`<|transcribe|>`)
+out of the prompt it reads word times from. Python's own model without it moves 7.5 % of its starts by more than 20 ms, so this is
+what a small change does. Against the moments the voices really start each word, the two are about as good: 116 ms off on average
+in both on that recording, and 66 ms (Python) and 75 ms (Rust) inside the lines of the script's own. The script checks this too.
+
+**It is slower than Python**: about 14 s for each 30-second window or placed line on that computer, against 7 s. Nearly all of
+it is the model's encoder. A shorter encoder window takes 3 to 5 s, but only 90 to 97 % of the times then stay within 20 ms, so it is not used.
+whisper.cpp also publishes a build with OpenBLAS (`whisper-blas-bin-x64.zip`, 22 MB), which was not tried.
+
+Known differences from Python, on purpose or left for later:
+
+- The two engines keep different files in the same folder. A PC that has Python's model (1.7 GB) downloads the new one and keeps the old.
+- The library needs Microsoft's Visual C++ runtime with OpenMP (`MSVCP140`, `VCRUNTIME140`, `VCRUNTIME140_1`, `VCOMP140`). A PC without it
+  gets a message that says so. The installer should bring it (Phase 5).
+- `README.md` and `THIRD-PARTY-NOTICES.md` still describe Python's downloads. They change with the app (Phase 5).
+- Python's own wording when a request is malformed (`"timing": 3`) is not copied. Both refuse it.
+- Not compared: real songs, singing, languages other than English in the listening itself, processors other than an AMD Ryzen 5 5600G.
+
+**Next:** Phase 5, the desktop app.
 
 ### Remaining Phase 2 work
 
@@ -366,7 +414,7 @@ desktop app. The UI, Python reference engine, shaders, installer and release wor
 ### Recovered files
 
 - `.gitignore` — added `/engine/target/`.
-- `engine/Cargo.toml` — standalone crate (`edition = "2024"`, `publish = false`, static CRT release profile matching `ui/Cargo.toml`, deps: `image`, `jpeg-encoder`, `libm`, `rand`, `rayon`, `regex`, `serde`, `serde_json` with `preserve_order`, `sha1`, `toml`, `windows-sys` `0.101`).
+- `engine/Cargo.toml` — standalone crate (`edition = "2024"`, `publish = false`, static CRT release profile matching `ui/Cargo.toml`, deps: `image`, `jpeg-encoder`, `libm`, `rand`, `rayon`, `regex`, `serde`, `serde_json` with `preserve_order` and `float_roundtrip`, `flate2`, `sha1`, `sha2`, `toml`, `windows-sys` `0.101`).
 - `engine/rust-toolchain.toml` — pinned to `1.96.0`, `x86_64-pc-windows-msvc` (copied from `ui/`).
 - `engine/.cargo/config.toml` — `rustflags = ["-C", "target-feature=+crt-static"]` (copied from `ui/`).
 - `engine/rustfmt.toml` — matches `ui/rustfmt.toml`.
@@ -380,7 +428,7 @@ desktop app. The UI, Python reference engine, shaders, installer and release wor
 - `engine/src/lyrics.rs` — port of non-GL `stviz/lyrics.py` + metadata helpers from `stviz/timing.py` (`decode_text_any` with CP1252 high-byte table, `parse_lrc`, `editor_lines`, `checks_of`, `outs_of`, `written_lines`, `tag_text`, `written`, `is_lrc`, `is_auto`, `is_hand`, `rules_of`, `style_for`, `skip_parens`, `wanted`).
 - `engine/src/api.rs` — JSON-lines API handlers for:
   - Implemented: `info`, `settings`, `covers`, `audio`, `colors`, `encoders`, `checks`.
-  - Phase 2 adds `drops` and `timeline`. Phase 3 adds `still`, `stills` and `render`. Deferred commands are `lyrics` and `speech`.
+  - Phase 2 adds `drops` and `timeline`. Phase 3 adds `still`, `stills` and `render`. Phase 4 adds `lyrics` and `speech`: every command is there.
 - `engine/tests/parity_phase1.py` compares six commands with Python and runs the Rust-only `checks` command. Python exposes `api.checks()` as a function. Fixtures use temporary project copies, a synthetic WAV and an MP4 with a letterboxed first frame.
 - Upstream already included the identical `shaders/scenes/astrolux.glsl` in v0.1.0.71. The local file and its modification time were preserved.
 
@@ -416,6 +464,7 @@ Pop-Location
 .\.venv\Scripts\python.exe engine\tests\parity_shaders.py
 .\.venv\Scripts\python.exe engine\tests\parity_frames.py
 .\.venv\Scripts\python.exe engine\tests\parity_video.py
+.\.venv\Scripts\python.exe engine\tests\parity_timing.py
 .\.venv\Scripts\python.exe -m stviz.analyze --selftest
 .\.venv\Scripts\python.exe tests\acceptance.py
 .\.venv\Scripts\python.exe tests\api_test.py
@@ -433,7 +482,8 @@ with `EFFECTS PARITY PASSED`. The text test uses the `text` example and the font
 OpenGL 3.3, as do the ignored Rust tests (one also needs ffmpeg), and finishes with `SHADER PARITY PASSED`. The frame test uses
 the `frames` example and the graphics card, and finishes with `FRAME PARITY PASSED`. Add `--only voltage`
 for the cases with that in their name, and `--keep <folder>` to save pairs to look at. The video test uses the engine's binary, the `flash`
-example, ffmpeg and the graphics card, and finishes with `VIDEO PARITY PASSED`. `--only lane` runs one part, `--keep` works as above. The examples are test drivers outside the desktop API.
+example, ffmpeg and the graphics card, and finishes with `VIDEO PARITY PASSED`. `--only lane` runs one part, `--keep` works as above.
+The timing test uses the engine's binary, the `timing` example, ffmpeg and, for listening, the voices that come with Windows. It finishes with `TIMING PARITY PASSED`. The examples are test drivers outside the desktop API.
 
 ## Phase-by-Phase Roadmap
 
@@ -453,9 +503,9 @@ example, ffmpeg and the graphics card, and finishes with `VIDEO PARITY PASSED`. 
    - Crates: `glow` (already used by `ui/`) + headless WGL OpenGL 3.3 Core context (including `WF_PARTICLES` point pass, bloom pyramid, composite); `skrifa` for fonts.
    - Done. `preview strip`, `preview qa` and the other tools of `stviz/preview.py` stay in Python: the app does not use them.
    - Still to verify: real songs, when the owner asks for renders, and other graphics cards.
-4. **Phase 4 — Lyric Auto-Timing (`lyrics`, `speech`)**
-   - Port `stviz/timing.py` replacing `faster-whisper` / `ctranslate2` with **`whisper.cpp`** (`whisper-rs` or on-demand `whisper-cli.exe` + GGML `large-v3-turbo` model downloaded on demand to `%LOCALAPPDATA%\WaveForm\speech`, SHA-256 verified before use).
-   - Port `match()`, `fill()`, `doubts()`, `hand_lrc()`, `carry_times()`, `prepare()`, and `stviz/timing.py`'s self-check.
+4. **Phase 4 — Lyric Auto-Timing (`lyrics`, `speech`; matches Python on a spoken recording)**
+   - Done: all of `stviz/timing.py`, with **whisper.cpp** in place of `faster-whisper` / `ctranslate2`.
+   - Still to verify: real songs. The owner judges word times by ear.
 5. **Phase 5 — Integration & Packaging**
    - Wire `engine` into `ui/` (Cargo workspace or path dependency): call fast read/edit commands directly in-process, and keep **process isolation** for `render` (and optionally `stills`) via `WaveForm.exe --worker render` inside the existing Windows Job Object so Stop cleanly kills `ffmpeg` and GPU driver crashes stay isolated.
    - Remove embedded Python and Python wheels from `build.ps1` and `installer/WaveForm.iss` (bundle only `WaveForm.exe`, `shaders/`, `assets/`, `ffmpeg.exe`, `ffprobe.exe`).

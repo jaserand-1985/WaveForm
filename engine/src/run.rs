@@ -16,9 +16,9 @@ use crate::api::{self, MB_PER_S, say};
 use crate::config;
 use crate::encode;
 use crate::looks::{self, Look};
-use crate::lyrics;
 use crate::scenes;
 use crate::stage::Song;
+use crate::timing;
 use crate::video::{Film, Made};
 
 /// What happens to a song that has a video already.
@@ -168,7 +168,8 @@ impl Batch<'_> {
             "drops": song.drops(), "rings": song.rings(), "seconds": duration,
             "look": { "main": look.main, "drop": look.drop, "circle": look.circle, "palette": look.palette, "seed": look.seed, "mood": look.mood },
         }));
-        if let Some(note) = self.lyrics(&song) {
+        let mut listening = |x: f64| say(&json!({ "event": "lyrics", "index": index, "title": title, "frac": timing::rounded(x, 3) }));
+        if let Some(note) = timing::prepare(root, path, &self.cfg, duration, &mut listening) {
             eprintln!("{title}: {note}");
         }
 
@@ -202,23 +203,6 @@ impl Batch<'_> {
         looks::choose(root, of, &self.cfg, &self.man, state, rng, self.want.as_deref())
     }
 
-    /// Lyrics that show but have no times yet: ones that came timed in the song's tags are taken as they are. Returns
-    /// what was done, or why the video has none.
-    fn lyrics(&self, song: &Song) -> Option<String> {
-        let file = lyrics::path_for(self.root, &song.title);
-        if !lyrics::wanted(&self.cfg, &song.title) || file.is_file() {
-            return None;
-        }
-        let (Some(text), _) = lyrics::written(self.root, &song.path) else { return None };
-        if !lyrics::is_lrc(&text) {
-            return Some("lyrics not timed: this engine cannot time them by listening yet".into());
-        }
-        Some(match config::write_atomic(&file, text.as_bytes()) {
-            Ok(()) => "timed lyrics from the song's tags".into(),
-            Err(e) => format!("lyrics not timed: {e}"),
-        })
-    }
-
     fn log(&self, song: &Path, message: &str) {
         let file = self.out_dir.join("_errors.log");
         let name = song.file_name().unwrap_or_default().to_string_lossy();
@@ -229,7 +213,8 @@ impl Batch<'_> {
     }
 }
 
-fn clear(file: &Path) -> Result<(), String> {
+/// Removes a file that may not be there.
+pub(crate) fn clear(file: &Path) -> Result<(), String> {
     match fs::remove_file(file) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", file.display())),
         _ => Ok(()),

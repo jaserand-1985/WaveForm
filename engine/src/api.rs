@@ -14,10 +14,12 @@ use crate::cover;
 use crate::encode;
 use crate::gpu;
 use crate::looks;
+use crate::lyric_sheet;
 use crate::lyrics;
 use crate::pillow;
 use crate::run;
 use crate::scenes;
+use crate::speech;
 use crate::still;
 
 pub const API: i64 = 1;
@@ -245,7 +247,7 @@ fn utc_stamp_compact() -> String {
 }
 
 /// Read `user.json`, backing up a damaged file (`api._user`).
-fn read_user(root: &Path) -> Result<Map<String, Value>, String> {
+pub(crate) fn read_user(root: &Path) -> Result<Map<String, Value>, String> {
     let path = root.join("user.json");
     let text = match fs::read_to_string(&path) {
         Ok(t) => t,
@@ -272,7 +274,7 @@ fn read_user(root: &Path) -> Result<Map<String, Value>, String> {
     }
 }
 
-fn write_user(root: &Path, data: &Map<String, Value>) -> Result<(), String> {
+pub(crate) fn write_user(root: &Path, data: &Map<String, Value>) -> Result<(), String> {
     let text = looks::format_indented(&Value::Object(data.clone()), 1)?;
     config::write_atomic(&root.join("user.json"), text.as_bytes()).map_err(|e| e.to_string())
 }
@@ -790,7 +792,7 @@ pub fn cmd_covers(root: &Path, req: &Value) -> Result<i32, String> {
     Ok(0)
 }
 
-fn find_song_path(root: &Path, title: &str) -> Result<PathBuf, String> {
+pub(crate) fn find_song_path(root: &Path, title: &str) -> Result<PathBuf, String> {
     let cfg = config::load(None, root, true)?;
     let (_, _, songs, _) = config::world(root, &cfg);
     let target = title.to_lowercase();
@@ -991,7 +993,8 @@ pub fn dispatch(root: &Path, cmd: &str, req: &Value) -> i32 {
         "still" => still::still(root, req),
         "stills" => return still::stills(root),
         "render" => run::render(root, req),
-        "lyrics" | "speech" => Err(format!("command '{cmd}' is not yet ported to Rust")),
+        "lyrics" => lyric_sheet::command(root, req),
+        "speech" => speech::command(req),
         _ => {
             Err("say what to do: info, render, still, stills, covers, settings, timeline, drops, audio, lyrics, speech, colors, encoders or checks".to_string())
         }
