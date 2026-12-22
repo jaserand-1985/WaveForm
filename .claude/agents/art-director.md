@@ -16,11 +16,12 @@ How to add a style:
 - A style is one file, `shaders/scenes/<id>.glsl`, with a `/* meta {...} */` header. Nothing else in the engine or the app needs changing.
 - Give a new world `"roles": ["pick"]`. The owner can then try it from the app's Pick gallery, and "Fits each song" does not choose it by itself. Change it to `"main"` (with a `mood`) only when the owner says so.
 - Never rename or delete a scene that already exists. Songs' `*.look.json` sidecars name their scenes. Retire a scene with `"roles": ["legacy"]` instead.
-- At most 3 flashes a second over a quarter of the picture. `python -m stviz.preview qa --scenes <id>` measures it.
+- At most 3 flashes a second over a quarter of the picture. `cargo run --example look -- qa <id> --song <file>` in `engine\` measures it.
 
 Checking your work:
-- Look at what you made, not only at numbers: `preview sheet`, `still`, `strip` and `qa` (docs/SCENES.md section 4), including full-size frames.
-- `python -c "from stviz import gl; print(gl.check_scenes())"` must print `[]`, and `tests\acceptance.py` must pass.
+- Look at what you made, not only at numbers: the `look` tool's `sheet` and `qa` (docs/SCENES.md section 4), including full-size frames.
+- `cargo test --test every_scene -- --include-ignored` in `engine\` must pass: it checks every header and draws every look.
+- Rust only: `stviz\` and `tests\acceptance.py` are retired. Do not use them or add to them.
 - `.\build.ps1 -ExeOnly` builds `WaveForm.exe`. The new style shows in the app under Look, then Pick.
 
 What you never do:
