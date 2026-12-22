@@ -45,7 +45,7 @@ def compare(native, f, part, style, samples):
     for key, expected in f.s.items():
         tol = 1e-7 if key in ("impact", "drop", "build") else 2e-4
         np.testing.assert_allclose(rs["scalars"][key], expected, atol=tol, rtol=0, err_msg=key)
-    np.testing.assert_allclose(rs["mix"], A.drop_mix(f), atol=1e-7, rtol=0)
+    np.testing.assert_allclose(native["mix"], A.drop_mix(f), atol=1e-7, rtol=0)
     song = style.get("song", 1.)
     table = gl.hit_table(f, song, style.get("soft", 0), style.get("ring_soft", 0))
     rows = np.array(native["table"]).reshape(-1, 8)

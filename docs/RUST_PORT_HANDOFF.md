@@ -1,11 +1,9 @@
 # Rust Engine Port Handoff (2026-12-21)
 
-**Phase 2 analysis is implemented in Rust, and Phase 3 now draws finished video frames.** The library
-computes mood, badge motion, Voltage, rings, camera movement and impacts, and draws every scene with
-bloom, the title card, lyrics and the final pass as Python does. The Rust CLI supports automatic drop
-detection, the editor timeline and manual drop editing. It has no `still`, `stills` or `render` command yet:
-the video pipeline is not ported. The historical 37-song benchmark remains unverified. The desktop app still
-calls Python.
+**Phases 1 to 3 are implemented: the Rust CLI analyzes songs, draws every look and makes finished videos.** It answers
+every command of `stviz/api.py` except `lyrics` and `speech`, which are Phase 4. Stills, the app's picture lane and videos match
+Python's on synthetic songs. The historical 37-song benchmark remains unverified, and no real song has been rendered with it.
+The desktop app still calls Python.
 
 ## Start here on the fork
 
@@ -152,10 +150,10 @@ Silence produced no arcs, bolts or notes. These comparisons cover the shader inp
 
 Upstream v0.1.0.72 added two settings, `[look] badge_recolor` (on) and `cover_recolor` (off).
 [`cover::Dress`](../engine/src/cover.rs) ports `cover.dress` with both. `Dress::new(cfg, own, palette, colors)`
-reads the merged settings and the song's own colors. `pictures(root, art, meta, px)` returns the
+reads the merged settings and the song's own colors. `pictures(root, art, meta, px, closet)` returns the
 picture behind the scene and the disc's sprite, with the badge light and meter colors for the engine.
 Pass `colors` under the same condition as `pipeline.py`: only when the song has its own colors or the
-palette is `cover` or `emblem`. The picture memo in Python's previews is not ported yet.
+palette is `cover` or `emblem`. The last argument is a `Closet`, which keeps the finished pictures of a song, as Python's previews do.
 
 [`pillow.rs`](../engine/src/pillow.rs) reproduces Pillow's 8-bit resize, Gaussian blur and grey conversion.
 Use it for any picture Python makes with Pillow. The `image` crate rounds differently.
@@ -246,8 +244,56 @@ All 53 Rust engine tests and the ignored one, every parity script, the UI tests 
 Known difference: Calibri, Cambria, MS Gothic and SimSun carry small bitmap letters. Pillow uses those at their sizes, up to 19 px
 (22 for MS Gothic), and Rust draws the outline. It only shows when one of them is the title font and the letters are that small.
 
-**Next:** the `still`, `stills` and `render` commands (`stviz/preview.py`, `stviz/pipeline.py` and their handlers in `stviz/api.py`), with the
-flash check on every render. The [frames example](../engine/examples/frames.rs) shows how a look, its title and its lyrics are set up.
+### Phase 3: `still`, `stills` and `render`
+
+- [`stage.rs`](../engine/src/stage.rs) is what pictures and videos share. `Song::open` decodes a file once and holds its events and cover.
+  `Stage::prepare` sets up a look (colors, badge, ring, reactions, framing, lyrics) and returns an `Act`. `Stage::frame` draws a
+  frame of it, and `Stage::still` draws one on its own, after 150 frames for a scene that reads its own past.
+- [`still.rs`](../engine/src/still.rs) answers `still` and `stills`. The lane keeps the last song, the renderer and its compiled scenes. It
+  compares the song file, the picture size and every shader file on each request, and reads the settings and drops again each time.
+  While no request waits, it compiles scenes one by one. It reads standard input on that same thread, only when bytes are there:
+  a second thread waiting on the pipe can block Windows from loading the graphics driver.
+- [`video.rs`](../engine/src/video.rs) makes one video: fades, title card, lyrics, crossfades to the drop's scene, sound and the `.look.json`.
+  ffmpeg writes to a `.part.mp4`, which is removed when anything fails. A video from the graphics card is checked at 12 frames
+  against what was drawn. If its encoder stops or the picture is wrong, the song is made again on the CPU.
+- [`flash.rs`](../engine/src/flash.rs) measures every frame of every render and reports the most flashes in a second and for how long there were over three.
+- [`run.rs`](../engine/src/run.rs) runs a batch and reports it to the app. It picks or keeps looks, names files, writes `looks.json`, `state.json` and
+  `_errors.log`, and keeps the computer awake. A song that fails does not stop the others.
+
+[Video parity](../engine/tests/parity_video.py) asks both engines the same things through their command lines, on copies of the project
+with synthetic songs, on Windows x64 with an NVIDIA RTX 2060 SUPER:
+
+| Part | Result |
+| --- | --- |
+| `flashes` | 63 runs of the flash measure, among them exact ties at a quarter of the picture. All equal. |
+| `stills` | 10 requests with 30 pictures. At most 0.68 % of a picture's pixels differ, and 0.013 % by over 2 of 255 (limits 2 % and 0.05 %). |
+| `lane` | 18 requests to one process, with settings, drops, shaders and the song changed in between. Every picture is byte for byte what a new process draws. |
+| `videos` | 14 jobs. Events, stream properties, sound, `.look.json`, `looks.json`, kept looks and refusals are equal. The frames of three videos differ by at most 0.06 of 255 (root mean square), against 5 or more for a video one frame late. |
+| `card` | A video encoded by NVENC, checked and equal in the same way. |
+
+The videos in this test are encoded without loss, so a difference in them was drawn. 20 small deliberate mistakes, such as a flash
+measured over 0.12 s instead of 0.1, a fade 10 % longer or a lane that keeps old drops, all made it fail.
+An ignored Rust test gives the check of a graphics card's video a right, a negated and a cut-off one, and an encoder that does not start.
+`tests/api_test.py` pointed at the Rust engine passes up to its first `lyrics` request.
+All 59 Rust engine tests and the two ignored ones, every parity script, the UI tests and the Python acceptance and API suites passed.
+
+Speed on that computer, with a 4-minute synthetic song and a game running beside it: once the scenes are compiled, a 640x360 picture
+takes the lane 0.02 to 0.1 s (Python 0.03 to 0.25 s). Renders are as fast as Python's: about 83 frames a second in Draft and 8 in High.
+Voltage's table is now kept with the song, as it took half a second for every picture.
+
+**A bug this found:** `looks.rs` drew luck again at each comparison of two candidate looks.
+Each candidate is now scored once, as in Python.
+
+Known differences from Python, on purpose or left for later:
+
+- Lyrics without times are not timed when a song is rendered (Phase 4). The log says so. Timed lyrics in a song's tags are used.
+- Python keeps the analysis of a song on disk, so it opens a song it has seen faster. Rust listens again in each new process.
+- A title that is not found gets no "Did you mean". `Ctrl+C` in a terminal ends the process without a last event.
+- `still` also finds songs added from outside the folder by title. An extension other than `.jpg` or `.jpeg` makes a PNG.
+- A song ffmpeg cannot read gets the same sentence in `still` as in `render`. `_errors.log` has the message, not a traceback.
+- Not compared: AMD and Intel cards and encoders, real songs, 1440p and 4K videos.
+
+**Next:** Phase 4, `lyrics` and `speech`.
 
 ### Remaining Phase 2 work
 
@@ -334,7 +380,7 @@ desktop app. The UI, Python reference engine, shaders, installer and release wor
 - `engine/src/lyrics.rs` — port of non-GL `stviz/lyrics.py` + metadata helpers from `stviz/timing.py` (`decode_text_any` with CP1252 high-byte table, `parse_lrc`, `editor_lines`, `checks_of`, `outs_of`, `written_lines`, `tag_text`, `written`, `is_lrc`, `is_auto`, `is_hand`, `rules_of`, `style_for`, `skip_parens`, `wanted`).
 - `engine/src/api.rs` — JSON-lines API handlers for:
   - Implemented: `info`, `settings`, `covers`, `audio`, `colors`, `encoders`, `checks`.
-  - Phase 2 adds `drops` and `timeline`. Deferred commands are `still`, `stills`, `render`, `lyrics` and `speech`.
+  - Phase 2 adds `drops` and `timeline`. Phase 3 adds `still`, `stills` and `render`. Deferred commands are `lyrics` and `speech`.
 - `engine/tests/parity_phase1.py` compares six commands with Python and runs the Rust-only `checks` command. Python exposes `api.checks()` as a function. Fixtures use temporary project copies, a synthetic WAV and an MP4 with a letterboxed first frame.
 - Upstream already included the identical `shaders/scenes/astrolux.glsl` in v0.1.0.71. The local file and its modification time were preserved.
 
@@ -369,6 +415,7 @@ Pop-Location
 .\.venv\Scripts\python.exe engine\tests\parity_cover.py
 .\.venv\Scripts\python.exe engine\tests\parity_shaders.py
 .\.venv\Scripts\python.exe engine\tests\parity_frames.py
+.\.venv\Scripts\python.exe engine\tests\parity_video.py
 .\.venv\Scripts\python.exe -m stviz.analyze --selftest
 .\.venv\Scripts\python.exe tests\acceptance.py
 .\.venv\Scripts\python.exe tests\api_test.py
@@ -383,9 +430,10 @@ with `PROJECTION PARITY PASSED`. The effects test uses the `effects` example and
 with `EFFECTS PARITY PASSED`. The text test uses the `text` example and the fonts of Windows, and finishes with
 `TEXT PARITY PASSED`. The cover test uses the `dress` example and finishes with
 `COVER PARITY PASSED`. The shader test uses the `shaders` example, needs a graphics card with
-OpenGL 3.3, as does the ignored Rust test, and finishes with `SHADER PARITY PASSED`. The frame test uses
+OpenGL 3.3, as do the ignored Rust tests (one also needs ffmpeg), and finishes with `SHADER PARITY PASSED`. The frame test uses
 the `frames` example and the graphics card, and finishes with `FRAME PARITY PASSED`. Add `--only voltage`
-for the cases with that in their name, and `--keep <folder>` to save pairs to look at. The examples are test drivers outside the desktop API.
+for the cases with that in their name, and `--keep <folder>` to save pairs to look at. The video test uses the engine's binary, the `flash`
+example, ffmpeg and the graphics card, and finishes with `VIDEO PARITY PASSED`. `--only lane` runs one part, `--keep` works as above. The examples are test drivers outside the desktop API.
 
 ## Phase-by-Phase Roadmap
 
@@ -400,11 +448,11 @@ for the cases with that in their name, and `--keep <folder>` to save pairs to lo
      - 30 fps: 73/76 and 4.
      - Projection: 0 off the oracle at both rates; pinned 91 marks; 37/37 songs clean.
    - Both `timeline` and `drops` are available in `engine/src/api.rs`.
-3. **Phase 3 — GPU Renderer, Text, Lyrics Overlay & Video Pipeline (`still`, `stills`, `render`)**
+3. **Phase 3 — GPU Renderer, Text, Lyrics Overlay & Video Pipeline (`still`, `stills`, `render`; matches Python on synthetic songs)**
    - Port `stviz/gl.py`, `stviz/text.py`, `stviz/overlay.py`, GL parts of `stviz/lyrics.py`, `stviz/preview.py`, `stviz/pipeline.py`.
    - Crates: `glow` (already used by `ui/`) + headless WGL OpenGL 3.3 Core context (including `WF_PARTICLES` point pass, bloom pyramid, composite); `skrifa` for fonts.
-   - The context, shader assembly, the OpenGL 3.3 probe in `api::preflight()`, frame drawing, the title card and lyrics are done.
-   - Verify visual parity against Python stills across scenes & palettes, `preview qa` flash limit (≤3 flashes/s over a quarter of the frame), and `tests/acceptance.py` equivalence.
+   - Done. `preview strip`, `preview qa` and the other tools of `stviz/preview.py` stay in Python: the app does not use them.
+   - Still to verify: real songs, when the owner asks for renders, and other graphics cards.
 4. **Phase 4 — Lyric Auto-Timing (`lyrics`, `speech`)**
    - Port `stviz/timing.py` replacing `faster-whisper` / `ctranslate2` with **`whisper.cpp`** (`whisper-rs` or on-demand `whisper-cli.exe` + GGML `large-v3-turbo` model downloaded on demand to `%LOCALAPPDATA%\WaveForm\speech`, SHA-256 verified before use).
    - Port `match()`, `fill()`, `doubts()`, `hand_lrc()`, `carry_times()`, `prepare()`, and `stviz/timing.py`'s self-check.

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -712,65 +713,118 @@ impl<'a> Dress<'a> {
         self.colors.map_or_else(|| look_colors(root, art, self.palette, None).map(|(_, c)| c), |c| Ok(c.to_vec()))
     }
 
-    /// The song's cover as this look shows it. Its own colors only calm it, others take it most of the way.
-    fn the_cover(&self, root: &Path, art: &RgbImage) -> Result<RgbImage, String> {
-        if !self.cover_recolor {
-            return Ok(art.clone());
-        }
-        let strength = if self.palette == "cover" && !self.tuned { 0.25 } else { 0.75 };
-        Ok(tint(art, &self.the_colors(root, art)?, strength))
+    /// What tells one dyeing of a picture from another.
+    fn dye(&self) -> String {
+        format!("{} {} {:?}", self.palette, self.tuned, self.colors)
     }
 
-    fn the_badge(&self, root: &Path, art: &RgbImage, badge: &str) -> Result<RgbImage, String> {
-        let mark = emblem(root, Some(badge))?;
-        if !self.badge_recolor || (self.palette == "emblem" && !self.tuned) {
-            return Ok(mark);
+    /// The song's cover as this look shows it. Its own colors only calm it, others take it most of the way.
+    fn the_cover(&self, root: &Path, art: &Rc<RgbImage>, closet: &mut Closet) -> Result<(String, Rc<RgbImage>), String> {
+        if !self.cover_recolor {
+            return Ok((String::new(), art.clone()));
         }
-        let hues = match self.colors {
-            Some(own) if self.tuned => Some(palette_hues(own)),
-            _ if self.palette == "cover" => None,
-            _ => Some(palette_hues(&self.the_colors(root, art)?)),
+        let strength = if self.palette == "cover" && !self.tuned { 0.25 } else { 0.75 };
+        let key = format!("cover {}", self.dye());
+        let made = closet.pictures.get(&key, || Ok(tint(art, &self.the_colors(root, art)?, strength)))?;
+        Ok((key, made))
+    }
+
+    fn the_badge(&self, root: &Path, art: &RgbImage, badge: &str, closet: &mut Closet) -> Result<(String, Rc<RgbImage>), String> {
+        let as_it_is = !self.badge_recolor || (self.palette == "emblem" && !self.tuned);
+        let key = format!("badge {badge} {}", if as_it_is { String::new() } else { self.dye() });
+        let make = || {
+            let mark = emblem(root, Some(badge))?;
+            if as_it_is {
+                return Ok(mark);
+            }
+            let hues = match self.colors {
+                Some(own) if self.tuned => Some(palette_hues(own)),
+                _ if self.palette == "cover" => None,
+                _ => Some(palette_hues(&self.the_colors(root, art)?)),
+            };
+            Ok(recolor(&mark, art, hues))
         };
-        Ok(recolor(&mark, art, hues))
+        let made = closet.pictures.get(&key, make)?;
+        Ok((key, made))
     }
 
     /// The picture behind the scene and the disc's picture `px` pixels across, for a scene's `meta` (`cover.dress`).
     /// The Default looks (`"disc_art": "emblem"`) get the cover as a backdrop and a badge in the disc. Every other world
     /// gets the cover's square, enlarged, and the cover in the disc unless the song picks a badge.
-    pub fn pictures(&self, root: &Path, art: &RgbImage, meta: &Value, px: u32) -> Result<(RgbImage, Middle), String> {
+    pub fn pictures(&self, root: &Path, art: &Rc<RgbImage>, meta: &Value, px: u32, closet: &mut Closet) -> Result<(Rc<RgbImage>, Rc<Middle>), String> {
         const SIDE: u32 = 2560;
         let plain = |sprite| Middle { sprite, badge_light: 0, meter_colors: None };
         let is = |key: &str, value: &str| meta.get(key).and_then(Value::as_str) == Some(value);
         let picked = self.disc.map(|d| if d == "waveform" { "" } else { d });
-        let cover_disc = |pic: &RgbImage| plain(sprite(pic, px, 0.3));
+        let the_disc = |(key, pic): &(String, Rc<RgbImage>), rim: f64, closet: &mut Closet| {
+            closet.middles.get(&format!("{px} {rim} {key}"), || Ok(plain(sprite(pic, px, rim))))
+        };
+        let large = |(key, pic): &(String, Rc<RgbImage>), closet: &mut Closet| closet.pictures.get(&format!("large {key}"), || Ok(enlarge(&square(pic), SIDE)));
 
         if !is("disc_art", "emblem") {
             let Some(badge) = picked.filter(|d| *d != "cover") else {
-                let pic = self.the_cover(root, art)?;
-                return Ok((enlarge(&square(&pic), SIDE), cover_disc(&pic)));
+                let pic = self.the_cover(root, art, closet)?;
+                return Ok((large(&pic, closet)?, the_disc(&pic, 0.3, closet)?));
             };
-            let mark = self.the_badge(root, art, badge)?;
+            let mark = self.the_badge(root, art, badge, closet)?;
             // A world that paints the cover itself paints the badge in its place. One with a disc keeps the cover behind it.
-            let behind = if is("cover", "world") { enlarge(&mark, SIDE) } else { enlarge(&square(&self.the_cover(root, art)?), SIDE) };
-            return Ok((behind, plain(sprite(&mark, px, 0.0))));
+            let behind = if is("cover", "world") { mark.clone() } else { self.the_cover(root, art, closet)? };
+            return Ok((large(&behind, closet)?, the_disc(&mark, 0., closet)?));
         }
 
         let own = self.palette != "cover";
-        let colors = self.colors.map_or_else(|| if own { emblem_palette() } else { palette(art) }, <[String]>::to_vec);
-        let behind = backdrop(art, &colors, if own { 0.75 } else { 0.25 }, (1920, 1080), self.fit);
+        let behind = closet.pictures.get(&format!("backdrop {own} {:?} {}", self.colors, self.fit), || {
+            let colors = self.colors.map_or_else(|| if own { emblem_palette() } else { palette(art) }, <[String]>::to_vec);
+            Ok(backdrop(art, &colors, if own { 0.75 } else { 0.25 }, (1920, 1080), self.fit))
+        })?;
         if picked == Some("cover") {
-            return Ok((behind, cover_disc(&self.the_cover(root, art)?)));
+            let pic = self.the_cover(root, art, closet)?;
+            return Ok((behind, the_disc(&pic, 0.3, closet)?));
         }
-        let mark = self.the_badge(root, art, picked.unwrap_or(self.badge))?;
+        let (key, mark) = self.the_badge(root, art, picked.unwrap_or(self.badge), closet)?;
         let has = |key: &str| meta.get(key).and_then(Value::as_bool).unwrap_or(false);
-        let mut middle = plain(sprite(&mark, px, 0.0));
-        if self.equalizer && (has("disc_light") || has("disc_meter")) && stacked_bars(&mark) {
-            middle.badge_light = 2;
-            middle.meter_colors = Some(meter_colors(&mark));
-        } else if has("disc_light") {
-            middle.badge_light = 1;
-        }
+        let (lit, plays) = (has("disc_light"), self.equalizer && (has("disc_light") || has("disc_meter")));
+        let middle = closet.middles.get(&format!("{px} {lit} {plays} {key}"), || {
+            let mut middle = plain(sprite(&mark, px, 0.0));
+            if plays && stacked_bars(&mark) {
+                middle.badge_light = 2;
+                middle.meter_colors = Some(meter_colors(&mark));
+            } else if lit {
+                middle.badge_light = 1;
+            }
+            Ok(middle)
+        })?;
         Ok((behind, middle))
+    }
+}
+
+/// Pictures by what they were made from. The ones used last stay.
+struct Shelf<T>(Vec<(String, Rc<T>)>);
+
+impl<T> Shelf<T> {
+    const ROOM: usize = 8;
+
+    fn get(&mut self, key: &str, make: impl FnOnce() -> Result<T, String>) -> Result<Rc<T>, String> {
+        let kept = self.0.iter().position(|(k, _)| k == key).map(|i| self.0.remove(i).1);
+        let picture = kept.map_or_else(|| make().map(Rc::new), Ok)?;
+        self.0.push((key.to_string(), picture.clone()));
+        if self.0.len() > Self::ROOM {
+            self.0.remove(0);
+        }
+        Ok(picture)
+    }
+}
+
+/// The pictures made of one cover so far. Hand the same one to `Dress::pictures` for every look of a song: each picture
+/// takes a tenth of a second or more. A new cover needs a new closet.
+pub struct Closet {
+    pictures: Shelf<RgbImage>,
+    middles: Shelf<Middle>,
+}
+
+impl Default for Closet {
+    fn default() -> Self {
+        Self { pictures: Shelf(Vec::new()), middles: Shelf(Vec::new()) }
     }
 }
 

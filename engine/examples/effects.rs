@@ -36,7 +36,7 @@ fn main() -> Result<(), String> {
         let table = frames.hit_table(style);
         let badge = track.badge(&frames, &exact, case.rows.as_deref().unwrap_or(&table.rows))?;
         let radius: Vec<_> = (0..frames.n).map(|i| badge.radius(&frames, &table, style, i, 1., 1.)).collect();
-        let voltage = if case.voltage { track.voltage(&frames, &badge)? } else { vec![] };
+        let voltage = if case.voltage { track.voltage(&frames, &badge)? } else { Default::default() };
         let data = json!({"measures":measures,"mood":mood,"song":style.song,"soft":style.soft,
             "badge":badge,"radius":radius,"voltage":voltage.as_flattened()});
         println!("{data}");

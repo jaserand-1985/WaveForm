@@ -117,6 +117,11 @@ pub fn read_text_any(path: &Path) -> io::Result<String> {
     Ok(decode_text_any(&bytes))
 }
 
+/// The song's timed lines for a video this long, none when it has no .lrc (`lyrics.load`).
+pub fn load(root: &Path, title: &str, duration: f64) -> Vec<Lyric> {
+    read_text_any(&path_for(root, title)).map(|text| parse_lrc(&text, Some(duration))).unwrap_or_default()
+}
+
 fn parse_secs(m: &str, s: &str) -> f64 {
     let mins: f64 = m.parse().unwrap_or(0.0);
     let secs: f64 = s.replace(':', ".").parse().unwrap_or(0.0);

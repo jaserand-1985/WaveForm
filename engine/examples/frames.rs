@@ -8,10 +8,11 @@ use std::{
     fs,
     io::{self, BufRead},
     path::PathBuf,
+    rc::Rc,
     time::Instant,
 };
 use waveform_engine::{
-    cover::{self, Dress},
+    cover::{self, Closet, Dress},
     lyric_track::{self, Style as Singing},
     lyrics,
     overlay::{title_alpha, title_card},
@@ -79,7 +80,7 @@ fn main() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1).map(PathBuf::from);
     let mut path = || args.next().ok_or("expected the project folder, a song and a cover");
     let (root, song, art) = (path()?, path()?, path()?);
-    let art = image::open(&art).map_err(|e| e.to_string())?.to_rgb8();
+    let art = Rc::new(image::open(&art).map_err(|e| e.to_string())?.to_rgb8());
     let track = Track::decode(&song, true)?;
     for line in io::stdin().lock().lines() {
         let case: Case = serde_json::from_str(&line.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -103,7 +104,7 @@ fn main() -> Result<(), String> {
             let rest = drop.as_ref().map_or(0., |d| d.disc[2]).max(main.disc[2]);
             let px = ((rest * f64::from(h) * 1.06).ceil() as u32).max(8);
             let look = Dress::new(&case.config, own.as_ref(), &name, shown.then_some(&colors[..]));
-            let (behind, middle) = look.pictures(&root, &art, &main.meta, px)?;
+            let (behind, middle) = look.pictures(&root, &art, &main.meta, px, &mut Closet::default())?;
             draw.set_art(&behind)?;
             draw.set_cover(Some(&middle))?;
         }

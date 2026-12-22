@@ -29,7 +29,7 @@ fn main() -> Result<(), String> {
         let table = frames.hit_table(case.style);
         let samples: Vec<_> = case.samples.iter().map(|&i| table.at(i)).collect();
         let scene: Vec<_> = (0..frames.n).map(|i| frames.scene_at(i, case.style)).collect();
-        println!("{}", json!({"exact":exact,"frames":frames,"table":table.rows,"push":table.push,"samples":samples,"scene":scene}));
+        println!("{}", json!({"exact":exact,"frames":frames,"mix":frames.mix(0.35),"table":table.rows,"push":table.push,"samples":samples,"scene":scene}));
     }
     Ok(())
 }

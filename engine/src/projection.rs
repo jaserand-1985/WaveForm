@@ -5,7 +5,7 @@ use crate::{api, config, drops, hits, onsets, structure};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 pub(crate) const FINE: usize = 240;
 pub(crate) const EXACT: usize = 3000;
@@ -17,6 +17,7 @@ pub struct Track {
     pub(crate) punch: OnceLock<Result<crate::badge::Punch, String>>,
     pub(crate) tone: OnceLock<Result<f64, String>>,
     pub(crate) peak: OnceLock<f32>,
+    pub(crate) discharge: Mutex<Option<crate::voltage::Kept>>,
 }
 
 impl Track {
@@ -27,7 +28,7 @@ impl Track {
     pub fn listen(pcm: Vec<[f32; 2]>, trim: bool) -> Result<Self, String> {
         let signal: Vec<_> = pcm.iter().copied().map(crate::analyze::mono).collect();
         let analysis = Analysis::listen(&signal, trim)?;
-        Ok(Self { analysis, pcm, punch: OnceLock::new(), tone: OnceLock::new(), peak: OnceLock::new() })
+        Ok(Self { analysis, pcm, punch: OnceLock::new(), tone: OnceLock::new(), peak: OnceLock::new(), discharge: Mutex::new(None) })
     }
 }
 
@@ -144,7 +145,6 @@ impl Analysis {
         let (kick, kick_acc) = impulses(n, fps, &peaks, 0.18);
         let (hit, hit_acc) = impulses(n, fps, &high, 0.12);
         let (drop, build, impact) = drop_curves(&events, n, fps);
-        let mix = drop_mix(&events, &kick, fps, 0.35, 12.);
         let sample = |x: &[f32]| sample_curve(x, n, fps);
         let scalars = Scalars {
             level: sample(&self.levels.curve),
@@ -163,7 +163,7 @@ impl Analysis {
             impact,
         };
         let weights = crate::rings::weights(&hits, &ticks, &self.levels.bass, self.picture_beats());
-        Ok(Frames { fps, n, events, hits, ticks, scalars, mix, weights })
+        Ok(Frames { fps, n, events, hits, ticks, scalars, weights })
     }
 }
 
@@ -175,9 +175,15 @@ pub struct Frames {
     pub hits: Vec<[f32; 6]>,
     pub ticks: Vec<usize>,
     pub scalars: Scalars,
-    pub mix: Vec<f32>,
     #[serde(skip)]
     pub(crate) weights: Vec<crate::rings::Weight>,
+}
+
+impl Frames {
+    /// Per frame, how much of the drop's scene shows. It gets at most `share` of the song (`[look] drop_scene_share`).
+    pub fn mix(&self, share: f64) -> Vec<f32> {
+        drop_mix(&self.events, &self.scalars.kick, self.fps, share, 12.)
+    }
 }
 
 #[derive(Serialize)]

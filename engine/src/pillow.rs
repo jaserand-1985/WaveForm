@@ -2,7 +2,19 @@
 //! the `image` crate's versions round differently, which shows on sharp edges once a cover is enlarged.
 
 use image::{GrayImage, ImageBuffer, Luma, Pixel, RgbImage};
+use jpeg_encoder::{ChromaSubsamplingMethod, ColorType, Encoder, SamplingFactor};
 use rayon::prelude::*;
+
+/// RGB as a JPEG with half the color resolution each way, as Pillow saves one.
+pub fn jpeg(rgb: &[u8], width: u32, height: u32, quality: u8) -> Result<Vec<u8>, String> {
+    let side = |n: u32| u16::try_from(n).map_err(|e| e.to_string());
+    let mut out = Vec::new();
+    let mut encoder = Encoder::new(&mut out, quality);
+    encoder.set_sampling_factor(SamplingFactor::R_4_2_0);
+    encoder.set_chroma_subsampling_method(ChromaSubsamplingMethod::Average);
+    encoder.encode(rgb, side(width)?, side(height)?, ColorType::Rgb).map_err(|e| e.to_string())?;
+    Ok(out)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Filter {

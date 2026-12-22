@@ -111,7 +111,7 @@ pub struct Scene {
     particles: usize,
     pace: Pace,
     /// The scene reads its own last frame, so it has two pictures and draws into them in turn.
-    feedback: bool,
+    pub feedback: bool,
     pictures: Vec<Target>,
     next: usize,
 }

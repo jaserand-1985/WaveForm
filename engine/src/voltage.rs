@@ -1,9 +1,10 @@
 //! The 43 vec4 rows of Voltage's u_discharge, evaluated on the 60 Hz clock.
 use crate::analyze::{HOP, RATE, SR, follow, mono, stft};
 use crate::onsets::percentile;
-use crate::projection::{Frames, Track, drop_curves, frame_at};
+use crate::projection::{Event, Frames, Track, drop_curves, frame_at};
 use crate::sampling::Stream;
 use realfft::RealFftPlanner;
+use std::sync::{Arc as Shared, PoisonError};
 
 const ARCS: usize = 12;
 const SKY: usize = 10;
@@ -14,6 +15,15 @@ pub const ROWS: usize = NOTE_START + NOTES;
 /// One frame of u_discharge. Four mix and attack rows, twelve arc states,
 /// twelve arc destinations, ten sky bolts and five pitch tracks.
 pub type Discharge = [[f32; 4]; ROWS];
+
+/// The last table made of a song, with everything in the frames it came from.
+pub(crate) struct Kept {
+    fps: usize,
+    events: Vec<Event>,
+    hits: Vec<[f32; 6]>,
+    weights: Vec<f32>,
+    table: Shared<Vec<Discharge>>,
+}
 
 fn ramp(x: f32, lo: f32, hi: f32) -> f32 {
     let t = ((x - lo) / (hi - lo)).clamp(0., 1.);
@@ -412,7 +422,20 @@ fn sky(kicks: &[f32], snap: &[f32], drop: &[bool], out: &mut [Discharge]) {
 impl Track {
     /// Compute a seekable shader table. Feed the badge's adjusted weights so
     /// recovered kicks can strike without adding rows to the camera hit table.
-    pub fn voltage(&self, f: &Frames, badge: &crate::badge::Motion) -> Result<Vec<Discharge>, String> {
+    /// The table is kept until it is asked for with other drops, another frame rate or other hits: it takes half a second.
+    pub fn voltage(&self, f: &Frames, badge: &crate::badge::Motion) -> Result<Shared<Vec<Discharge>>, String> {
+        let mut kept = self.discharge.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(k) = &*kept
+            && (k.fps, &k.events, &k.hits, &k.weights) == (f.fps, &f.events, &f.hits, &badge.weights)
+        {
+            return Ok(k.table.clone());
+        }
+        let table = Shared::new(self.discharges(f, badge)?);
+        *kept = Some(Kept { fps: f.fps, events: f.events.clone(), hits: f.hits.clone(), weights: badge.weights.clone(), table: table.clone() });
+        Ok(table)
+    }
+
+    fn discharges(&self, f: &Frames, badge: &crate::badge::Motion) -> Result<Vec<Discharge>, String> {
         if badge.weights.len() != f.n {
             return Err("badge and video lengths differ".into());
         }

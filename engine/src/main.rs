@@ -6,7 +6,7 @@ use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use serde_json::{Value, json};
+use serde_json::json;
 use waveform_engine::api;
 
 fn main() -> ExitCode {
@@ -30,42 +30,21 @@ fn main() -> ExitCode {
     }
     let root = root.or_else(|| env::var_os("WAVEFORM_ROOT").map(PathBuf::from)).unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let cmd = positional.first().map(String::as_str).unwrap_or("");
-    let req: Value = if matches!(cmd, "info" | "checks" | "encoders" | "") {
-        json!({})
-    } else {
-        let raw = if let Some(path) = positional.get(1) {
-            match fs::read_to_string(path) {
-                Ok(s) => s,
-                Err(e) => {
-                    api::say(&json!({ "event": "error", "message": e.to_string() }));
-                    return ExitCode::from(2);
-                }
-            }
-        } else {
+    // `stills` reads its requests itself, as they come.
+    let text = match positional.get(1) {
+        _ if matches!(cmd, "info" | "checks" | "encoders" | "stills" | "") => Ok(String::new()),
+        Some(path) => fs::read_to_string(path),
+        None => {
             let mut bytes = Vec::new();
-            if let Err(e) = io::stdin().read_to_end(&mut bytes) {
-                api::say(&json!({ "event": "error", "message": e.to_string() }));
-                return ExitCode::from(2);
-            }
-            String::from_utf8_lossy(&bytes).into_owned()
-        };
-        let trimmed = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
-        let parsed: Value = if trimmed.trim().is_empty() {
-            json!({})
-        } else {
-            match serde_json::from_str(trimmed) {
-                Ok(v) => v,
-                Err(e) => {
-                    api::say(&json!({ "event": "error", "message": format!("the request is not JSON: {e}") }));
-                    return ExitCode::from(2);
-                }
-            }
-        };
-        if !parsed.is_object() {
-            api::say(&json!({ "event": "error", "message": "the request must be a JSON object" }));
+            io::stdin().read_to_end(&mut bytes).map(|_| String::from_utf8_lossy(&bytes).into_owned())
+        }
+    };
+    let req = match text.map_err(|e| e.to_string()).and_then(|text| api::request(&text)) {
+        Ok(req) => req,
+        Err(message) => {
+            api::say(&json!({ "event": "error", "message": message }));
             return ExitCode::from(2);
         }
-        parsed
     };
     let code = api::dispatch(&root, cmd, &req);
     ExitCode::from(code as u8)

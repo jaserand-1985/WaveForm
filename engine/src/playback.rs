@@ -3,6 +3,7 @@
 
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -40,7 +41,7 @@ pub struct Playback<'a> {
     pub style: Style,
     /// How smooth the song itself is. A scene may ask for smoother hits than this (`style.soft`).
     pub soft: f32,
-    voltage: OnceCell<Vec<Discharge>>,
+    voltage: OnceCell<Arc<Vec<Discharge>>>,
     clocks: Clocks,
 }
 

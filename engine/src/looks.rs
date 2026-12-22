@@ -135,25 +135,29 @@ fn string_vec(val: Option<&Value>) -> Vec<String> {
 fn fit_scene<R: Rng + ?Sized>(ids: &[String], man: &BTreeMap<String, Value>, mood: [f64; 2], state: &Value, rng: &mut R) -> String {
     let [e, b] = mood;
     let recent = string_vec(state.get("recent"));
-    ids.iter()
-        .max_by(|a, c| {
-            let score = |k: &str, rng: &mut R| -> f64 {
-                let (se, sb) = man
-                    .get(k)
-                    .and_then(|m| m.get("mood"))
-                    .and_then(Value::as_array)
-                    .filter(|arr| arr.len() == 2)
-                    .map(|arr| (arr[0].as_f64().unwrap_or(0.5), arr[1].as_f64().unwrap_or(0.5)))
-                    .unwrap_or((0.5, 0.5));
-                let fit = (-0.5 * (((se - e) / 0.22).powi(2) + ((sb - b) / 0.35).powi(2))).exp();
-                fit * fresh(k, &recent) * rng.gen_range(0.85..1.15)
-            };
-            let sa = score(a, rng);
-            let sc = score(c, rng);
-            sa.total_cmp(&sc)
-        })
-        .cloned()
-        .unwrap_or_default()
+    best(ids, |k| {
+        let (se, sb) = man
+            .get(k)
+            .and_then(|m| m.get("mood"))
+            .and_then(Value::as_array)
+            .filter(|arr| arr.len() == 2)
+            .map(|arr| (arr[0].as_f64().unwrap_or(0.5), arr[1].as_f64().unwrap_or(0.5)))
+            .unwrap_or((0.5, 0.5));
+        let fit = (-0.5 * (((se - e) / 0.22).powi(2) + ((sb - b) / 0.35).powi(2))).exp();
+        fit * fresh(k, &recent) * rng.gen_range(0.85..1.15)
+    })
+}
+
+/// The first of the highest scores. Each is worked out once, because luck is part of it.
+fn best(ids: &[String], mut score: impl FnMut(&str) -> f64) -> String {
+    let mut top: Option<(&String, f64)> = None;
+    for id in ids {
+        let s = score(id);
+        if top.is_none_or(|(_, t)| s > t) {
+            top = Some((id, s));
+        }
+    }
+    top.map(|(id, _)| id.clone()).unwrap_or_default()
 }
 
 pub fn pick_circle<R: Rng + ?Sized>(
@@ -185,18 +189,12 @@ pub fn pick_circle<R: Rng + ?Sized>(
     } else if let Some([me, _]) = mood {
         let recent = string_vec(state.get("recent_circles"));
         let tail = if recent.len() > 2 { &recent[recent.len() - 2..] } else { &recent[..] };
-        ids.iter()
-            .max_by(|a, b| {
-                let score = |k: &str, rng: &mut R| -> f64 {
-                    let e = man.get(k).and_then(|m| m.get("energy")).and_then(Value::as_f64).unwrap_or(2.0);
-                    let fit = (-0.5 * ((((e - 1.0) / 2.0) - me) / 0.3).powi(2)).exp();
-                    let rec = if tail.iter().any(|x| x == k) { 0.3 } else { 1.0 };
-                    fit * rec * rng.gen_range(0.7..1.3)
-                };
-                score(a, rng).total_cmp(&score(b, rng))
-            })
-            .cloned()
-            .unwrap_or_default()
+        best(&ids, |k| {
+            let e = man.get(k).and_then(|m| m.get("energy")).and_then(Value::as_f64).unwrap_or(2.0);
+            let fit = (-0.5 * ((((e - 1.0) / 2.0) - me) / 0.3).powi(2)).exp();
+            let rec = if tail.iter().any(|x| x == k) { 0.3 } else { 1.0 };
+            fit * rec * rng.gen_range(0.7..1.3)
+        })
     } else {
         draw("circles", &ids, state, rng)?
     };
@@ -481,6 +479,17 @@ pub fn format_indented(value: &Value, spaces: usize) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_look_is_scored_once_and_the_first_of_the_best_wins() {
+        let ids = ["a", "b", "c", "d"].map(String::from);
+        let mut asked = vec![];
+        let top = best(&ids, |id| {
+            asked.push(id.to_string());
+            if id == "b" || id == "d" { 2. } else { 1. }
+        });
+        assert_eq!((top.as_str(), &asked[..]), ("b", &ids[..]));
+    }
 
     fn repo_root() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()

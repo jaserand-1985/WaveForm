@@ -6,7 +6,6 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use jpeg_encoder::{ChromaSubsamplingMethod, ColorType, Encoder, SamplingFactor};
 use rayon::prelude::*;
 use serde_json::{Map, Value, json};
 
@@ -16,7 +15,10 @@ use crate::encode;
 use crate::gpu;
 use crate::looks;
 use crate::lyrics;
+use crate::pillow;
+use crate::run;
 use crate::scenes;
+use crate::still;
 
 pub const API: i64 = 1;
 pub const RATE: i64 = 60;
@@ -31,6 +33,19 @@ fn render_x(quality: &str) -> f64 {
         "high" => 1.9,
         "4k" => 3.8,
         _ => 1.0,
+    }
+}
+
+/// A request as it came: a JSON object, or nothing for an empty one.
+pub fn request(text: &str) -> Result<Value, String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if text.trim().is_empty() {
+        return Ok(json!({}));
+    }
+    match serde_json::from_str(text) {
+        Ok(req @ Value::Object(_)) => Ok(req),
+        Ok(_) => Err("the request must be a JSON object".into()),
+        Err(e) => Err(format!("the request is not JSON: {e}")),
     }
 }
 
@@ -123,7 +138,7 @@ pub fn clean(given: &Value) -> Result<Value, String> {
                     SettingRule::FloatRange(lo, hi) => {
                         let num = v.as_f64().ok_or_else(|| format!("\"{dotted}\" must be a number"))?;
                         if !(lo..=hi).contains(&num) {
-                            return Err(format!("\"{dotted}\" must be between {lo} and {hi}"));
+                            return Err(format!("\"{dotted}\" must be between {lo:?} and {hi:?}"));
                         }
                         json!(num)
                     }
@@ -262,14 +277,14 @@ fn write_user(root: &Path, data: &Map<String, Value>) -> Result<(), String> {
     config::write_atomic(&root.join("user.json"), text.as_bytes()).map_err(|e| e.to_string())
 }
 
-fn has_added(songs: &[PathBuf], songs_dir: Option<&Path>) -> bool {
+pub(crate) fn has_added(songs: &[PathBuf], songs_dir: Option<&Path>) -> bool {
     match songs_dir {
         None => true,
         Some(dir) => songs.iter().any(|s| s.parent() != Some(dir)),
     }
 }
 
-fn preflight(root: &Path, cfg: &Value, songs_dir: Option<&Path>, quality: &str, songs_elsewhere: bool) -> Vec<String> {
+pub(crate) fn preflight(root: &Path, cfg: &Value, songs_dir: Option<&Path>, quality: &str, songs_elsewhere: bool) -> Vec<String> {
     let mut bad = Vec::new();
     for tool in ["ffmpeg", "ffprobe"] {
         if !encode::which(tool) {
@@ -467,7 +482,7 @@ fn kept_list(song: &Path, cfg: &Value) -> Option<Vec<Value>> {
 }
 
 #[cfg(windows)]
-fn free_bytes(out_dir: &Path) -> u64 {
+pub(crate) fn free_bytes(out_dir: &Path) -> u64 {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
@@ -488,7 +503,7 @@ fn free_bytes(out_dir: &Path) -> u64 {
 }
 
 #[cfg(not(windows))]
-fn free_bytes(_out_dir: &Path) -> u64 {
+pub(crate) fn free_bytes(_out_dir: &Path) -> u64 {
     0
 }
 
@@ -754,13 +769,7 @@ pub fn cmd_covers(root: &Path, req: &Value) -> Result<i32, String> {
             let loaded = cover::load(root, s).ok()?;
             let sq = cover::square(&loaded);
             let small = cover::resize_bicubic(&sq, size);
-            // Pillow's quality-88 JPEGs use 4:2:0 chroma sampling, visible on the saturated badge edges.
-            let mut buf = Vec::new();
-            let mut enc = Encoder::new(&mut buf, 88);
-            enc.set_sampling_factor(SamplingFactor::R_4_2_0);
-            enc.set_chroma_subsampling_method(ChromaSubsamplingMethod::Average);
-            enc.encode(small.as_raw(), size as u16, size as u16, ColorType::Rgb).ok()?;
-            config::write_atomic(&out, &buf).ok()?;
+            config::write_atomic(&out, &pillow::jpeg(&small, size, size, 88).ok()?).ok()?;
             config::write_atomic(&key, stamp.as_bytes()).ok()?;
         }
         Some(out.to_string_lossy().into_owned())
@@ -979,7 +988,10 @@ pub fn dispatch(root: &Path, cmd: &str, req: &Value) -> i32 {
         "checks" => return cmd_checks(root),
         "drops" => cmd_drops(root, req),
         "timeline" => cmd_timeline(root, req),
-        "still" | "stills" | "render" | "lyrics" | "speech" => Err(format!("command '{cmd}' is not yet ported to Rust")),
+        "still" => still::still(root, req),
+        "stills" => return still::stills(root),
+        "render" => run::render(root, req),
+        "lyrics" | "speech" => Err(format!("command '{cmd}' is not yet ported to Rust")),
         _ => {
             Err("say what to do: info, render, still, stills, covers, settings, timeline, drops, audio, lyrics, speech, colors, encoders or checks".to_string())
         }
