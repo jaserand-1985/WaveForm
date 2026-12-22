@@ -49,10 +49,10 @@ vec3 ink(float f){
 }
 
 // ------------------------------------------------------------------------------------------------ time
-float shown(float g){ return 2.0 * smoothstep(0.0, 0.012, g) + 8.5 * pow(max(g, 0.0), 0.40); }     // how far out the wood reaches
+float shown(float g){ return 2.0 * smoothstep(0.0, 0.012, g) + 8.5 * pow(max(g, 0.0), 0.27); }     // how far out the wood reaches
 // Where strand k ends now. A bough's strands do not all reach as far: it tapers.
 float reachOf(int k){ return max(shown(u_grown) - 2.4 * sq(hash21(vec2(k, 41))), 0.0); }
-float stature(){ return mix(0.58, 1.0, ease(pow(u_grown, 0.55))); }
+float stature(){ return mix(0.60, 1.0, ease(pow(u_grown, 0.36))); }
 float opening(){ return u_drop * (1.0 - 0.5 * sq(u_impact)); }
 // The end: as the song fades it goes by once more, blossom by blossom in the order they were played (0..1 through the
 // song, below 0 before that); then the bud lets go of its twig and falls home (its height above the seed's rim, 1 .. 0).
@@ -150,7 +150,7 @@ vec3 alive(vec3 p, float u, float f){
     return p + w * k * (0.020 + 0.026 * u_energy) * (1.0 - 0.8 * u_build);
 }
 
-float young(){ return mix(0.22, 1.0, ease(pow(u_grown, 0.55))); }           // a sapling is thin
+float young(){ return mix(0.22, 1.0, ease(pow(u_grown, 0.45))); }           // a sapling is thin
 
 // How thick a bundle is at u: every fork shares out the strands.
 float girth(float u){ return 0.056 * young() * pow(0.5, 0.42 * max(u - 1.6, 0.0)); }
@@ -330,7 +330,7 @@ void blossom(int id, out vec2 p, out float radius, out vec3 light){
     if(j < 100){
         int petal = j % 5, m = j / 5;
         float x, y;
-        if(m < 11){ float s = float(m) / 10.0 * 2.0 - 1.0; x = 1.0 - 0.75 * s * s; y = 0.40 * sin(PI * 0.5 * s) * sqrt(max(1.0 - 0.55 * s * s, 0.0)) ; rim = 1.0; x = 0.30 + 0.70 * sqrt(max(1.0 - s * s, 0.0)); y = 0.38 * s; }
+        if(m < 11){ float s = float(m) / 5.0 - 1.0; rim = 1.0; x = 0.30 + 0.70 * sqrt(max(1.0 - s * s, 0.0)); y = 0.38 * s; }
         else { x = 0.18 + 0.72 * fract(float(m) * 0.618 + 0.1); y = 0.26 * (fract(float(m) * 0.7549) * 2.0 - 1.0) * x; }
         float az = TAU * (float(petal) + 0.35 * h.z) / 5.0;
         float th = mix(0.22, 1.42, open_) * (0.72 + 0.42 * x);
@@ -431,7 +431,7 @@ void bud(int id, out vec2 p, out float radius, out vec3 light){
     float down = falling();
     if(down < 1.0){                                                        // it falls, its trail after it
         vec3 top = strand(c, k, u, f);
-        float fell = min(1.0 - down + 0.0, 1.0), late = max(fell - 0.10 * behind * sqrt(fell), 0.0);
+        float fell = min(1.0 - down, 1.0), late = max(fell - 0.10 * behind * sqrt(fell), 0.0);
         q = mix(top, vec3(0.0, u_disc.z * 0.9, 0.0), vec3(ease(late), late, ease(late)));
     }
     p = lens(q, z);
@@ -476,7 +476,7 @@ vec4 scene(vec2 p, vec2 uv){
     vec2 q = p - u_disc.xy;
     float R = u_disc.z, r = length(q);
     float off = smoothstep(0.30, 0.18, abs(q.y));                         // far from it the water is level
-    float y0 = off > 0.0 ? mix(u_disc.y, surface(p.x), off) : u_disc.y, d = p.y - y0;
+    float d = p.y - (off > 0.0 ? mix(u_disc.y, surface(p.x), off) : u_disc.y);
     float up = smoothstep(-px, px, d);
     float open_ = opening(), e = u_energy;
 
