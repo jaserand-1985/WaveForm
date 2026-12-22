@@ -9,6 +9,7 @@ mod engine;
 mod model;
 mod player;
 mod report;
+mod sets;
 mod theme;
 mod update;
 mod views;
@@ -67,6 +68,7 @@ pub enum LookMode {
     Fits,
     Default,
     Pick,
+    Sets,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, Debug)]
@@ -113,6 +115,10 @@ struct Saved {
     engine_folder: Option<PathBuf>,
     mode: LookMode,
     picked: String,
+    drop_look: Option<String>,
+    set: String,
+    /// The sets saved here (JSON, `sets::Set`).
+    sets: String,
     moment: Moment,
     // Not what to do with songs already made: every start is "Skip them", so a "Make again" chosen once does not
     // replace finished videos in a later session unasked. A song queued with it keeps it: the queue says so.
@@ -135,6 +141,16 @@ pub struct App {
     pub selected_on_start: bool,
     pub mode: LookMode,
     pub picked: String,
+    /// The look the drops of the picked one switch to, and whether the gallery is picking that one now.
+    pub drop_look: Option<String>,
+    pub on_drops: bool,
+    /// The set chosen, by its name, and the ones saved here.
+    pub set: String,
+    pub sets: Vec<sets::Set>,
+    /// The name being typed for a set of the looks picked, and whether the song's own colors go into it.
+    pub naming_set: Option<(String, bool)>,
+    /// The first click on a set's Delete, which asks: the set.
+    pub deleting_set: Option<String>,
     pub moment: Moment,
     pub redo: Redo,
     pub run: Option<Run>,
@@ -248,7 +264,13 @@ impl App {
             Ok("pick") => saved.mode = LookMode::Pick,
             Ok("default") => saved.mode = LookMode::Default,
             // pick:<visual id>: that look picked (screenshots).
-            Ok(look) if look.starts_with("pick:") => (saved.mode, saved.picked) = (LookMode::Pick, look[5..].to_string()),
+            // pick:<visual id>><visual id>: the second one on its drops.
+            Ok(look) if look.starts_with("pick:") => {
+                let (main, drop) = look[5..].split_once('>').map_or((&look[5..], None), |(a, b)| (a, Some(b.to_string())));
+                (saved.mode, saved.picked, saved.drop_look) = (LookMode::Pick, main.to_string(), drop);
+            }
+            // sets, sets:<name>
+            Ok(look) if look.starts_with("sets") => (saved.mode, saved.set) = (LookMode::Sets, look[4..].trim_start_matches(':').to_string()),
             _ => {}
         }
         let updater = Arc::new(update::UpdateService::new(update::Version::parse(VERSION).unwrap_or_default()));
@@ -292,6 +314,12 @@ impl App {
             selected_on_start: false,
             mode: saved.mode,
             picked: saved.picked,
+            drop_look: saved.drop_look,
+            on_drops: false,
+            set: saved.set,
+            sets: serde_json::from_str(&saved.sets).unwrap_or_default(),
+            naming_set: None,
+            deleting_set: None,
             moment: saved.moment,
             redo: Redo::Skip,
             run: None,
@@ -1076,6 +1104,9 @@ impl eframe::App for App {
             engine_folder: self.engine_folder.clone(),
             mode: self.mode,
             picked: self.picked.clone(),
+            drop_look: self.drop_look.clone(),
+            set: self.set.clone(),
+            sets: serde_json::to_string(&self.sets).unwrap_or_default(),
             moment: self.moment,
             queue: serde_json::to_string(&queue).unwrap_or_default(),
         };
@@ -1379,7 +1410,7 @@ mod screen {
             assert!(s.clashes.is_empty(), "{state}: {:?}", s.clashes);
         };
         check(&mut s, "the main screen");
-        for mode in [LookMode::Pick, LookMode::Default, LookMode::Fits] {
+        for mode in [LookMode::Sets, LookMode::Pick, LookMode::Default, LookMode::Fits] {
             s.app.mode = mode;
             check(&mut s, &format!("the Look column in {mode:?}"));
         }
@@ -1421,7 +1452,7 @@ mod screen {
             assert_eq!(s.app.get_str(&["video", "quality"], ""), key, "clicking {name}");
             assert_eq!(s.app.mode, mode, "clicking the quality {name} changed the look mode");
         }
-        for (name, m) in [("Pick", LookMode::Pick), ("Default", LookMode::Default), ("Fits each song", LookMode::Fits)] {
+        for (name, m) in [("Sets", LookMode::Sets), ("Pick", LookMode::Pick), ("Default", LookMode::Default), ("Fits each song", LookMode::Fits)] {
             s.click(name);
             assert_eq!(s.app.mode, m, "clicking {name}");
             assert_eq!(s.app.get_str(&["video", "quality"], ""), "draft", "clicking the look mode {name} changed the quality");
@@ -1627,5 +1658,64 @@ mod screen {
         s.app.settings["look"]["circle"] = serde_json::json!(false);
         s.settle();
         assert!(s.find("Spikes").is_none(), "rings off in Settings: no Ring row");
+    }
+
+    /// A look picked can have another on its drops, and both are kept as a set with their rings and the song's own colors:
+    /// the set then goes into the queue whole, over the colors of the song it is made with.
+    #[test]
+    fn a_look_for_the_drops_and_a_set_of_both() {
+        let mut app = app();
+        if let Some(info) = app.info.as_mut() {
+            info.visuals.push(model::Visual { id: "voltage".into(), title: "Voltage".into(), kind: "pick".into(), rings: vec!["none".into()], ..Default::default() });
+            info.songs[0].colors = Some(serde_json::json!({"hue": 40.0}));
+            info.songs.push(model::Song { title: "Other".into(), colors: Some(serde_json::json!({"vivid": 1.5, "fit": 0.5})), ..Default::default() });
+        }
+        (app.mode, app.picked) = (LookMode::Pick, "ocean".into());
+        app.settings["look"]["rings"] = serde_json::json!({"ocean": "bars"});
+        let mut s = Screen::sized(app, Vec2::new(1280.0, 1200.0)); // both rows of sets in view
+        let song = s.app.info.as_ref().unwrap().songs[0].clone();
+        s.click("On drops: same look");
+        s.settle();
+        assert!(s.find("Same look").is_some() && s.find("Ocean").is_none(), "the look itself is \"no other one\"");
+        s.click("Voltage (new)");
+        s.settle();
+        assert_eq!((s.app.picked.as_str(), s.app.drop_look.as_deref()), ("ocean", Some("voltage")));
+        assert!(s.find("On drops: Voltage").is_some());
+        let pair = s.app.pick_set();
+        assert_ne!(s.app.set_still(&song, &pair, Moment::Drop), s.app.still(&song, "ocean", Moment::Drop), "its own pictures");
+
+        s.click("Save as set\u{2026}");
+        s.settle();
+        s.app.naming_set.as_mut().unwrap().0 = "Lightning Sea".into();
+        s.settle();
+        s.click("Save");
+        assert!(s.app.sets.is_empty(), "a ready-made set's name is taken");
+        s.app.naming_set.as_mut().unwrap().0 = "Mine".into();
+        s.settle();
+        s.click("Save");
+        s.settle();
+        assert_eq!((s.app.mode, s.app.set.as_str()), (LookMode::Sets, "Mine"));
+        assert!(s.find("Lightning Sea").is_some() && s.find("Roots to Stars").is_none(), "the ready-made ones this version has the looks of");
+        let info = s.app.info.clone().unwrap();
+        s.app.add_to_queue(&info, &["Other".to_string()], false);
+        let q = s.app.queue.last().unwrap();
+        assert_eq!((q.look.as_str(), q.drop_look.as_deref(), q.look_words.as_str()), ("ocean", Some("voltage"), "Mine: Ocean, bars ring, Voltage on drops"));
+        assert_eq!(q.colors, Some(serde_json::json!({"hue": 40.0, "fit": 0.5})), "the set's colors, the rest the song's own");
+        assert_eq!(q.settings.pointer("/look/rings/ocean"), Some(&serde_json::json!("bars")));
+
+        // A ready-made one asks for no colors, so the song keeps its own as they are when it is made.
+        s.click("Lightning Sea");
+        s.settle();
+        assert!(s.find("Delete\u{2026}").is_none(), "only one's own sets can be deleted");
+        s.app.add_to_queue(&info, &["Other".to_string()], false);
+        assert_eq!(s.app.queue.last().unwrap().colors, None);
+        s.click("Mine");
+        s.settle();
+        s.click("Delete\u{2026}");
+        s.settle();
+        s.click("Delete this set");
+        s.settle();
+        assert!(s.app.sets.is_empty() && s.app.set_shown(&info).unwrap().0.name == "Lightning Sea");
+        assert!(s.clashes.is_empty(), "{:?}", s.clashes);
     }
 }

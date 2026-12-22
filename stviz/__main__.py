@@ -31,7 +31,7 @@ from . import config
 from .gl import ROOT, Engine, disc_spec, manifest, palettes
 from .cover import load as load_cover
 from .encode import duration as _duration
-from .looks import Look, choose, keep, legacy, load_state, recall, remember, resolve, save_state, visuals
+from .looks import Look, choose, keep, legacy, load_state, read, recall, remember, resolve, save_state, visuals
 from .mood import measure, place
 from .pipeline import prepare, render_song
 
@@ -102,8 +102,7 @@ def _saved_look(out: Path) -> Look | None:
     in the project folder remembers for the song. looks.keep() decides which parts of it still hold
     (a retired scene, renamed to start with "_", does not)."""
     try:
-        d = json.loads(out.with_suffix(".look.json").read_text(encoding="utf-8"))
-        return Look(d["main"], d.get("drop"), d.get("palette", "cover"), float(d["seed"]), d.get("circle"), d.get("mood"))
+        return read(json.loads(out.with_suffix(".look.json").read_text(encoding="utf-8")))
     except (OSError, ValueError, KeyError, TypeError):
         return recall(out.stem)
 
@@ -203,6 +202,8 @@ class Job:
     look: str | None        # a visual asked for, by scene id; None: each song gets the one that fits it
     redo: str               # songs that already have a video: "skip", "new" (again, with a new look) or "keep" (again, as they are)
     quality: str            # a key of config.toml [quality]
+    drop_look: str | None = None      # with a look: the one every drop switches to
+    appearance: dict | None = None    # with a look: colours, framing and reactions in place of each song's own (cover.tuning)
 
 
 def _list_songs(songs: list[Path], done: set, songs_dir: Path, out_dir: Path) -> None:
@@ -396,7 +397,8 @@ def run(job: Job, cfg: dict, out_dir: Path, done: set, confirm: bool = False, em
                 if saved is None:
                     if keeps:
                         print("      no usable saved look: picking a new one")
-                    look = choose(song.stem, bool(f.drops), cfg, state, rng, mood=mood(), want=want)
+                    look = choose(song.stem, bool(f.drops), cfg, state, rng, mood=mood(), want=want,
+                                  want_drop=job.drop_look, appearance=job.appearance)
                 else:                                                # same scene and seed, today's settings for the rest
                     look = keep(saved, song.stem, bool(f.drops), cfg, state, rng, mood=saved.mood or mood())
                     if look.main != saved.main:
@@ -411,7 +413,7 @@ def run(job: Job, cfg: dict, out_dir: Path, done: set, confirm: bool = False, em
                 print(f"      look: {_describe(look)}")
                 tell({"event": "look", "index": k, "title": song.stem, "out": str(out), "text": _describe(look), "drops": f.drops, "rings": f.rings,
                       "seconds": f.duration, "look": {"main": look.main, "drop": look.drop, "circle": look.circle,
-                                                      "palette": look.palette, "seed": look.seed, "mood": look.mood}})
+                                                      "palette": look.palette, "seed": look.seed, "mood": look.mood, **look.asked()}})
                 from . import timing                                          # lyrics show on every look
                 say = lambda x, k=k, t=song.stem: tell({"event": "lyrics", "index": k, "title": t, "frac": round(x, 3)})
                 note = timing.prepare(ROOT, song, cfg, f.duration, say if emit else lambda x: print(f"\r      timing the lyrics {x:4.0%}", end=""))

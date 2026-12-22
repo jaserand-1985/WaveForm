@@ -182,7 +182,7 @@ impl App {
                     let path = song.as_ref().map(|s| self.still(s, id, crate::Moment::Drop));
                     let waiting = path.as_ref().is_some_and(|p| !self.failed.contains(p));
                     let path = path.filter(|p| self.ready.contains(p));
-                    let response = views::tile(ui, width, path.as_deref(), title, *id == current, 0.0, true, waiting);
+                    let response = views::tile(ui, width, &[path.as_deref()], title, *id == current, 0.0, true, waiting);
                     if response.on_hover_text("Make this what \"Default\" means").clicked() && *id != current {
                         picked = Some(id.clone());
                     }

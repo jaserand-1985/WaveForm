@@ -1595,6 +1595,19 @@ def drop_mix(f: Features, share: float = 0.35, min_len: float = 12.0) -> np.ndar
     return _env(mask, f.fps, 0.03, 0.8)
 
 
+def whole_drops(f: Features) -> np.ndarray:
+    """drop_mix for a drop look that was asked for, which has the whole of every drop. A main drop cuts to it under its
+    flash, a soft drop fades to it, and between two drops less than 2 s apart it stays."""
+    ease = lambda t: (u := np.clip(t, 0.0, 1.0)) * u * (3 - 2 * u)
+    mix, i, events = np.zeros(f.n), np.arange(f.n, dtype=np.float64), events_of(f)
+    for k, (a, b, main) in enumerate(events):
+        if k + 1 < len(events) and (events[k + 1][0] - b) / f.fps < 2.0:
+            b = max(b, events[k + 1][0])
+        come = ease((i - a + 1) / f.fps / (0.05 if main else 0.5))
+        mix = np.maximum(mix, np.minimum(come, 1 - ease((i - b) / f.fps / 1.2)))
+    return mix.astype(np.float32)
+
+
 # ------------------------------------------------------------------------------ debug / test
 
 def debug_image(f: Features, out_png: str, title: str = "") -> None:

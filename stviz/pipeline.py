@@ -15,7 +15,7 @@ import numpy as np
 
 from . import cover, encode
 from .config import write_atomic
-from .analyze import Features, drop_mix
+from .analyze import Features, drop_mix, whole_drops
 from .encode import open_encoder
 from .gl import ROOT, Engine, cover_px, hex_to_linear, song_gain, song_soft
 from .overlay import title_alpha, title_card
@@ -105,24 +105,28 @@ def _render(song: Path, out: Path, cfg: dict, f: Features, look, progress, gpu) 
         a, b = eng.load(look.main), (eng.load(look.drop) if look.drop else None)
         circle = eng.load(look.circle or "circle_none")            # the disc is always on
         eng.hit_soft = float(a.meta.get("hit_soft", 0.0))          # a world that wants its hits softer than the song's (emblem)
-        eng.ring_soft = float(a.meta.get("ring_soft", 0.0))        # or only the drop's ring (eclipse, skyline)
-        eng.ring_hold = float(a.meta.get("ring_hold", 0.0))        # a drop's row kept longer (cymatics' wave train)
+        circle_b = eng.load(look.drop_circle) if b and look.drop_circle and look.drop_circle != circle.id else None
+        eng.ring_soft = float((b or a).meta.get("ring_soft", 0.0)) # or only the drop's ring (eclipse, skyline)
+        eng.ring_hold = max(float(s.meta.get("ring_hold", 0.0)) for s in (a, b or a))      # a drop's row kept longer (cymatics' wave train)
         # The look's colours: from the cover, the channel's own or a named palette, or the song's own (the app's Colors)
-        own = cover.song_tuning(cfg, song.stem)
+        own = cover.tuning(look.appearance) if look.appearance else cover.song_tuning(cfg, song.stem)
         eng.react = cover.reacting(cfg.get("react"), own)          # the owner's multipliers on the house reactions, or the song's own
         eng.cover_fit, eng.vignette, eng.cover_light = cover.framing(own)  # how much of its cover a look spreads behind shows, its vignette, its light
         name, colors = cover.look_colors(art, look.palette, own)
         shown = colors if cover.recolored(own) or name in ("cover", "emblem") else None    # a named palette's backdrop: as before
-        back, disc = cover.dress(art, a.meta, name, cover_px(h, a, b), shown, str(cfg["look"].get("badge") or ""),
-                                 tuned=cover.recolored(own), disc=(own or {}).get("badge"),
-                                 equalizer=bool((own or {}).get("equalizer")), fit=eng.cover_fit,
-                                 badge_recolor=bool(cfg["look"].get("badge_recolor", True)),     # Settings: the middle in the look's colours
-                                 cover_recolor=bool(cfg["look"].get("cover_recolor", False)))
+        dress = lambda s: cover.dress(art, s.meta, name, cover_px(h, a, b), shown, str(cfg["look"].get("badge") or ""),
+                                      tuned=cover.recolored(own), disc=(own or {}).get("badge"),
+                                      equalizer=bool((own or {}).get("equalizer")), fit=eng.cover_fit,
+                                      badge_recolor=bool(cfg["look"].get("badge_recolor", True)),     # Settings: the middle in the look's colours
+                                      cover_recolor=bool(cfg["look"].get("cover_recolor", False)))
+        back, disc = dress(a)
         eng.set_art(back)                                      # the cover's square, enlarged with firm edges (the channel look: its backdrop)
+        if b and b.meta.get("disc_art") != a.meta.get("disc_art"):
+            eng.set_drop_art(dress(b)[0])                      # the drop scene spreads the other of those two behind it
         eng.set_cover(disc)                                    # the cover in the disc (the channel look, or a badge the song picked: the badge)
         if mode != "off":
             eng.set_overlay(title_card(w, h, song.stem, cfg["title"]["artist"], cfg["title"]["font"]))
-        mix = drop_mix(f, cfg["look"]["drop_scene_share"]) if b else np.zeros(f.n, np.float32)
+        mix = np.zeros(f.n, np.float32) if not b else whole_drops(f) if look.drop_circle else drop_mix(f, cfg["look"]["drop_scene_share"])
         pal = hex_to_linear(colors)
         # Lyrics, on every look, when the song has them (lyrics/<title>.lrc). On the Default looks the figure makes room
         # under them (gl applies the layout to those only). They were on the Default looks alone at first; the owner then
@@ -141,7 +145,7 @@ def _render(song: Path, out: Path, cfg: dict, f: Features, look, progress, gpu) 
             t = i / f.fps
             fade = _ramp(cfg["timing"]["fade_in"], t) * _ramp(cfg["timing"]["fade_out"], f.duration - t)
             title = title_alpha(t, f.duration, mode) * (1.0 - eng.lyrics.presence(t) if eng.lyrics else 1.0)   # it gives way to lyrics
-            frame = eng.frame(f, i, a, b, mix[i], pal=pal, seed=look.seed, fade=fade, overlay=title, circle=circle)
+            frame = eng.frame(f, i, a, b, mix[i], pal=pal, seed=look.seed, fade=fade, overlay=title, circle=circle, circle_b=circle_b)
             lum[i] = luminance_cells(thumb(frame, w, h))
             try:
                 enc.stdin.write(frame)
@@ -179,7 +183,7 @@ def _render(song: Path, out: Path, cfg: dict, f: Features, look, progress, gpu) 
                  "seed": look.seed, "mood": look.mood,
                  "drops": [list(d) for d in f.drops], "duration": f.duration, "quality": cfg["video"]["quality"],
                  "encoder": stats["encoder"],
-                 "flash": stats["flash"], "flash_over_s": stats["flash_over_s"]}))
+                 "flash": stats["flash"], "flash_over_s": stats["flash_over_s"], **look.asked()}))
         except OSError as e:                               # the video is made: a sidecar held open is a warning, not a failure
             print(f"warning: {side.name} was not written ({e}); looks.json still keeps the look", file=sys.stderr)
         return stats

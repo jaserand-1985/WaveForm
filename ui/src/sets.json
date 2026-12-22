@@ -1,0 +1,14 @@
+[
+  {"name": "Lightning Sea", "look": "ocean", "drop": "voltage", "note": "A calm sea at night until the drop, then lightning."},
+  {"name": "Roots to Stars", "look": "heartwood", "drop": "magnetar", "note": "A tree of light grows with the song and bursts into a star."},
+  {"name": "Event Horizon", "look": "aurora_ii", "drop": "periapsis", "colors": {"react": {"camera": 0.6}}, "note": "Northern lights over a lake, then a black hole. The camera stays calm."},
+  {"name": "Night Drive", "look": "skyline", "drop": "gridrun", "colors": {"from": "vapor", "react": {"camera": 1.4}}, "note": "A city of sound in pink and cyan, then out onto the neon road."},
+  {"name": "Blood Moon", "look": "clouds", "drop": "periapsis", "colors": {"from": "bloodmoon"}, "note": "Red clouds at dusk, then a burning black hole."},
+  {"name": "Resonance", "look": "mandala_ii", "drop": "cymatics", "note": "A flower that opens with the music, then sound made visible in liquid."},
+  {"name": "Shattered Glass", "look": "bokeh", "drop": "default_v4", "note": "Soft city lights, then wings of glass."},
+  {"name": "Total Eclipse", "look": "nebula", "drop": "eclipse_ii", "note": "Drifting through a nebula until the sun goes dark."},
+  {"name": "First Light", "look": "saturn", "drop": "orbit", "note": "A planet and its rings, then sunrise over its horizon."},
+  {"name": "Golden Hour", "look": "heartwood", "drop": "astrolux", "colors": {"from": "gold"}, "note": "A golden tree, then golden clockwork over still water."},
+  {"name": "Inferno", "look": "cubes", "drop": "eclipse_ii", "colors": {"from": "inferno"}, "note": "A glowing city of blocks, then a sun on fire."},
+  {"name": "Overload", "look": "emblem", "drop": "voltage", "note": "The logo in the middle, struck by lightning on every drop."}
+]

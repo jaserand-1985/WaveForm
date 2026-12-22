@@ -21,6 +21,19 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
+## Two looks in one video, and sets (2026-12-22; not released)
+
+- The owner of this copy asked for "combination sets". The engine always could mix a second scene into the drops
+  (`drop_scene_chance`, off); now one can be asked for: a job's `drop_look`, `docs/SCENES.md` section 1a. What luck picks is
+  as it was. `Look` gained `drop_circle` (its presence says the pair was asked for) and `appearance` (a set's colours over
+  the song's own), written to `looks.json`, the sidecar and the `look` event only when there.
+- The app: Pick's *On drops* and *Save as set…*, and the Sets mode (`ui/src/sets.rs`, `sets.json`; `views/looks.rs`). Sets
+  saved in the app are in its own state (`Saved.sets`), not in `user.json`.
+- The twelve ready-made sets were looked at on two songs and measured on a synthetic hard-hitting one: 2.5 flashes a second at
+  most (the two with Voltage), 0 % over 3. Left out because the drop came out darker than what is before it: Ocean with
+  Blob, Saturn with Astrolux.
+- `parity_projection.py` had failed since Heartwood (its stand-in scene lacked `remembers`); fixed here.
+
 ## Heartwood, a new look under Pick (2026-12-21; not released)
 
 - The owner asked for a look of the engine's best, not made for one song. `heartwood.glsl`: a tree of light the song grows
@@ -1437,7 +1450,7 @@ What changed:
 
 - **Retired scenes:** the 6 bad scenes were renamed to start with `_`, plus `_halo`, so none of
   them is ever picked. This also removed every scene that tripped the flash check (kifs, tunnel).
-- **No pairs:** `drop_scene_chance = 0`. Keep-look re-renders also drop the drop scene while the
+- **No pairs by luck:** `drop_scene_chance = 0`. Keep-look re-renders also drop the drop scene while the
   chance is 0.
 - **Circle layer:**
   - `shaders/scenes/circle_{bars,wave,dots,scope,spikes}.glsl`, role `"circle"`, are drawn over

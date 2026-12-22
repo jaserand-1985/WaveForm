@@ -93,6 +93,9 @@ def cases(badge: str, title: str) -> list[dict]:
         case("two worlds, the first reads its past", "_smoke", "circle_dots", "crystal", frames=shots(30, *at, **fades)),
         case("two worlds, the second reads its past", "nebula", "circle_wave", "_scope", frames=shots(30, *at, **fades)),
         case("default look into a world", "default_v4", "circle_none", "clouds", frames=shots(30, *at, **fades)),
+        case("two looks, each with its ring", "ocean", "circle_spikes", "voltage", drop_ring="circle_none", frames=shots(30, *at, **fades)),
+        case("a world into a default look, each with its ring", "clouds", "circle_wave", "default_v3", drop_ring="circle_bars",
+             frames=shots(30, *at, **fades)),
         case("no ring", "ocean", None, frames=shots(30, *moments)),
         case("no cover", "bokeh", bare=True, frames=shots(30, *moments)),
         case("title and fade", "saturn", title=title, frames=shots(30, 1.0, 9.1, fade=0.6, overlay=0.8)),
@@ -135,9 +138,10 @@ def reference(case: dict, heard, part, art: Image.Image) -> np.ndarray:
     w, h = case["size"]
     eng = gl.Engine(w, h, case["samples"])
     try:
-        a, b, ring = (eng.load(case[k]) if case[k] else None for k in ("main", "drop", "ring"))
+        a, b, ring, drop_ring = (eng.load(case[k]) if case.get(k) else None for k in ("main", "drop", "ring", "drop_ring"))
         eng.song, eng.soft = gl.song_gain(place), gl.song_soft(place)
-        eng.hit_soft, eng.ring_soft, eng.ring_hold = (float(a.meta.get(k, 0.0)) for k in ("hit_soft", "ring_soft", "ring_hold"))
+        asks = lambda scene, key: float(scene.meta.get(key, 0.0))
+        eng.hit_soft, eng.ring_soft, eng.ring_hold = asks(a, "hit_soft"), asks(b or a, "ring_soft"), max(asks(a, "ring_hold"), asks(b or a, "ring_hold"))
         own = cover.tuning(case.get("tuning"))
         eng.react = cover.reacting(case["config"].get("react"), own)
         eng.cover_fit, eng.vignette, eng.cover_light = cover.framing(own)
@@ -145,10 +149,13 @@ def reference(case: dict, heard, part, art: Image.Image) -> np.ndarray:
         if not case.get("bare"):
             look = case["config"].get("look", {})
             shown = colors if cover.recolored(own) or name in ("cover", "emblem") else None
-            back, disc = cover.dress(art, a.meta, name, gl.cover_px(h, a, b), shown, look.get("badge", ""), tuned=cover.recolored(own),
-                                     disc=(own or {}).get("badge"), equalizer=bool((own or {}).get("equalizer")), fit=eng.cover_fit,
-                                     badge_recolor=look.get("badge_recolor", True), cover_recolor=look.get("cover_recolor", False))
+            dress = lambda s: cover.dress(art, s.meta, name, gl.cover_px(h, a, b), shown, look.get("badge", ""), tuned=cover.recolored(own),
+                                          disc=(own or {}).get("badge"), equalizer=bool((own or {}).get("equalizer")), fit=eng.cover_fit,
+                                          badge_recolor=look.get("badge_recolor", True), cover_recolor=look.get("cover_recolor", False))
+            back, disc = dress(a)
             eng.set_art(back)
+            if b:
+                eng.set_drop_art(dress(b)[0])
             eng.set_cover(disc)
         if case.get("title"):
             eng.set_overlay(Image.frombytes("RGBA", (w, h), Path(case["title"]).read_bytes()))
@@ -163,7 +170,8 @@ def reference(case: dict, heard, part, art: Image.Image) -> np.ndarray:
         for s in case["frames"]:
             t = s["i"] / f.fps
             title = overlay.title_alpha(t, f.duration, card["mode"]) * (1.0 - eng.lyrics.presence(t)) if card else s["overlay"]
-            px = eng.frame(f, s["i"], a, b, s["mix"], pal=pal, seed=case["seed"], fade=s["fade"], overlay=title, circle=ring)
+            px = eng.frame(f, s["i"], a, b, s["mix"], pal=pal, seed=case["seed"], fade=s["fade"], overlay=title, circle=ring,
+                           circle_b=drop_ring)
             if s["keep"]:
                 out.append(np.frombuffer(px, np.uint8).reshape(h, w, 3))
         return np.stack(out)

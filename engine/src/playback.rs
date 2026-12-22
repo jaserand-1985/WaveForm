@@ -87,12 +87,18 @@ impl Style {
         let ask = |key: &str| meta.get(key).and_then(Value::as_f64).unwrap_or(0.) as f32;
         Self { soft: self.soft.max(ask("hit_soft")), ring_soft: ask("ring_soft"), ring_hold: ask("ring_hold"), soft_rise: ask("soft_rise"), ..self }
     }
+
+    /// The same with a second scene in the drops: how a drop lands is what that one asks.
+    fn for_pair(self, main: &Value, drop: &Value) -> Self {
+        let (a, b) = (self.for_scene(main), self.for_scene(drop));
+        Self { soft: a.soft, ring_hold: a.ring_hold.max(b.ring_hold), ..b }
+    }
 }
 
 impl<'a> Playback<'a> {
-    /// `song` is the song's own style (`Style::from_mood`) and `meta` the main scene's.
-    pub fn new(track: &'a Track, events: &[ExactEvent], fps: usize, song: Style, meta: &Value) -> Result<Self, String> {
-        let style = song.for_scene(meta);
+    /// `song` is the song's own style (`Style::from_mood`), `meta` the main scene's and `drop` the drop scene's.
+    pub fn new(track: &'a Track, events: &[ExactEvent], fps: usize, song: Style, meta: &Value, drop: Option<&Value>) -> Result<Self, String> {
+        let style = drop.map_or_else(|| song.for_scene(meta), |drop| song.for_pair(meta, drop));
         let frames = track.analysis.project(events, fps)?;
         let table = frames.hit_table(style);
         let badge = track.badge(&frames, events, &table.rows)?;
@@ -262,13 +268,13 @@ mod tests {
         let tone = |i: usize| (std::f64::consts::TAU * 200. * (i as f64 + 0.5) / SR as f64).sin() as f32 * 0.5;
         let pcm = (0..2 * SR).map(|i| [tone(i), if i < SR { -tone(i) / 2. } else { tone(i) }]).collect();
         let track = Track::listen(pcm, false).unwrap();
-        let show = Playback::new(&track, &[], 60, Style::default(), &Value::Null).unwrap();
+        let show = Playback::new(&track, &[], 60, Style::default(), &Value::Null, None).unwrap();
         for i in [70, 71, 83] {
             let wave = show.wave(i);
             assert!(wave[WAVE / 2 - 1][0] < 0.02 && wave[WAVE / 2 + 2][0] > 0.02, "frame {i}: {:?}", &wave[WAVE / 2 - 2..WAVE / 2 + 3]);
         }
         let quiet = Track::listen(vec![[0.; 2]; SR], false).unwrap();
-        let show = Playback::new(&quiet, &[], 60, Style::default(), &Value::Null).unwrap();
+        let show = Playback::new(&quiet, &[], 60, Style::default(), &Value::Null, None).unwrap();
         assert_eq!(show.wave(30), [[0.; 2]; WAVE]);
         assert_eq!(show.spectrum(0)[SPECTRUM..], [0; (HISTORY - 1) * SPECTRUM]);
     }

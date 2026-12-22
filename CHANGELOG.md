@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Look: two looks in one video. Under Pick, **On drops** picks a second look: every drop cuts to it as it lands, a soft drop fades to it, and the first look comes back after the drop. Each keeps its own ring and its own picture of the cover behind it.
+- Look: **Sets**, beside Pick: looks that go together, with their rings, colors and reactions, chosen with one click. Twelve come with WaveForm, and each tile shows your song before a drop on its left and in the drop on its right. **Save as set…**, under Pick, keeps the looks you picked under a name of your own, with the song's own appearance if you like. A set's colors go into the video and leave the song's own as they are.
 - Look: Heartwood, under Pick. The song grows a tree of light out of its cover, which rests on dark water. Low notes run through the low boughs and high notes through the top of the crown, bass goes down into the roots, and the water's surface is the sound wave. Every blossom is a note that was played, opened at its moment and as large as it was loud, and it lights up when its pitch sounds again: each song grows its own tree. While a drop builds the blossoms close and the light runs home to the cover; when it lands the light climbs back through the tree and the petals fly. Quiet parts let petals fall and float. At the end the whole song goes by once more, blossom by blossom.
 
 ## 0.1.0.74

@@ -274,10 +274,18 @@ impl App {
     /// in it already takes the new choices in place of its own (the last one added, when it waits more than once);
     /// else it waits in it once more, for another video of it.
     pub fn add_to_queue(&mut self, info: &crate::model::Info, titles: &[String], update: bool) {
-        let look = match self.mode {
-            LookMode::Fits => "random".to_string(),
-            LookMode::Default => "default".to_string(),
-            LookMode::Pick => self.picked.clone(),
+        let set = match self.mode {
+            LookMode::Fits | LookMode::Default => None,
+            LookMode::Pick => Some(self.pick_set()),
+            LookMode::Sets => match self.set_shown(info) {
+                Some((set, _)) => Some(set),
+                None => return,
+            },
+        };
+        let look = match &set {
+            Some(set) => set.look.clone(),
+            None if self.mode == LookMode::Fits => "random".to_string(),
+            None => "default".to_string(),
         };
         let name = |id: &str| info.visuals.iter().find(|v| v.id == id).map_or(id.to_string(), |v| v.title.clone());
         let redo = self.redo_in_force();
@@ -288,6 +296,10 @@ impl App {
             for key in ["songs_dir", "output_dir", "added_songs"] {
                 map.remove(key);
             }
+        }
+        // A set's rings, for the songs made with it only.
+        for (look, ring) in set.iter().flat_map(|s| s.looks()).filter_map(|(look, ring)| Some((look, ring?))) {
+            settings["look"]["rings"][look] = json!(ring);
         }
         let default = self.default_look(info);
         for title in titles {
@@ -303,14 +315,25 @@ impl App {
                     _ => "fits its mood".to_string(),
                 },
                 LookMode::Default => format!("{} (default)", name(&default)),
-                // The ring chosen for it in the Look column, if any (else the one that suits the song).
-                LookMode::Pick => match self.settings.pointer(&format!("/look/rings/{}", self.picked)).and_then(serde_json::Value::as_str) {
-                    Some(ring) => format!("{}, {ring} ring", name(&self.picked)),
-                    None => name(&self.picked),
-                },
+                LookMode::Pick | LookMode::Sets => {
+                    let set = set.clone().unwrap_or_default();
+                    // The ring chosen for it in the Look column, if any (else the one that suits the song).
+                    let ring = settings.pointer(&format!("/look/rings/{}", set.look)).and_then(serde_json::Value::as_str).map(str::to_string);
+                    let words = crate::sets::Set { ring, ..set.clone() }.words(info);
+                    if set.name.is_empty() { words } else { format!("{}: {words}", set.name) }
+                }
             };
-            let item =
-                crate::model::Queued { title: title.clone(), look: look.clone(), look_words, redo, quality: quality.clone(), settings: settings.clone() };
+            let colors = set.as_ref().filter(|s| s.colors.is_some()).and_then(|s| s.colors_over(song.and_then(|s| s.colors.as_ref())));
+            let item = crate::model::Queued {
+                title: title.clone(),
+                look: look.clone(),
+                look_words,
+                redo,
+                quality: quality.clone(),
+                settings: settings.clone(),
+                drop_look: set.as_ref().and_then(|s| s.drop.clone()),
+                colors,
+            };
             match at {
                 Some(i) => self.queue[i] = item,
                 None => self.queue.push(item),
@@ -459,7 +482,11 @@ impl App {
         let why = self.info.as_ref().and_then(|info| {
             if !info.songs.iter().any(|s| s.title == item.title) {
                 Some("Not in the list any more: gone from its folder, or taken off the list.".to_string())
-            } else if !matches!(item.look.as_str(), "random" | "default") && !info.visuals.iter().any(|v| v.id == item.look) {
+            } else if [Some(&item.look), item.drop_look.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|look| !matches!(look.as_str(), "random" | "default") && !info.visuals.iter().any(|v| &v.id == look))
+            {
                 Some(format!("Its look ({}) is not in this version of WaveForm: add it again with another.", item.look_words))
             } else {
                 None
@@ -519,8 +546,10 @@ impl App {
                     // "ocean + ring spikes | colors from the cover | seed ..." -> "Ocean, spikes ring".
                     let first = text.split(" | ").next().unwrap_or(text);
                     let (id, ring) = first.split_once(" + ring ").unwrap_or((first, "none"));
-                    let title = self.info.as_ref().map_or(id.to_string(), |i| i.look_title(id));
-                    let short = if ring == "none" { title } else { format!("{title}, {ring} ring") };
+                    // "ocean -> voltage on drops"
+                    let (id, drop) = id.split_once(" -> ").map_or((id, None), |(id, drop)| (id, drop.strip_suffix(" on drops")));
+                    let look = crate::model::SavedLook { main: id.to_string(), drop: drop.map(str::to_string), circle: Some(ring.to_string()) };
+                    let short = self.info.as_ref().map_or(id.to_string(), |i| look.words(i));
                     views::quiet(ui, short).on_hover_text(text);
                     let target = if current.frames > 0.0 { (current.frame / current.frames) as f32 } else { 0.0 };
                     let shown = ui.ctx().animate_value_with_time(egui::Id::unique(("bar", current.index)), target, 0.4);
@@ -640,7 +669,8 @@ fn keep_known(snapshot: &mut serde_json::Value, known: &serde_json::Value) {
     let (Some(map), Some(known)) = (snapshot.as_object_mut(), known.as_object()) else { return };
     map.retain(|key, _| known.contains_key(key));
     for (key, value) in map.iter_mut() {
-        if value.is_object() {
+        // The rings are by look: a set's are not among the ones chosen in the Look column.
+        if value.is_object() && key != "rings" {
             keep_known(value, &known[key]);
         }
     }
@@ -685,9 +715,9 @@ mod tests {
 
     #[test]
     fn a_queued_song_keeps_only_settings_this_version_knows() {
-        let mut snapshot = serde_json::json!({"react": {"flash": 0.5, "gone": 1}, "old": true, "title": {"show": "off"}});
-        let known = serde_json::json!({"react": {"flash": 1.0, "camera": 1.0}, "title": {"show": "intro"}});
+        let mut snapshot = serde_json::json!({"react": {"flash": 0.5, "gone": 1}, "old": true, "title": {"show": "off"}, "look": {"rings": {"clouds": "wave"}}});
+        let known = serde_json::json!({"react": {"flash": 1.0, "camera": 1.0}, "title": {"show": "intro"}, "look": {"rings": {}}});
         super::keep_known(&mut snapshot, &known);
-        assert_eq!(snapshot, serde_json::json!({"react": {"flash": 0.5}, "title": {"show": "off"}}));
+        assert_eq!(snapshot, serde_json::json!({"react": {"flash": 0.5}, "title": {"show": "off"}, "look": {"rings": {"clouds": "wave"}}}));
     }
 }

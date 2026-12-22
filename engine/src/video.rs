@@ -118,7 +118,10 @@ impl Film<'_> {
 
         let mut stage = Stage::new(self.root, w, h, samples as usize)?;
         eprintln!("gpu: {} | {w}x{h} x{samples}", stage.draw.card());
-        let own = cover::song_tuning(self.root, cfg, &song.title);
+        let own = match &look.appearance {
+            Some(asked) => cover::tuning(self.root, Some(asked))?,
+            None => cover::song_tuning(self.root, cfg, &song.title),
+        };
         let act = stage.prepare(cfg, song, look, own.as_ref(), fps as usize)?;
         if mode != "off" {
             let words = |key: &str| title[key].as_str().unwrap_or("");
@@ -126,7 +129,6 @@ impl Film<'_> {
         }
         let n = act.show.frames.n;
         let duration = act.show.at(0).duration;
-        let mix = if look.drop.is_some() { act.show.frames.mix(cfg["look"]["drop_scene_share"].as_f64().unwrap_or(0.35)) } else { vec![0.; n] };
         let [fade_in, fade_out] = ["fade_in", "fade_out"].map(|k| cfg["timing"][k].as_f64().unwrap_or(0.));
 
         let (crf, qp) = (cfg["video"]["crf"].as_i64().unwrap_or(16), quality["gpu_qp"].as_i64().unwrap_or(16));
@@ -137,12 +139,12 @@ impl Film<'_> {
         let mut pipe = job.ffmpeg.stdin.take().ok_or_else(|| "ffmpeg has no input".to_string())?;
         // Each frame's light, for the flash check and the check of a graphics card's video.
         let mut light = Vec::with_capacity(n);
-        for (i, &mix) in mix.iter().enumerate() {
+        for i in 0..n {
             let t = i as f64 / f64::from(fps);
             let fade = ramp(fade_in, t) * ramp(fade_out, duration - t);
             // The title gives way to lyrics.
             let overlay = title_alpha(t, mode) * (1. - stage.draw.lyrics_presence(t));
-            let frame = stage.frame(&act, i, f64::from(mix), fade, overlay)?;
+            let frame = stage.frame(&act, i, fade, overlay)?;
             light.push(flash::luminance(&frame, w as usize, h as usize));
             if pipe.write_all(&frame).is_err() {
                 return Err(match gpu {
@@ -200,6 +202,7 @@ impl Film<'_> {
         if let Value::Object(new) = new {
             all.extend(new);
         }
+        all.extend(look.asked());
         Value::Object(all)
     }
 }
@@ -284,7 +287,7 @@ mod tests {
         cfg["quality"]["test"] = json!({ "width": 320, "height": 180, "fps": 30, "samples": 1 });
         let track = Track::decode(&sound, true).unwrap();
         let song = Song::new(&sound, track, vec![], RgbImage::from_fn(64, 64, |x, y| Rgb([x as u8 * 3, y as u8 * 3, 90])));
-        let look = Look { main: "ocean".into(), drop: None, palette: "cover".into(), seed: 0.5, circle: None, mood: None };
+        let look = Look { main: "ocean".into(), seed: 0.5, ..Look::default() };
         let film = Film { root, cfg: &cfg, quality: "test", song: &song, look: &look, out: &dir.join("Tone.mp4") };
         static MISSING: GpuEncoder = GpuEncoder { maker: "Test", codec: "h264_missing", args: &[] };
         let made = film.make_with(Some(&MISSING), &mut |_, _| {}).unwrap();

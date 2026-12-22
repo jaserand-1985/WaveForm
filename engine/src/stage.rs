@@ -65,6 +65,9 @@ fn seconds(exact: usize) -> f64 {
     (exact as f64 * 1000. / EXACT as f64).round() / 1000.
 }
 
+/// Behind the main scene, behind the drop's when it has its own, and what is in the disc.
+type Pictures = (Rc<RgbImage>, Option<Rc<RgbImage>>, Rc<Middle>);
+
 /// A renderer that compiles each scene once and keeps it for the next look.
 pub struct Stage {
     pub draw: Renderer,
@@ -73,7 +76,7 @@ pub struct Stage {
     root: PathBuf,
     scenes: HashMap<String, Scene>,
     /// The pictures on the graphics card now.
-    shown: Option<(Rc<RgbImage>, Rc<Middle>)>,
+    shown: Option<Pictures>,
 }
 
 /// One look of one song on a stage.
@@ -83,6 +86,8 @@ pub struct Act<'a> {
     pub colors: Vec<String>,
     look: Look,
     palette: [[f32; 3]; 5],
+    /// Per frame, how much of the drop's scene shows.
+    pub mix: Vec<f32>,
 }
 
 impl Stage {
@@ -101,15 +106,22 @@ impl Stage {
     /// Set a look up. `own` is the song's own colors, framing and reactions (`cover::tuning`), `cfg` the merged settings.
     pub fn prepare<'a>(&mut self, cfg: &Value, song: &'a Song, look: &Look, own: Option<&Value>, fps: usize) -> Result<Act<'a>, String> {
         let mut rest = 0_f64;
-        for id in [look.drop.as_deref(), Some(ring_of(look)), Some(&look.main)].into_iter().flatten() {
-            let scene = self.scene(id)?;
-            if id != ring_of(look) {
-                rest = rest.max(scene.disc[2]);
-            }
+        for id in [look.drop.as_deref(), Some(&look.main)].into_iter().flatten() {
+            rest = rest.max(self.scene(id)?.disc[2]);
+        }
+        for id in [Some(ring_of(look)), look.drop_circle.as_deref()].into_iter().flatten() {
+            self.scene(id)?;
         }
         let meta = &self.scenes[&look.main].meta;
-        let channel = meta.get("disc_art").and_then(Value::as_str) == Some("emblem");
-        let show = Playback::new(&song.track, &song.events, fps, Style::from_mood(look.mood), meta)?;
+        let drop_meta = look.drop.as_ref().map(|id| &self.scenes[id].meta);
+        let is_channel = |meta: &Value| meta.get("disc_art").and_then(Value::as_str) == Some("emblem");
+        let channel = is_channel(meta);
+        let show = Playback::new(&song.track, &song.events, fps, Style::from_mood(look.mood), meta, drop_meta)?;
+        let mix = match (&look.drop, &look.drop_circle) {
+            (None, _) => vec![0.; show.frames.n],
+            (_, Some(_)) => show.frames.whole_drops(),
+            _ => show.frames.mix(cfg["look"]["drop_scene_share"].as_f64().unwrap_or(0.35)),
+        };
 
         self.draw.react = serde_json::from_value(json!(cover::reacting(cfg.get("react"), own))).map_err(|e| e.to_string())?;
         self.draw.framing = cover::framing(own);
@@ -119,17 +131,29 @@ impl Stage {
         let name = if channel && !given { "emblem" } else { &name };
         let px = ((rest * f64::from(self.size.1) * 1.06).ceil() as u32).max(8);
         let dress = Dress::new(cfg, own, name, given.then_some(&colors[..]));
-        let (behind, middle) = dress.pictures(&self.root, &song.art, meta, px, &mut song.closet.borrow_mut())?;
-        let same = |shown: &(Rc<RgbImage>, Rc<Middle>)| (Rc::ptr_eq(&shown.0, &behind), Rc::ptr_eq(&shown.1, &middle));
+        let mut closet = song.closet.borrow_mut();
+        let (behind, middle) = dress.pictures(&self.root, &song.art, meta, px, &mut closet)?;
+        // The Default looks spread another picture behind them than the worlds do. The disc keeps the main look's.
+        let drop_behind = match drop_meta.filter(|drop| is_channel(drop) != channel) {
+            Some(drop) => Some(dress.pictures(&self.root, &song.art, drop, px, &mut closet)?.0),
+            None => None,
+        };
+        let same = |shown: &Pictures| {
+            let both = match (&shown.1, &drop_behind) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (a, b) => a.is_none() && b.is_none(),
+            };
+            (both && Rc::ptr_eq(&shown.0, &behind), Rc::ptr_eq(&shown.2, &middle))
+        };
         let (same_art, same_middle) = self.shown.as_ref().map_or((false, false), same);
         self.shown = None;
         if !same_art {
-            self.draw.set_art(&behind)?;
+            self.draw.set_art(&behind, drop_behind.as_deref())?;
         }
         if !same_middle {
             self.draw.set_cover(Some(&middle))?;
         }
-        self.shown = Some((behind, middle));
+        self.shown = Some((behind, drop_behind, middle));
 
         let palette = scenes::hex_to_linear(&colors).try_into().map_err(|_| "a look has five colors")?;
         self.draw.set_lyrics(None);
@@ -144,27 +168,30 @@ impl Stage {
                 self.draw.layout = lyrics::LAYOUT;
             }
         }
-        Ok(Act { show, colors, look: look.clone(), palette })
+        Ok(Act { show, colors, look: look.clone(), palette, mix })
     }
 
-    /// Frame `i` as RGB. `mix` is how much of the drop's scene shows, `fade` 0 is black, `overlay` is the title's opacity.
-    pub fn frame(&mut self, act: &Act, i: usize, mix: f64, fade: f64, overlay: f64) -> Result<Vec<u8>, String> {
+    /// Frame `i` as RGB. `fade` 0 is black, `overlay` is the title's opacity.
+    pub fn frame(&mut self, act: &Act, i: usize, fade: f64, overlay: f64) -> Result<Vec<u8>, String> {
         let look = &act.look;
-        let [main, drop, ring] = self.scenes.get_disjoint_mut([look.main.as_str(), look.drop.as_deref().unwrap_or(""), ring_of(look)]);
-        let shot = Shot { palette: act.palette, seed: look.seed, mix, fade, overlay };
-        self.draw.frame(&act.show, i, main.ok_or("the look is not set up")?, drop, ring, &shot)
+        let ring = ring_of(look);
+        let drop_ring = look.drop_circle.as_deref().filter(|r| look.drop.is_some() && *r != ring);
+        let ids = [look.main.as_str(), look.drop.as_deref().unwrap_or("no drop"), ring, drop_ring.unwrap_or("no other ring")];
+        let [main, drop, ring, drop_ring] = self.scenes.get_disjoint_mut(ids);
+        let shot = Shot { palette: act.palette, seed: look.seed, mix: f64::from(act.mix[i]), fade, overlay };
+        self.draw.frame(&act.show, i, main.ok_or("the look is not set up")?, drop, ring, drop_ring, &shot)
     }
 
     /// Frame `i` on its own. A scene that reads its own past first draws the 150 frames before it.
     pub fn still(&mut self, act: &Act, i: usize) -> Result<Vec<u8>, String> {
-        let main = self.scenes.get(&act.look.main).ok_or("the look is not set up")?;
-        if main.feedback {
-            self.draw.reset(main);
+        let scenes: Vec<&Scene> = [Some(&act.look.main), act.look.drop.as_ref()].into_iter().flatten().filter_map(|id| self.scenes.get(id)).collect();
+        if scenes.iter().any(|s| s.feedback) {
+            scenes.iter().for_each(|s| self.draw.reset(s));
             for j in i.saturating_sub(150)..i {
-                self.frame(act, j, 0., 1., 0.)?;
+                self.frame(act, j, 1., 0.)?;
             }
         }
-        self.frame(act, i, 0., 1., 0.)
+        self.frame(act, i, 1., 0.)
     }
 }
 

@@ -50,14 +50,14 @@ parse it. Exit code 0 done, 1 could not start or a song failed, 2 the request wa
 | `covers` | `{"out_dir", "size"}` | `{"title", "path"}` per song, then `{"event":"end","count"}` |
 | `settings` | settings object | `{"saved", "settings"}`: user.json keeps what differs from config.toml (so a later default still arrives) and what was chosen before until it is changed back to the default, and the drops placed in the app; a quality or default look that no longer exists is let go; a videos folder in the songs folder is refused |
 | `timeline` | `{"song", "points"}` | `{"title", "seconds", "level": [0..1], "hits": [[s, strength]], "found": [{"t", "main"}], "pinned", "source"}` |
-| `colors` | `{"song"}`, or `{"song", "set": {...} \| null}` | what the song's colours start from (`cover`, `emblem`, `palettes`: five `#rrggbb` each), its own (`colors`, user.json `colors`) and the tested `lightness` per stop; with `set`, saves its own (`from`, `hue` -180..180, `vivid` 0..2, `stops`: five colours or null, `badge`, `react`: the song's own camera, kick_light, flash 0..2; `stviz.cover.tuning`) -> `{"saved", "colors"}`. A `still` item's `colors` draws it with colours not saved yet |
+| `colors` | `{"song"}`, or `{"song", "set": {...} \| null}` | what the song's colours start from (`cover`, `emblem`, `palettes`: five `#rrggbb` each), its own (`colors`, user.json `colors`) and the tested `lightness` per stop; with `set`, saves its own (`from`, `hue` -180..180, `vivid` 0..2, `stops`: five colours or null, `badge`, `react`: the song's own camera, kick_light, flash 0..2; `stviz.cover.tuning`) -> `{"saved", "colors"}`. A `still` item's `colors` draws it with colours not saved yet; its `drop_look`, `ring` and `drop_ring` draw it as a set |
 | `encoders` | `{}` | `{"gpu": {"maker", "codec"} \| null}`: the graphics card encoder a render would use with `video.encoder` "gpu" (NVIDIA, AMD, Intel: the first whose test encode decodes right; a second or two) |
 | `drops` | `{"song", "drops": [73.4, "113.0 soft"] \| null}` | `{"saved", "pinned", "source"}`: the song's list goes to user.json `drops` and wins over config.toml's; `[]` means no drops; null removes it |
 | `audio` | `{"song", "start", "seconds", "out"}` | `{"path", "start", "seconds"}`: that stretch as a WAV (at most 900 s: the timing editor takes the whole song), to listen round a drop |
 | `lyrics` | `{"song"}` and a change: `text`, `on`, `style`, `skip_parens`, `time`, `timing: {"lines"}` (a timing by hand), `forget_timing` | the song's lyrics as they stand: `lines`, `timed` (auto, hand, own or null), `timed_lines` (every line with `t0` or null, `words`, `end`, `check`), `written_lines`, `marked`, `before`, ... (the docstring of `stviz/api.py lyrics`) |
 
 `info.songs[]`: `title`, `file`, `done` (has a video), `video` (its path or null), `look` (the saved look or
-null: `main`, `circle`, `palette`, `seed`), `drops` (the owner's list for the song or null).
+null: `main`, `drop`, `circle`, `palette`, `seed`), `drops` (the owner's list for the song or null).
 `info.songs[].seconds`: the song's length (ffprobe, cached in `.cache/durations.json`). `info.estimate{quality}`:
 `mb_per_s` and `render_x` (render seconds per second of music), for the summary before a render.
 `info.visuals[]`: `id`, `title`, `kind` (`default`, `channel`, `world`, `pick`: new, shown in Pick only until approved, `legacy`), `family`, `rings`, `energy`.
@@ -68,12 +68,14 @@ A job:
 
     {"songs": ["Sea of Glass", "Unseen"] | "all" | "new",
      "look": "random" | "default" | "<visual id>",
+     "drop_look": "<visual id>",                               optional, with a "look": the one every drop switches to
+     "colors": { ...as `colors` below saves them... },         optional, with a "look": in place of the song's own
      "redo": "skip" | "new" | "keep",
      "quality": "draft" | "standard" | "high",
      "settings": { ...this run only, same shape as the settings object... }}
 
 `redo` is about songs that already have a video: leave them, make them again with a new look, or make them again
-exactly as they are (same world, ring and seed, today's engine). `look` other than random with `redo: "keep"` is
+exactly as they are (same worlds, rings, colors asked for and seed, today's engine). `look` other than random with `redo: "keep"` is
 refused.
 
 Events of `render`, in order:
@@ -82,6 +84,8 @@ Events of `render`, in order:
     {"event":"song","index":1,"of":3,"title":"..."}
     {"event":"look","index":1,"title":"...","text":"ocean + ring spikes | colors from the cover | seed 0.5598 ...",
      "seconds":182.0,"drops":[[52.6,74.2],...],"rings":[52.6,...],"look":{"main","drop","circle","palette","seed","mood"}}
+     with a "drop_look" `text` starts "ocean -> voltage on drops + ring spikes" and `look` has "drop_circle", the second
+     look's ring; with "colors", `look` has them as "appearance"
     {"event":"progress","index":1,"frame":812,"frames":10920,"fps":41.3,"eta_s":244.7}      at most 4 a second
     {"event":"done","index":1,"title":"...","path":"...mp4","seconds":265.1,"mb":512.3,"flash":1.4,"flash_over_s":0.0}
     {"event":"failed","index":1,"title":"...","message":"..."}
@@ -120,6 +124,7 @@ If the app needs something the engine does not say, add it to `stviz/api.py`, it
       src/main.rs        window, fonts, theme, single instance
       src/engine.rs      the child process: spawn, Job Object, a reader thread that turns lines into messages
       src/model.rs       what the app knows: songs, visuals, settings, the queue, the run in progress
+      src/sets.rs        sets: two looks, rings and colors under one name; sets.json has the ready-made ones
       src/theme.rs       every colour, size and radius in one place
       src/views/         songs.rs  looks.rs  run.rs  settings.rs  problems.rs
       src/cache.rs       pictures on disk: covers and look stills, keyed and aged
@@ -171,7 +176,7 @@ One window, dark, 1180 x 760 at least, resizable. Three columns and a status lin
 Three small buttons: All, Not made (the common case, and what the app selects on start), None. The count of
 selected songs is always visible.
 
-**Look.** Three choices as a segmented control:
+**Look.** Four choices as a segmented control:
 - *Fits each song*: the engine picks the world that suits each song's mood. The gallery is dimmed and says so.
 - *Default*: the channel look. Shows the three versions side by side (default, v2, v3) and uses the one set in
   Settings.
@@ -183,6 +188,11 @@ selected songs is always visible.
   *Ring* row under it: Auto (the ring that suits each song's energy, picked when its video is made) or one of its
   rings, kept for that look in every video and picture (`look.rings`, `{visual id: style}`, also under Fits each
   song). A render takes its job's `look.rings` whole, so a song in the queue keeps the ring it was added with.
+  Above the gallery a second row says which look it picks: *Look*, or *On drops*, another one that every drop switches to
+  and back from (first tile: Same look). *Save as set…* keeps both, their rings and, if wished, the song's appearance.
+- *Sets*: looks that go together under one name (`ui/src/sets.rs`): the ones saved here first, then the ready-made ones
+  (`ui/src/sets.json`). A tile is the set before a drop on its left half and in it on its right half. A set's colors and
+  reactions go over each song's own and into its job; they are not saved to the song.
 With no song selected the gallery shows the last pictures it had, dimmed.
 
 **Render.** A summary in words ("3 songs, high quality, about 1.6 GB, 14 min"), the question about songs that

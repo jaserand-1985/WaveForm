@@ -14,8 +14,9 @@ use serde_json::{Value, json};
 
 use crate::api::{self, MB_PER_S, say};
 use crate::config;
+use crate::cover;
 use crate::encode;
-use crate::looks::{self, Look};
+use crate::looks::{self, Look, Want};
 use crate::scenes;
 use crate::stage::Song;
 use crate::timing;
@@ -49,12 +50,21 @@ pub fn render(root: &Path, job: &Value) -> Result<i32, String> {
     }
     let picked = pick(job.get("songs"), songs, &done)?;
     let man = scenes::manifest(root);
-    let want = looks::resolve(given("look").and_then(Value::as_str), &cfg, &man)?;
+    let text = |key: &str| given(key).and_then(Value::as_str);
+    let look = looks::resolve(text("look"), &cfg, &man)?;
+    let want = Want {
+        drop: looks::resolve_drop(text("drop_look"), look.as_deref().unwrap_or_default(), &cfg, &man)?,
+        appearance: cover::tuning(root, given("colors"))?,
+        look,
+    };
+    if want.look.is_none() && (want.drop.is_some() || want.appearance.is_some()) {
+        return Err("\"drop_look\" and \"colors\" go with a \"look\" that is asked for".into());
+    }
     let redo = match given("redo").map(|r| r.as_str().unwrap_or("?")) {
-        None | Some("") if want.is_some() => Redo::New,
+        None | Some("") if want.look.is_some() => Redo::New,
         None | Some("" | "skip") => Redo::Skip,
         Some("new") => Redo::New,
-        Some("keep") if want.is_some() => {
+        Some("keep") if want.look.is_some() => {
             return Err("\"redo\": \"keep\" keeps each song's saved look; \"look\" asks for another. Use one of them.".into());
         }
         Some("keep") => Redo::Keep,
@@ -90,8 +100,8 @@ struct Batch<'a> {
     /// The songs that have a video.
     done: HashMap<PathBuf, PathBuf>,
     man: BTreeMap<String, Value>,
-    /// The look asked for. Without one each song gets a look that fits it.
-    want: Option<String>,
+    /// Without a look here each song gets one that fits it.
+    want: Want,
     redo: Redo,
 }
 
@@ -162,11 +172,13 @@ impl Batch<'_> {
             clear(&out.with_extension("part.mp4"))?;
         }
         let fps = self.cfg["quality"][&self.quality]["fps"].as_u64().ok_or("the settings give no fps")? as usize;
+        let mut told = json!({ "main": look.main, "drop": look.drop, "circle": look.circle, "palette": look.palette, "seed": look.seed, "mood": look.mood });
+        told.as_object_mut().expect("an object").extend(look.asked());
         let duration = song.track.analysis.project(&song.events, fps)?.n as f64 / fps as f64;
         say(&json!({
             "event": "look", "index": index, "title": title, "out": out.to_string_lossy(), "text": describe(&look),
             "drops": song.drops(), "rings": song.rings(), "seconds": duration,
-            "look": { "main": look.main, "drop": look.drop, "circle": look.circle, "palette": look.palette, "seed": look.seed, "mood": look.mood },
+            "look": told,
         }));
         let mut listening = |x: f64| say(&json!({ "event": "lyrics", "index": index, "title": title, "frac": timing::rounded(x, 3) }));
         if let Some(note) = timing::prepare(root, path, &self.cfg, duration, &mut listening) {
@@ -192,7 +204,7 @@ impl Batch<'_> {
         let (root, title) = (self.root, song.title.as_str());
         let done = self.done.contains_key(&song.path);
         let known = done || looks::recall(root, title).is_some();
-        let keeps = self.want.is_none() && known && (self.redo == Redo::Keep || self.redo == Redo::Skip && !done);
+        let keeps = self.want.look.is_none() && known && (self.redo == Redo::Keep || self.redo == Redo::Skip && !done);
         let has_drops = !song.events.is_empty();
         if let Some(saved) = keeps.then(|| looks::saved_look(root, own_name)).flatten() {
             let mood = saved.mood.map_or_else(|| song.mood(), Ok)?;
@@ -200,7 +212,7 @@ impl Batch<'_> {
             return looks::keep(root, &saved, of, &self.cfg, &self.man, state, rng);
         }
         let of = looks::Song { title, has_drops, mood: Some(song.mood()?) };
-        looks::choose(root, of, &self.cfg, &self.man, state, rng, self.want.as_deref())
+        looks::choose(root, of, &self.cfg, &self.man, state, rng, &self.want)
     }
 
     fn log(&self, song: &Path, message: &str) {
@@ -303,7 +315,7 @@ mod tests {
     #[test]
     fn a_look_in_words() {
         let mut look =
-            Look { main: "ocean".into(), drop: None, palette: "cover".into(), seed: 0.37, circle: Some("circle_bars".into()), mood: Some([0.5, 0.25]) };
+            Look { main: "ocean".into(), palette: "cover".into(), seed: 0.37, circle: Some("circle_bars".into()), mood: Some([0.5, 0.25]), ..Look::default() };
         assert_eq!(describe(&look), "ocean + ring bars | colors from the cover | seed 0.3700 | song energy 0.50, brightness 0.25");
         look = Look { drop: Some("clouds".into()), palette: "ember".into(), circle: None, mood: None, ..look };
         assert_eq!(describe(&look), "ocean -> clouds on drops | palette ember | seed 0.3700");

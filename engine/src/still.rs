@@ -206,16 +206,24 @@ impl Asked<'_> {
             None => "cover",
         };
         let (_, rings, _) = scenes::disc_spec(self.root, meta)?;
-        let ring = match self.req.get("ring").and_then(Value::as_str) {
-            None if set["circle"] == false => "none",
-            None | Some("auto") => match set["rings"][look.as_str()].as_str() {
-                Some(chosen) if rings.iter().any(|r| r == chosen) => chosen,
-                _ => &rings[0],
+        let ring_of = |look: &str, rings: &[String], asked: Option<&str>| match asked {
+            None if set["circle"] == false => "none".to_string(),
+            None | Some("auto") => match set["rings"][look].as_str() {
+                Some(chosen) if rings.iter().any(|r| r == chosen) => chosen.to_string(),
+                _ => rings[0].clone(),
             },
-            Some(asked) => asked,
+            Some(asked) => asked.to_string(),
+        };
+        let given = |key: &str| item.get(key).and_then(Value::as_str);
+        let ring = ring_of(look, &rings, given("ring").or_else(|| self.req.get("ring")?.as_str()));
+        let drop = looks::resolve_drop(given("drop_look"), look, self.cfg, self.man)?;
+        let drop_circle = match &drop {
+            Some(id) => Some(format!("circle_{}", ring_of(id, &scenes::disc_spec(self.root, &self.man[id])?.1, given("drop_ring")))),
+            None => None,
         };
         let seed = self.req.get("seed").and_then(Value::as_f64).unwrap_or(0.37);
-        let dressed = Look { main: look.clone(), drop: None, palette: palette.to_string(), seed, circle: Some(format!("circle_{ring}")), mood: self.mood };
+        let circle = Some(format!("circle_{ring}"));
+        let dressed = Look { main: look.clone(), drop, palette: palette.to_string(), seed, circle, mood: self.mood, drop_circle, appearance: None };
         let act = stage.prepare(self.cfg, song, &dressed, own.as_ref(), FPS)?;
         let rgb = stage.still(&act, moment(&act.show.frames, song, at)?)?;
         save(Path::new(out), &rgb, stage.size)?;

@@ -636,6 +636,7 @@ class Engine:
         self.noise = c.texture3d((64, 64, 64), 4, rng.integers(0, 256, 64 ** 3 * 4, dtype=np.uint8).tobytes())
         self.black = c.texture((1, 1), 4, bytes(4))
         self.art, self.has_art, self.overlay, self.cover = self.black, 0.0, self.black, self.black
+        self.drop_art = None                              # behind the drop scene, when it shows another picture than the main one
 
         self.mips = []                                    # bloom pyramid, half res downwards
         mw, mh = width // 2, height // 2
@@ -699,14 +700,24 @@ class Engine:
     def set_art(self, img) -> None:
         """PIL image behind u_art: the cover's centre square (cover.square), so a world can reflect
         the disc with disc_art(). Any image works; disc_art stretches it to a square."""
+        if self.art is not self.black:
+            self.art.release()
+        self.art, self.has_art = self._art_texture(img), 1.0
+        self.set_drop_art(None)
+
+    def set_drop_art(self, img) -> None:
+        """The same for the drop scene alone, after set_art. None: it shares the main scene's."""
+        if self.drop_art is not None:
+            self.drop_art.release()
+        self.drop_art = self._art_texture(img) if img is not None else None
+
+    def _art_texture(self, img):
         img = img.convert("RGBA")
         t = self.ctx.texture(img.size, 4, img.tobytes())
         t.build_mipmaps()
         t.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
         t.repeat_x = t.repeat_y = False
-        if self.art is not self.black:
-            self.art.release()
-        self.art, self.has_art = t, 1.0
+        return t
 
     def _frame_texture(self, img):
         assert img.size == (self.w, self.h), "overlay must match the frame size"
@@ -746,7 +757,7 @@ class Engine:
     # ------------------------------------------------------------------------------- frame
     def frame(self, f: Features, i: int, a: Scene, b: Scene | None = None, mix: float = 0.0, *,
               pal: np.ndarray, seed: float, fade: float = 1.0, overlay: float = 0.0,
-              circle: Scene | None = None) -> bytes:
+              circle: Scene | None = None, circle_b: Scene | None = None) -> bytes:
         """Render video frame i. Returns width*height*3 bytes, RGB, top row first.
 
         a / b / mix : main scene, optional drop scene, and how much of b is on screen (0..1).
@@ -755,7 +766,8 @@ class Engine:
         pal         : [5, 3] linear rgb from palettes().   seed: 0..1, constant for the render.
         fade        : global fade to black (intro / outro). overlay: title overlay opacity.
         circle      : the ring layer, a circle_*.glsl scene drawn over a / b (light added, background
-                      hidden by alpha), both times the world's alpha ("disc visibility").
+                      hidden by alpha), both times the world's alpha ("disc visibility"). It turns
+                      into circle_b by mix when there is one.
         The disc (u_disc, u_fx) is the main scene's, lerped toward the drop scene's by mix.
         """
         self.spec.write(f.spec_slab(i).tobytes())
@@ -776,7 +788,7 @@ class Engine:
         # engine's flash, bloom, colour fringe and drop zoom swell in over that long, and a build-up lets go over it,
         # where a drop lands in one frame. Nebula (the owner: its soft drop's flash "should be more soft/gradual", "only
         # for nebula"). A main drop lands as it always did.
-        rise = float(a.meta.get("soft_rise", 0.0))
+        rise = float((b or a).meta.get("soft_rise", 0.0))
         fa = soft_drop_start(f, i) if rise > 0.0 else None
         if fa is not None and (i - fa) / f.fps < rise:
             g = float(_smooth((i - fa) / f.fps / rise))
@@ -792,9 +804,16 @@ class Engine:
             lift, s = self.layout
             x, y, r = self._disc["u_disc"]
             self._disc["u_disc"], self._disc["u_disc0"] = (x * s, y * s + lift, r * s), self._disc["u_disc0"] * s
-        tr = self._draw(circle, u, pal) if circle is not None else None           # first: a world may mirror it (u_ring)
+        if circle is not None and circle_b is not None and mix > 0.001:           # first: a world may mirror it (u_ring)
+            tr = circle.tex[0]
+            circle.fbo[0].clear()
+            if mix < 0.999:
+                self._paint(circle, u, pal, circle.fbo[0], self.black, share=1.0 - mix)
+            self._paint(circle_b, u, pal, circle.fbo[0], self.black, share=mix)
+        else:
+            tr = self._draw(circle, u, pal) if circle is not None else None
         ta = self._draw(a, u, pal, tr) if mix < 0.999 or a.feedback else None
-        tb = self._draw(b, u, pal, tr) if b is not None and (mix > 0.001 or b.feedback) else None
+        tb = self._draw(b, u, pal, tr, self.drop_art) if b is not None and (mix > 0.001 or b.feedback) else None
         P = {k: (1 - mix) * a.post[k] + mix * (b or a).post[k] for k in POST}
         # feedback scenes keep simulation state in alpha: for them visibility is 1
         sa, sb = (a, b or a) if ta is not None else (b, b)
@@ -870,17 +889,23 @@ class Engine:
         return dict(u_disc=(x, y, disc_radius(r0, fx["pulse"], u)), u_disc0=r0,
                     u_fx=(fx["shade"], fx["rays"], fx["dust"], fx["shock"]), u_fx2=(fx["rim"], fx["reach"], 0.0))
 
-    def _draw(self, sc: Scene, u: dict, pal: np.ndarray, ring=None):
+    def _draw(self, sc: Scene, u: dict, pal: np.ndarray, ring=None, art=None):
         """Render one scene into its own texture. ring: this frame's ring layer, for a world that shows it a
-        second time (a reflection on water: common.glsl ring_light); the ring layer itself gets none."""
-        c, p = self.ctx, sc.prog
-        n = 1 if sc.feedback else self.samples      # feedback scenes are already temporally smooth
+        second time (a reflection on water: common.glsl ring_light); the ring layer itself gets none.
+        art: the picture behind it, when it is not the main scene's."""
         dst, out = sc.fbo[sc.cur], sc.tex[sc.cur]
         prev = sc.tex[sc.cur - 1] if sc.feedback else self.black
         sc.cur = (sc.cur + 1) % len(sc.tex)
-        dst.use()
         dst.clear()
-        for unit, t in enumerate((self.spec, self.wave, prev, self.art, self.noise, ring if ring is not None else self.black)):
+        self._paint(sc, u, pal, dst, prev, ring, art)
+        return out
+
+    def _paint(self, sc: Scene, u: dict, pal: np.ndarray, dst, prev, ring=None, art=None, share: float = 1.0) -> None:
+        """Add share of one scene to a picture."""
+        c, p = self.ctx, sc.prog
+        n = 1 if sc.feedback else self.samples      # feedback scenes are already temporally smooth
+        dst.use()
+        for unit, t in enumerate((self.spec, self.wave, prev, art if art is not None else self.art, self.noise, ring if ring is not None else self.black)):
             t.use(unit)
         _set(p, u_res=(self.w, self.h), u_dt=u["dt"], u_dur=u["dur"], u_seed=u["seed"], u_has_art=self.has_art, u_big=u["big"],
              u_kick_push=u.get("kick_push", 0.0), u_badge_light=self.badge_light if ring is not None else 0, u_cover_fit=self.cover_fit,
@@ -907,7 +932,7 @@ class Engine:
         for s in range(n):                          # jittered in space AND time, averaged by additive blending
             off = ((s + 0.5) / n - 0.5) * self.shutter
             jit = (_halton(s + 1, 2) - 0.5, _halton(s + 1, 3) - 0.5) if n > 1 else (0.0, 0.0)
-            _set(p, u_time=u["time"] + off * u["dt"], u_flow=u["flow"] + off * u["dflow"], u_jitter=jit, u_weight=1.0 / n,
+            _set(p, u_time=u["time"] + off * u["dt"], u_flow=u["flow"] + off * u["dflow"], u_jitter=jit, u_weight=share / n,
                  u_clock=now + off * step)
             if ago is not None:                     # behind this sub-sample's own moment, so its things join up with the frame's
                 ago.write(np.ascontiguousarray((behind + off * step)[:ago.array_length], np.float32).tobytes())
@@ -917,7 +942,6 @@ class Engine:
         if sc.particles:
             c.disable(moderngl.PROGRAM_POINT_SIZE)
         c.disable(moderngl.BLEND)
-        return out
 
     def _finish(self, ta, tb, mix, P, u, fade, overlay, i, tr=None, vis_use=(1.0, 1.0)) -> bytes:
         c, H = self.ctx, HOUSE

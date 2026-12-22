@@ -184,6 +184,23 @@ impl Frames {
     pub fn mix(&self, share: f64) -> Vec<f32> {
         drop_mix(&self.events, &self.scalars.kick, self.fps, share, 12.)
     }
+
+    /// The same for a drop look that was asked for, which has the whole of every drop. A main drop cuts to it under its
+    /// flash, a soft drop fades to it, and between two drops less than 2 s apart it stays.
+    pub fn whole_drops(&self) -> Vec<f32> {
+        let fps = self.fps as f64;
+        let mut mix = vec![0_f64; self.n];
+        for (k, &(a, b, main)) in self.events.iter().enumerate() {
+            let end = self.events.get(k + 1).map_or(b, |next| if ((next.0 as f64) - b as f64) / fps < 2. { next.0.max(b) } else { b });
+            let rise = if main { 0.05 } else { 0.5 };
+            for (i, x) in mix.iter_mut().enumerate().skip(a) {
+                let come = hits::ease((i - a + 1) as f64 / fps / rise);
+                let go = hits::ease((i as f64 - end as f64) / fps / 1.2);
+                *x = x.max(come.min(1. - go));
+            }
+        }
+        mix.into_iter().map(|x| x as f32).collect()
+    }
 }
 
 #[derive(Serialize)]

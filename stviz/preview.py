@@ -45,7 +45,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from . import config, cover
-from .analyze import RATE, Features, Heard, decode, drop_mix, drop_part, frame_at, listen, ms_of, with_drops
+from .analyze import RATE, Features, Heard, decode, drop_mix, drop_part, frame_at, listen, ms_of, whole_drops, with_drops
 from .cover import _art  # noqa: F401  (kept importable from here)
 from .encode import open_encoder
 from .gl import ROOT, Engine, cover_px, hex_to_linear, manifest, palettes, song_gain, song_soft
@@ -342,15 +342,19 @@ def _pal_name(world, a) -> str:
 
 def dress(eng: Engine, song: Song, a, *worlds) -> None:
     """Load this song's cover into the engine: u_art for disc_art(), and the cover sprite (unless --no-disc).
+    worlds: the look, then the one its drops switch to, when there is one.
     Also the song's size (how hard its kicks hit), from its mood, as the pipeline sets it."""
     eng.song, eng.soft = song_size(song)
     eng.hit_soft = float(worlds[0].meta.get("hit_soft", 0.0)) if worlds and worlds[0] is not None else 0.0
-    eng.ring_soft = float(worlds[0].meta.get("ring_soft", 0.0)) if worlds and worlds[0] is not None else 0.0
-    eng.ring_hold = float(worlds[0].meta.get("ring_hold", 0.0)) if worlds and worlds[0] is not None else 0.0
+    shown = [w for w in worlds if w is not None]                      # how a drop lands is what the last of them asks
+    eng.ring_soft = float(shown[-1].meta.get("ring_soft", 0.0)) if shown else 0.0
+    eng.ring_hold = max((float(w.meta.get("ring_hold", 0.0)) for w in shown), default=0.0)
     eng.react = cover.reacting(_cfg().get("react"), getattr(a, "tuning", None))   # Settings', or the song's own (stviz.api still)
     eng.cover_fit, eng.vignette, eng.cover_light = cover.framing(getattr(a, "tuning", None))   # how much of its cover shows, its vignette, its light
     back, spr = pictures(song, a, eng.h, *worlds)
     _show(eng, back, None if a.no_disc else spr)
+    other = len(shown) > 1 and shown[1].meta.get("disc_art") != shown[0].meta.get("disc_art")
+    eng.set_drop_art(pictures(song, a, eng.h, *shown[::-1])[0] if other else None)
 
 
 def song_size(song: Song) -> tuple[float, float]:
@@ -397,18 +401,26 @@ def _show(eng: Engine, back, spr) -> None:
     eng._shown = (back, eng.art, spr, eng.cover)
 
 
-def render_still(eng: Engine, f: Features, scene, i: int, pal, seed=0.37, ring=None) -> Image.Image:
-    if scene.feedback:
+def render_still(eng: Engine, f: Features, scene, i: int, pal, seed=0.37, ring=None, drop=None, drop_ring=None) -> Image.Image:
+    mix = whole_drops(f) if drop else np.zeros(f.n, np.float32)
+    draw = lambda j: eng.frame(f, j, scene, drop, float(mix[j]), pal=pal, seed=seed, circle=ring, circle_b=drop_ring)
+    if scene.feedback or drop and drop.feedback:
         scene.reset()
+        if drop:
+            drop.reset()
         for j in range(max(0, i - PREROLL), i):
-            eng.frame(f, j, scene, pal=pal, seed=seed, circle=ring)
-    return Image.frombytes("RGB", (eng.w, eng.h), eng.frame(f, i, scene, pal=pal, seed=seed, circle=ring))
+            draw(j)
+    return Image.frombytes("RGB", (eng.w, eng.h), draw(i))
 
 
-def shot(eng: Engine, song: Song, world, i: int, a) -> Image.Image:
-    """One frame as the video would show it: world + ring + cover for this song."""
-    dress(eng, song, a, world)
-    return render_still(eng, song.f, world, i, _pal(song, world, a), a.seed, _ring(eng, world, a))
+def shot(eng: Engine, song: Song, world, i: int, a, drop=None) -> Image.Image:
+    """One frame as the video would show it: world + ring + cover for this song. drop: the look its drops switch to, with
+    a.drop_ring for its ring."""
+    dress(eng, song, a, world, *[drop] if drop else [])
+    ring, drop_ring = _ring(eng, world, a), None
+    if drop and not a.no_disc:
+        drop_ring = _load(eng, "circle_" + (drop.rings[0] if a.drop_ring == "auto" else a.drop_ring))
+    return render_still(eng, song.f, world, i, _pal(song, world, a), a.seed, ring, drop, None if drop_ring is ring else drop_ring)
 
 
 def _engine(a, res="1280x720") -> Engine:

@@ -22,6 +22,7 @@ use eframe::egui;
 use serde_json::{Value, json};
 
 use crate::model::{Event, Info};
+use crate::sets::Set;
 use crate::win::Job;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -276,11 +277,23 @@ fn error_message(value: &Value) -> Option<String> {
 
 #[derive(Clone)]
 pub struct StillItem {
-    pub look: String,
+    pub set: Set,
     pub at: String,
     pub out: PathBuf,
     /// The song's own colours to draw it with (null: none), whether saved yet or not.
     pub colors: Option<Value>,
+}
+
+impl StillItem {
+    fn asked(&self) -> Value {
+        let mut item = json!({"look": self.set.look, "at": self.at, "out": self.out, "colors": self.colors});
+        for (key, value) in [("drop_look", &self.set.drop), ("ring", &self.set.ring), ("drop_ring", &self.set.drop_ring)] {
+            if let Some(value) = value {
+                item[key] = json!(value);
+            }
+        }
+        item
+    }
 }
 
 #[derive(Default)]
@@ -832,7 +845,7 @@ impl Engine {
                 }
                 let request = json!({
                     "song": song, "width": 640, "height": 360,
-                    "items": items.iter().map(|i| json!({"look": i.look, "at": i.at, "out": i.out, "colors": i.colors})).collect::<Vec<_>>(),
+                    "items": items.iter().map(StillItem::asked).collect::<Vec<_>>(),
                 });
                 let mut answered = Vec::new();
                 let mut whole = false;
@@ -1160,7 +1173,7 @@ mod tests {
         let _turn = turn();
         let (engine, rx, dir) = setup("stills");
         let song = |name: &str| dir.join("songs").join(format!("{name}.wav")).to_string_lossy().to_string();
-        let item = |look: &str, at: &str, tag: &str| StillItem { look: look.into(), at: at.into(), out: dir.join(format!("{tag}.jpg")), colors: None };
+        let item = |look: &str, at: &str, tag: &str| StillItem { set: Set::of(look), at: at.into(), out: dir.join(format!("{tag}.jpg")), colors: None };
 
         // Two batches of one song: both answered, by one process that stays between them.
         let first = vec![item("emblem", "drop", "a1"), item("ocean", "calm", "a2")];

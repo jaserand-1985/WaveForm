@@ -8,6 +8,8 @@ use std::time::Instant;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::sets::Set;
+
 #[derive(Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct Info {
@@ -115,17 +117,21 @@ pub struct TimedLine {
 #[serde(default)]
 pub struct SavedLook {
     pub main: String,
+    /// The look its drops switch to.
+    pub drop: Option<String>,
     pub circle: Option<String>,
 }
 
 impl SavedLook {
-    /// "Ocean, spikes ring", or "Ocean": the look's title as `info` names it.
+    /// "Ocean, spikes ring, Voltage on drops", or "Ocean": the looks' titles as `info` names them.
     pub fn words(&self, info: &Info) -> String {
-        let main = info.look_title(&self.main);
-        match self.circle.as_deref().map(|c| c.trim_start_matches("circle_")) {
-            Some(ring) if !ring.is_empty() && ring != "none" => format!("{main}, {ring} ring"),
-            _ => main,
-        }
+        let ring = self.circle.as_deref().map(|c| c.trim_start_matches("circle_").to_string()).filter(|r| !r.is_empty());
+        Set { ring, ..self.pictured() }.words(info)
+    }
+
+    /// As its pictures are asked for.
+    pub fn pictured(&self) -> Set {
+        Set { drop: self.drop.clone(), ..Set::of(&self.main) }
     }
 }
 
@@ -376,12 +382,25 @@ pub struct Queued {
     pub quality: String,
     /// The settings object as it was (stviz.api SETTINGS), without the folders.
     pub settings: Value,
+    /// The look its drops switch to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drop_look: Option<String>,
+    /// The colors its set asks for, over the song's own as they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colors: Option<Value>,
 }
 
 impl Queued {
     /// The engine job that makes it.
     pub fn job(&self) -> Value {
-        serde_json::json!({"songs": [self.title], "look": self.look, "redo": self.redo.word(), "quality": self.quality, "settings": self.settings})
+        let mut job = serde_json::json!({"songs": [self.title], "look": self.look, "redo": self.redo.word(), "quality": self.quality, "settings": self.settings});
+        if let Some(drop) = &self.drop_look {
+            job["drop_look"] = Value::from(drop.as_str());
+        }
+        if let Some(colors) = &self.colors {
+            job["colors"] = colors.clone();
+        }
+        job
     }
 }
 
@@ -515,7 +534,10 @@ mod tests {
         assert!(matches!(other, Event::Other));
         assert!(serde_json::from_str::<Event>(r#"{"no":"event"}"#).is_err());
         let info: Info = serde_json::from_str(r#"{"songs":[{"title":"A","look":{"main":"ocean","circle":"circle_spikes","seed":1}}],"new_key":1}"#).unwrap();
-        assert_eq!(info.songs[0].look.as_ref().unwrap().words(&info), "ocean, spikes ring");
+        let mut look = info.songs[0].look.clone().unwrap();
+        assert_eq!(look.words(&info), "ocean, spikes ring");
+        look.drop = Some("voltage".into());
+        assert_eq!(look.words(&info), "ocean, spikes ring, voltage on drops");
     }
 
     #[test]
@@ -560,12 +582,19 @@ mod tests {
             redo: crate::Redo::New,
             quality: "draft".into(),
             settings: settings.clone(),
+            drop_look: None,
+            colors: None,
         };
         let job = queued.job();
         assert_eq!(job, serde_json::json!({"songs": ["A"], "look": "ocean", "redo": "new", "quality": "draft", "settings": settings}));
         // Kept across a restart (main.rs Saved.queue).
         let back: Vec<Queued> = serde_json::from_str(&serde_json::to_string(&[&queued]).unwrap()).unwrap();
         assert_eq!(back[0].job(), job);
+        let pair = Queued { drop_look: Some("voltage".into()), colors: Some(serde_json::json!({"hue": 40.0})), ..queued };
+        let job = pair.job();
+        assert_eq!((&job["drop_look"], &job["colors"]), (&serde_json::json!("voltage"), &serde_json::json!({"hue": 40.0})));
+        let back: Queued = serde_json::from_str(&serde_json::to_string(&pair).unwrap()).unwrap();
+        assert_eq!(back.job(), job);
     }
 
     #[test]

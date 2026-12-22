@@ -198,9 +198,10 @@ pub fn picture(ui: &Ui, rect: Rect, path: Option<&Path>, name: &str, radius: u8,
     }
 }
 
-/// A gallery tile: the picture (16:9) and the visual's name under it.
+/// A gallery tile: the picture (16:9) and the visual's name under it. Of two pictures each shows its half: a set before
+/// a drop and in it.
 #[allow(clippy::too_many_arguments)]
-pub fn tile(ui: &mut Ui, width: f32, path: Option<&Path>, name: &str, selected: bool, dim: f32, enabled: bool, waiting: bool) -> Response {
+pub fn tile(ui: &mut Ui, width: f32, pictures: &[Option<&Path>], name: &str, selected: bool, dim: f32, enabled: bool, waiting: bool) -> Response {
     let pic_h = (width * 9.0 / 16.0).round();
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, pic_h + 24.0), if enabled { Sense::click() } else { Sense::hover() });
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, selected, name));
@@ -211,7 +212,14 @@ pub fn tile(ui: &mut Ui, width: f32, path: Option<&Path>, name: &str, selected: 
             ui.painter().rect_filled(pic.expand(k as f32 * 2.5), R_PANEL + k * 2, VIOLET.gamma_multiply(0.07 * sel / k as f32));
         }
     }
-    picture(ui, pic, path, "", R_PANEL, dim, waiting);
+    picture(ui, pic, pictures.first().copied().flatten(), "", R_PANEL, dim, waiting);
+    if let Some(&second) = pictures.get(1) {
+        let half = Rect::from_min_max(Pos2::new(pic.center().x, pic.top()), pic.max);
+        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(pic));
+        right.set_clip_rect(half.intersect(ui.clip_rect()));
+        picture(&right, pic, second, "", R_PANEL, dim, waiting);
+        ui.painter().vline(half.left(), pic.y_range(), Stroke::new(1.0, TEXT.gamma_multiply(0.5)));
+    }
     let hovered = enabled && response.hovered();
     let stroke = if selected {
         Stroke::new(2.0, VIOLET.gamma_multiply(sel.max(0.4)))

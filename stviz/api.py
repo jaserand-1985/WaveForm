@@ -22,6 +22,9 @@ tracebacks only: something to log, never to parse. Exit code 0: done. 1: it coul
 A job (render):
     {"songs": ["Sea of Glass", "Unseen"] | "all" | "new",     which songs, by title; "new" = those with no video yet
      "look": "random" | "default" | "<visual id>",            optional, default "random"
+     "drop_look": "<visual id>",                              optional, with a "look": the one every drop switches to
+     "colors": {...},                                         optional, with a "look": colours, framing and reactions in place
+                                                               of the song's own (user.json [colors], the same shape)
      "redo": "skip" | "new" | "keep",                         songs that have a video: leave, again with a new look, again as they are
                                                                (a new video beside the old: "Song (Opal).mp4", never over it)
      "quality": "draft" | "standard" | "high",                optional, default: the settings'
@@ -276,7 +279,7 @@ def info() -> int:
             except (OSError, ValueError):
                 pass
         rows.append({"title": s.stem, "file": str(s), "added": s.parent != songs_dir, "done": s in done, "video": str(out) if s in done else None,
-                     "look": None if lk is None else {"main": lk.main, "circle": lk.circle, "palette": lk.palette, "seed": lk.seed},
+                     "look": None if lk is None else {"main": lk.main, "drop": lk.drop, "circle": lk.circle, "palette": lk.palette, "seed": lk.seed},
                      "drops": cfg.get("drops", {}).get(s.stem), "kept": _kept_list(s, cfg), "seconds": secs.get(s, 180.0),
                      "lyrics": "timed" if stamp else "written" if tagged.get(s) or timing.text_path(gl.ROOT, s.stem).is_file() else None,
                      "lyrics_stamp": stamp,
@@ -311,7 +314,7 @@ def _badge_has_equalizer(cfg: dict) -> bool:
 
 def render(job: dict) -> int:
     from .__main__ import Job, run, _preflight as preflight
-    from . import looks
+    from . import cover, looks
     over = clean(job.get("settings") or {})
     cfg = config.load(over)
     if "rings" in over.get("look", {}):       # the job's own rings, whole: a ring chosen in user.json since is not its
@@ -337,13 +340,16 @@ def render(job: dict) -> int:
             raise ValueError("no song called " + ", ".join(f'"{t}"' for t in missing))
         sel = list(dict.fromkeys(by_name[t.lower()] for t in want))
     look = looks.resolve(job.get("look"), cfg)
+    drop, own = looks.resolve_drop(job.get("drop_look"), look, cfg), cover.tuning(job.get("colors"))
+    if not look and (drop or own):
+        raise ValueError('"drop_look" and "colors" go with a "look" that is asked for')
     redo = job.get("redo") or ("new" if look else "skip")
     if redo not in ("skip", "new", "keep"):
         raise ValueError('"redo" must be skip, new or keep')
     if look and redo == "keep":
         raise ValueError('"redo": "keep" keeps each song\'s saved look; "look" asks for another. Use one of them.')
     with quiet():
-        return run(Job(sel, look, redo, quality), cfg, out_dir, done, emit=say)
+        return run(Job(sel, look, redo, quality, drop, own), cfg, out_dir, done, emit=say)
 
 
 def still(req: dict) -> int:
@@ -354,7 +360,8 @@ def still(req: dict) -> int:
     look/at/out. The song is analysed and the GPU set up once; one {"path", "look", "at"} line per picture as it is
     written, in order. A picture that fails gives {"path": null, "look", "at", "message"} and the rest go on.
     An item's "colors" are the song's own colours for that picture (null: none), in place of the saved ones (the app's
-    Colours sheet shows them before they are saved)."""
+    Colours sheet shows them before they are saved). Its "drop_look" is the look the drops switch to, and its "ring" and
+    "drop_ring" are the two looks' rings, in place of the request's."""
     _still_batch(req, {})
     return 0
 
@@ -517,8 +524,14 @@ def _still_item(it, req, cfg, man, colors, saved, a, eng, song, lines, ahead) ->
         a.tuning = cover.tuning(it["colors"] if "colors" in it else saved)
         with quiet():
             world = preview._load(eng, scene)
-            own = (cfg["look"].get("rings") or {}).get(scene)          # the ring chosen for this look, as a render uses it
-            a.ring = own if a.asked_ring == "auto" and own in world.rings else a.asked_ring
+            other = looks.resolve_drop(it.get("drop_look"), scene, cfg)
+            drop = preview._load(eng, other) if other else None
+
+            def ring(w, asked):                                        # the ring chosen for this look, as a render uses it
+                own = (cfg["look"].get("rings") or {}).get(w.id)
+                return own if asked == "auto" and own in w.rings else asked
+            a.ring = ring(world, it.get("ring") or a.asked_ring)
+            a.drop_ring = ring(drop, it.get("drop_ring") or ("auto" if cfg["look"].get("circle", True) else "none")) if drop else "auto"
             if eng.lyrics is not None:
                 eng.lyrics.release()                                    # the engine may stay for the next request
             eng.lyrics, eng.layout = None, (0.0, 1.0)
@@ -526,7 +539,7 @@ def _still_item(it, req, cfg, man, colors, saved, a, eng, song, lines, ahead) ->
                 eng.lyrics = lyr.Track(eng, lines, timing.style_for(cfg, song.name), preview._pal(song, world, a),
                                        cfg["title"]["font"], world=world.meta.get("disc_art") != "emblem")
                 eng.layout = lyr.LAYOUT if cfg["look"].get("lyrics_room", True) else (0.0, 1.0)
-            img = preview.shot(eng, song, world, preview._frame_index(song.f, at), a)
+            img = preview.shot(eng, song, world, preview._frame_index(song.f, at), a, drop)
             preview._save(img, Path(it["out"]))
         say({"path": str(it["out"]), "look": scene, "at": at})
     except Exception as e:                                           # a scene that does not compile, a full disk

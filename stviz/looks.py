@@ -41,6 +41,18 @@ class Look:
     seed: float          # 0..1, 4 decimals
     circle: str | None = None    # ring style, circle_*.glsl, drawn around the world's disc
     mood: list | None = None     # [energy, brightness] the scene was fitted to (mood.place)
+    drop_circle: str | None = None    # the drop scene's ring, when that scene was asked for: it then has the whole of every drop
+    appearance: dict | None = None    # colours, framing and reactions asked for with the look (cover.tuning), in place of the song's own
+
+    def asked(self) -> dict:
+        """The parts only a look that was asked for has, for its records."""
+        return {k: v for k, v in (("drop_circle", self.drop_circle), ("appearance", self.appearance)) if v}
+
+
+def read(d: dict) -> Look:
+    """A look as a record keeps it (looks.json, a video's sidecar)."""
+    return Look(d["main"], d.get("drop"), d.get("palette", "cover"), float(d["seed"]), d.get("circle"), d.get("mood"),
+                d.get("drop_circle"), d.get("appearance"))
 
 
 def _matches(meta: dict, title: str) -> bool:
@@ -146,6 +158,12 @@ def resolve(name: str | None, cfg: dict) -> str | None:
     return sid
 
 
+def resolve_drop(name: str | None, main: str | None, cfg: dict) -> str | None:
+    """The look asked for in the drops of main. None when that is main itself."""
+    sid = resolve(name, cfg)
+    return None if sid == main else sid
+
+
 def _palette(main: str, man: dict, cfg: dict, state: dict, rng, saved: str | None = None) -> str:
     """The look's palette: "cover" (colours from the album cover), a palettes.json name, or, for the
     channel look only, "emblem" (the channel's own colours; config.toml [look] emblem_colors)."""
@@ -165,10 +183,12 @@ def _pin(title: str, cfg: dict, man: dict) -> str | None:
     return pin
 
 
-def choose(title: str, has_drops: bool, cfg: dict, state: dict, rng, mood=None, want: str | None = None) -> Look:
+def choose(title: str, has_drops: bool, cfg: dict, state: dict, rng, mood=None, want: str | None = None,
+           want_drop: str | None = None, appearance: dict | None = None) -> Look:
     """state holds the shuffle bags and the recently used scenes; mutated.
     mood: (energy, brightness) from mood.place, or None to draw from the shuffle bag.
-    want: a scene id that was asked for (resolve): that visual, whatever the song and its pin."""
+    want: a scene id that was asked for (resolve): that visual, whatever the song and its pin.
+    want_drop, appearance: the look its drops switch to and the colours asked for with it."""
     man, only = gl.manifest(), cfg["look"]["scenes"]
     allowed = lambda k: not only or k in only
     mains = [k for k, m in man.items() if "main" in m["roles"] and allowed(k)]
@@ -195,24 +215,29 @@ def choose(title: str, has_drops: bool, cfg: dict, state: dict, rng, mood=None, 
                     and d["energy"] >= m["energy"] and d["family"] != m["family"]]
         if partners:
             drop = rng.choice(partners)
-    return Look(main, drop, palette, round(rng.random(), 4), pick_circle(cfg, state, rng, mood, main),
-                list(mood) if mood else None)
+    look = Look(main, drop, palette, round(rng.random(), 4), pick_circle(cfg, state, rng, mood, main),
+                list(mood) if mood else None, appearance=appearance)
+    if want_drop and want_drop != main:
+        look.drop, look.drop_circle = want_drop, pick_circle(cfg, state, rng, mood, want_drop)
+    return look
 
 
 def keep(look: Look, title: str, has_drops: bool, cfg: dict, state: dict, rng, mood=None) -> Look:
     """A saved look brought up to today's settings for a keep-look re-render: the scene and seed stay,
     unless the song is pinned elsewhere or the scene no longer exists (then the whole look is picked
     again). The ring is picked again when it is missing or not in the world's rings list any more.
-    No drop scene while drop_scene_chance is 0; cover colours when palette_source is "cover" (the
+    No drop scene while drop_scene_chance is 0, unless it was asked for; cover colours when palette_source is "cover" (the
     channel look keeps the colours it was made with)."""
     man = gl.manifest()
     pin = _pin(title, cfg, man)
     if look.main not in visuals(man) or (pin and pin != look.main):
         return choose(title, has_drops, cfg, state, rng, mood)
-    drop = look.drop if cfg["look"]["drop_scene_chance"] and look.drop in man else None
+    drop = look.drop if (look.drop_circle or cfg["look"]["drop_scene_chance"]) and look.drop in man else None
     palette = _palette(look.main, man, cfg, state, rng, saved=look.palette)
-    ring = look.circle if look.circle in ring_ids(look.main, cfg, man) else pick_circle(cfg, state, rng, mood, look.main)
-    return replace(look, drop=drop, palette=palette, circle=ring)
+    ring = lambda world, kept: kept if kept in ring_ids(world, cfg, man) else pick_circle(cfg, state, rng, mood, world)
+    circle = ring(look.main, look.circle)
+    return replace(look, drop=drop, palette=palette, circle=circle,
+                   drop_circle=ring(drop, look.drop_circle) if drop and look.drop_circle else None)
 
 
 LOOKS = gl.ROOT / "looks.json"         # every song's look, by title: the copy that does not live beside the videos
@@ -240,15 +265,14 @@ def remember(look: Look, title: str, path=None) -> None:
     if not isinstance(book, dict):
         raise ValueError(f"{path} is not a table of looks; it was left as it is.")
     book[title] = {"main": look.main, "drop": look.drop, "circle": look.circle, "palette": look.palette,
-                   "seed": look.seed, "mood": look.mood}
+                   "seed": look.seed, "mood": look.mood, **look.asked()}
     config.write_atomic(path, json.dumps(dict(sorted(book.items())), indent=1))
 
 
 def recall(title: str, path=None) -> Look | None:
     """The look remember() kept for this song, or None."""
     try:
-        d = json.loads(Path(path or LOOKS).read_text(encoding="utf-8"))[title]
-        return Look(d["main"], d.get("drop"), d.get("palette", "cover"), float(d["seed"]), d.get("circle"), d.get("mood"))
+        return read(json.loads(Path(path or LOOKS).read_text(encoding="utf-8"))[title])
     except (OSError, ValueError, KeyError, TypeError):
         return None
 

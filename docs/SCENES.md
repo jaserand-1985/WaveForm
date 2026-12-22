@@ -42,6 +42,21 @@ What a scene does **not** do: tone mapping, gamma, bloom, vignette, grain, chrom
 fades, the drop flash, the kick zoom-punch, the title. The engine adds those to every scene
 (`gl.HOUSE`), which is why the scenes feel like one family.
 
+## 1a. A second look in the drops
+
+A video can have two looks: `Look.drop` takes over in every drop (`analyze.whole_drops`: a main drop cuts to it in 0.05 s
+under its flash, a soft one fades to it in 0.5 s, it goes in 1.2 s, and between two drops less than 2 s apart it stays).
+Asked for with a job's `drop_look`; the app has it in Pick (*On drops*) and in its sets.
+
+- Each look keeps its own ring (`Look.circle`, `Look.drop_circle`) and its own picture behind it, and the disc moves from
+  one place to the other by the mix. The colours, and what is in the disc, are the main look's.
+- How a drop lands is what the second look asks (`ring_soft`, `soft_rise`; the longer `ring_hold` of the two); how kicks
+  land is the main look's (`hit_soft`).
+- The app's ready-made sets are in `ui/src/sets.json`. Before adding a pair: look at it calm, 2 frames into a drop, in the
+  drop and half a second after it; it must not get darker on the drop; and count its flashes on a hard song (3 a second at
+  most, `preview.flash_rate`). A bright outline of the first look may not cover the second one: that is what
+  `drop_circle` is for.
+
 ## 1b. Disc, ring and visibility
 
 Every world is built around the album cover in a disc (`docs/ART_DIRECTION.md` section 3). The

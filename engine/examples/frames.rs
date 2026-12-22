@@ -32,6 +32,8 @@ struct Case {
     main: String,
     drop: Option<String>,
     ring: Option<String>,
+    #[serde(default)]
+    drop_ring: Option<String>,
     palette: String,
     #[serde(default)]
     tuning: Option<Value>,
@@ -89,10 +91,11 @@ fn main() -> Result<(), String> {
         let mut main = draw.scene(&case.main)?;
         let mut drop = case.drop.as_deref().map(|id| draw.scene(id)).transpose()?;
         let mut ring = case.ring.as_deref().map(|id| draw.scene(id)).transpose()?;
+        let mut drop_ring = case.drop_ring.as_deref().map(|id| draw.scene(id)).transpose()?;
 
         let events = track.analysis.events(&song, &case.config)?;
         let style = Style::from_mood(Some(track.mood(&events, &art)?.place()));
-        let show = Playback::new(&track, &events, case.fps, style, &main.meta)?;
+        let show = Playback::new(&track, &events, case.fps, style, &main.meta, drop.as_ref().map(|d| &d.meta))?;
 
         let own = cover::tuning(&root, case.tuning.as_ref())?;
         let react = cover::reacting(case.config.get("react"), own.as_ref());
@@ -105,7 +108,8 @@ fn main() -> Result<(), String> {
             let px = ((rest * f64::from(h) * 1.06).ceil() as u32).max(8);
             let look = Dress::new(&case.config, own.as_ref(), &name, shown.then_some(&colors[..]));
             let (behind, middle) = look.pictures(&root, &art, &main.meta, px, &mut Closet::default())?;
-            draw.set_art(&behind)?;
+            let drop_behind = drop.as_ref().map(|d| look.pictures(&root, &art, &d.meta, px, &mut Closet::default())).transpose()?.map(|p| p.0);
+            draw.set_art(&behind, drop_behind.as_deref())?;
             draw.set_cover(Some(&middle))?;
         }
         if let Some(title) = &case.title {
@@ -128,7 +132,7 @@ fn main() -> Result<(), String> {
             let t = show.at(ask.i).time;
             let overlay = case.card.as_ref().map_or(ask.overlay, |c| title_alpha(t, &c.mode) * (1. - draw.lyrics_presence(t)));
             let shot = Shot { palette, seed: case.seed, mix: ask.mix, fade: ask.fade, overlay };
-            let rgb = draw.frame(&show, ask.i, &mut main, drop.as_mut(), ring.as_mut(), &shot)?;
+            let rgb = draw.frame(&show, ask.i, &mut main, drop.as_mut(), ring.as_mut(), drop_ring.as_mut(), &shot)?;
             if ask.keep {
                 out.extend(rgb);
             }

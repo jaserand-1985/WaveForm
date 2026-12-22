@@ -1,5 +1,5 @@
-//! Look: Fits each song / Default / Pick, the gallery of visuals rendered on the first selected song,
-//! and the chosen look large at three moments. Pictures come from the engine's still lane, one at
+//! Look: Fits each song / Default / Pick / Sets, the gallery of visuals rendered on the first selected song,
+//! and the chosen look large at three moments. A look picked can switch to a second one on every drop. Pictures come from the engine's still lane, one at
 //! a time, and are kept on disk (cache.rs), so a second visit is instant.
 
 use std::collections::HashSet;
@@ -9,7 +9,8 @@ use eframe::egui::{self, Rect, Vec2};
 use serde_json::json;
 
 use crate::engine::StillItem;
-use crate::model::Visual;
+use crate::model::{Info, Song, Visual};
+use crate::sets::{self, Set};
 use crate::theme::{self, QUIET, R_PANEL};
 use crate::views;
 use crate::{App, LookMode, Moment};
@@ -21,7 +22,8 @@ impl App {
         let options = [
             (LookMode::Fits, "Fits each song", "The engine picks the world that suits each song's mood"),
             (LookMode::Default, "Default", "The channel look, in the version set in Settings"),
-            (LookMode::Pick, "Pick", "One look for every song selected"),
+            (LookMode::Pick, "Pick", "One look for every song selected, and another on its drops if you like"),
+            (LookMode::Sets, "Sets", "Looks that go together, with everything chosen: one click"),
         ];
         views::segmented(ui, &mut self.mode, &options, true);
         ui.add_space(4.0);
@@ -38,15 +40,34 @@ impl App {
             // What "Fits each song" can choose from: not the retired ones, nor new ones not approved yet ("pick").
             LookMode::Fits => info.visuals.iter().filter(|v| v.kind != "legacy" && v.kind != "pick").collect(),
             LookMode::Pick => info.visuals.iter().collect(),
+            LookMode::Sets => Vec::new(),
         };
         if self.mode == LookMode::Pick && !info.visuals.iter().any(|v| v.id == self.picked) {
             self.picked = info.visuals.first().map(|v| v.id.clone()).unwrap_or_default();
         }
-        let chosen: Option<String> = match self.mode {
-            LookMode::Pick => Some(self.picked.clone()),
-            LookMode::Default => Some(default.clone()),
-            LookMode::Fits => song.as_ref().and_then(|s| s.look.as_ref()).map(|l| l.main.clone()).filter(|m| info.visuals.iter().any(|v| &v.id == m)),
+        if self.drop_look.as_ref().is_some_and(|d| *d == self.picked || !info.visuals.iter().any(|v| &v.id == d)) {
+            self.drop_look = None;
+        }
+        let on_drops = self.mode == LookMode::Pick && self.on_drops;
+        // The gallery that picks the look for the drops starts with "no other one".
+        let shown: Vec<&Visual> = if on_drops {
+            let (same, others): (Vec<&Visual>, Vec<&Visual>) = shown.into_iter().partition(|v| v.id == self.picked);
+            same.into_iter().chain(others).collect()
+        } else {
+            shown
         };
+        let sets = if self.mode == LookMode::Sets { self.sets_shown(&info) } else { Vec::new() };
+        let set = self.set_shown(&info).filter(|_| self.mode == LookMode::Sets);
+        let chosen: Option<Set> = match self.mode {
+            LookMode::Pick => Some(self.pick_set()),
+            LookMode::Default => Some(Set::of(&default)),
+            LookMode::Fits => song.as_ref().and_then(|s| s.look.as_ref()).map(|l| l.pictured()).filter(|s| s.is_known(&info)),
+            LookMode::Sets => set.as_ref().map(|(set, _)| set.clone()),
+        };
+        if self.mode == LookMode::Pick {
+            self.pair_row(ui, &info, song.as_ref());
+            ui.add_space(4.0);
+        }
 
         // Ask for what is missing: the large picture first, then the tiles, then the other moments. Also while a render
         // runs (the next song of the queue is set up meanwhile; a picture takes the GPU for a second or two), but not
@@ -54,29 +75,41 @@ impl App {
         // name); the ones on disk show anyway.
         let ask = self.settings_settled();
         if let Some(song) = &song {
-            let mut wanted: Vec<(String, Moment)> = Vec::new();
+            let mut wanted: Vec<(Set, Moment)> = Vec::new();
             if self.colors.open {
                 // Only the picture the Colours sheet shows: each change of colour is a new set of pictures.
-                wanted.push((self.colors_look(&info, song), self.moment));
+                wanted.push((Set::of(&self.colors_look(&info, song)), self.moment));
             } else {
-                if let Some(id) = &chosen {
-                    wanted.push((id.clone(), self.moment));
+                if let Some(set) = &chosen {
+                    wanted.push((set.clone(), self.moment));
                 }
-                wanted.extend(shown.iter().map(|v| (v.id.clone(), Moment::Drop)));
-                if let Some(id) = &chosen {
-                    wanted.extend([Moment::Calm, Moment::Groove, Moment::Drop].into_iter().map(|m| (id.clone(), m)));
+                wanted.extend(shown.iter().map(|v| (Set::of(&v.id), Moment::Drop)));
+                wanted.extend(sets.iter().flat_map(|(set, _)| [Moment::Calm, Moment::Drop].map(|m| (set.clone(), m))));
+                if let Some(set) = &chosen {
+                    wanted.extend([Moment::Calm, Moment::Groove, Moment::Drop].map(|m| (set.clone(), m)));
                 }
             }
             self.want_stills(ui.ctx(), song, &wanted, ask);
         }
 
+        let drops_off = song.as_ref().is_some_and(|s| s.drops.as_ref().and_then(serde_json::Value::as_array).is_some_and(Vec::is_empty))
+            || self.settings.pointer("/timing/drops") == Some(&serde_json::Value::Bool(false));
         let hint = match (self.mode, no_selection) {
-            (_, true) => "No song selected: the pictures are of the last one shown.",
-            (LookMode::Fits, _) => "Each song gets the world that suits its mood. Songs with a saved look keep it.",
-            (LookMode::Default, _) => "The channel look. Click a version to make it the default.",
-            (LookMode::Pick, _) => "Every song selected gets the look picked here.",
+            (_, true) => "No song selected: the pictures are of the last one shown.".to_string(),
+            (LookMode::Pick | LookMode::Sets, _) if drops_off && chosen.as_ref().is_some_and(|s| s.drop.is_some()) => {
+                "Drops are off for this song: it keeps the first look all the way.".to_string()
+            }
+            (LookMode::Fits, _) => "Each song gets the world that suits its mood. Songs with a saved look keep it.".to_string(),
+            (LookMode::Default, _) => "The channel look. Click a version to make it the default.".to_string(),
+            (LookMode::Pick, _) if on_drops => "Every drop switches to the look picked here, and back after it.".to_string(),
+            (LookMode::Pick, _) => "Every song selected gets the look picked here.".to_string(),
+            (LookMode::Sets, _) => set.as_ref().map_or(String::new(), |(set, _)| format!("{}. {}", set.words(&info), set.note)),
         };
-        views::quiet(ui, hint);
+        if let Some((mine, true)) = &set {
+            self.own_set_row(ui, &hint, &mine.name);
+        } else {
+            views::quiet(ui, hint);
+        }
         // Default puts a logo in the middle: say whose, and where to change it.
         if self.mode == LookMode::Default {
             let badge = self.get_str(&["look", "badge"], "");
@@ -96,9 +129,12 @@ impl App {
         ui.add_space(4.0);
 
         // The ring round the cover, for a look picked here that has a choice of them (its scene's "rings").
-        let rings: Vec<String> = chosen
+        let ringed: Option<String> = chosen
             .as_ref()
-            .filter(|_| self.mode != LookMode::Fits && self.settings.pointer("/look/circle") != Some(&serde_json::Value::Bool(false)))
+            .filter(|_| matches!(self.mode, LookMode::Pick | LookMode::Default) && self.rings_on())
+            .map(|set| set.drop.clone().filter(|_| on_drops).unwrap_or(set.look.clone()));
+        let rings: Vec<String> = ringed
+            .as_ref()
             .and_then(|id| info.visuals.iter().find(|v| &v.id == id))
             .map(|v| v.rings.clone())
             .filter(|r| r.len() > 1)
@@ -111,11 +147,45 @@ impl App {
         let gallery_h = (ui.available_height() - large_h - 52.0 - ring_h).max(110.0);
         let dim = if self.mode == LookMode::Fits || no_selection { 0.55 } else { 0.0 };
         // Keep Default's versions in one row even in the smallest window.
-        let cell_width = if self.mode == LookMode::Default { 118.0 } else { 128.0 };
+        let cell_width = match self.mode {
+            LookMode::Default => 118.0,
+            LookMode::Sets => 168.0, // two pictures in one
+            _ => 128.0,
+        };
         let columns = ((width + 8.0) / cell_width).floor().max(2.0) as usize;
         let tile_w = ((width - 8.0 * (columns as f32 - 1.0) - 14.0) / columns as f32).floor();
         let mut picked_now: Option<String> = None;
+        let picture = |set: &Set, moment: Moment| song.as_ref().map(|s| self.set_still(s, set, moment));
+        let is_failed = |path: &Option<PathBuf>| path.as_ref().is_some_and(|p| self.failed.contains(p));
         egui::ScrollArea::vertical().id_salt("gallery").max_height(gallery_h).auto_shrink([false, true]).show(ui, |ui| {
+            let heading = |ui: &mut egui::Ui, text: &str| {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    views::quiet(ui, text);
+                    let rect = ui.available_rect_before_wrap();
+                    ui.painter().hline(rect.x_range(), rect.center().y, egui::Stroke::new(1.0, theme::HAIRLINE));
+                });
+            };
+            for group in sets.chunk_by(|a, b| a.1 == b.1) {
+                if sets[0].1 {
+                    heading(ui, if group[0].1 { "Yours" } else { "Ready-made" });
+                }
+                for row in group.chunks(columns) {
+                    ui.horizontal(|ui| {
+                        for (one, _) in row {
+                            let paths = [Moment::Calm, Moment::Drop].map(|m| picture(one, m));
+                            let ready = paths.each_ref().map(|p| p.as_deref().filter(|p| self.ready.contains(*p)));
+                            let failed = paths.iter().any(is_failed);
+                            let selected = set.as_ref().is_some_and(|(s, _)| s.name == one.name);
+                            let response = views::tile(ui, tile_w, &ready, &one.name, selected, dim, true, song.is_some() && !failed);
+                            let tip = if failed { "A picture of this set could not be made".to_string() } else { one.words(&info) };
+                            if response.on_hover_text(tip).clicked() {
+                                picked_now = Some(one.name.clone());
+                            }
+                        }
+                    });
+                }
+            }
             let mut legacy_heading = false;
             let groups: Vec<Vec<&Visual>> = {
                 let (main, legacy): (Vec<&Visual>, Vec<&Visual>) = shown.iter().partition(|v| v.kind != "legacy");
@@ -124,34 +194,32 @@ impl App {
             for group in groups.iter().filter(|g| !g.is_empty()) {
                 if group[0].kind == "legacy" && !legacy_heading {
                     legacy_heading = true;
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        views::quiet(ui, "Legacy");
-                        let rect = ui.available_rect_before_wrap();
-                        ui.painter().hline(rect.x_range(), rect.center().y, egui::Stroke::new(1.0, theme::HAIRLINE));
-                    });
+                    heading(ui, "Legacy");
                 }
                 for row in group.chunks(columns) {
                     ui.horizontal(|ui| {
                         for visual in row {
-                            let path = song.as_ref().map(|s| self.still(s, &visual.id, Moment::Drop));
+                            let path = picture(&Set::of(&visual.id), Moment::Drop);
                             let ready = path.as_ref().filter(|p| self.ready.contains(*p));
                             let selected = match self.mode {
+                                LookMode::Pick if on_drops => &visual.id == self.drop_look.as_ref().unwrap_or(&self.picked),
                                 LookMode::Pick => visual.id == self.picked,
                                 LookMode::Default => visual.id == default,
-                                LookMode::Fits => false,
+                                LookMode::Fits | LookMode::Sets => false,
                             };
                             let enabled = self.mode != LookMode::Fits;
-                            let name = if visual.id == default {
+                            let name = if on_drops && visual.id == self.picked {
+                                "Same look".to_string()
+                            } else if visual.id == default {
                                 format!("{} (default)", visual.title)
                             } else if visual.kind == "pick" {
                                 format!("{} (new)", visual.title)
                             } else {
                                 visual.title.clone()
                             };
-                            let failed = path.as_ref().is_some_and(|p| self.failed.contains(p));
+                            let failed = is_failed(&path);
                             let waiting = song.is_some() && !failed; // no song: no picture is coming
-                            let response = views::tile(ui, tile_w, ready.map(|p| p.as_path()), &name, selected, dim, enabled, waiting);
+                            let response = views::tile(ui, tile_w, &[ready.map(|p| p.as_path())], &name, selected, dim, enabled, waiting);
                             let response =
                                 if failed { response.on_hover_text("This picture could not be made") } else { response.on_hover_text(&visual.title) };
                             if response.clicked() {
@@ -164,7 +232,9 @@ impl App {
         });
         if let Some(id) = picked_now {
             match self.mode {
+                LookMode::Pick if on_drops => self.drop_look = Some(id).filter(|id| *id != self.picked),
                 LookMode::Pick => self.picked = id,
+                LookMode::Sets => (self.set, self.deleting_set) = (id, None),
                 LookMode::Default if id != default => self.set_setting(&["look", "default"], json!(id)),
                 _ => {}
             }
@@ -174,8 +244,9 @@ impl App {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             let title = match &chosen {
-                Some(id) => {
-                    let name = info.visuals.iter().find(|v| &v.id == id).map_or(id.clone(), |v| v.title.clone());
+                Some(set) => {
+                    let looks: Vec<String> = set.looks().map(|(id, _)| info.look_title(id)).collect();
+                    let name = if set.name.is_empty() { looks.join(" + ") } else { set.name.clone() };
                     format!("{name}{}", song.as_ref().map_or(String::new(), |s| format!(" on {}", s.title)))
                 }
                 None => "Picked for each song when it is made".to_string(),
@@ -202,7 +273,7 @@ impl App {
                 });
             }
         });
-        if let Some(id) = chosen.as_ref().filter(|_| !rings.is_empty()) {
+        if let Some(id) = ringed.as_ref().filter(|_| !rings.is_empty()) {
             self.ring_row(ui, id, &rings);
         }
         let rect = ui.available_rect_before_wrap();
@@ -210,8 +281,8 @@ impl App {
         let pic = Rect::from_min_size(rect.min + Vec2::new((rect.width() - h * 16.0 / 9.0) / 2.0, 0.0), Vec2::new(h * 16.0 / 9.0, h));
         ui.allocate_rect(pic, egui::Sense::hover());
         match (&song, &chosen) {
-            (Some(s), Some(id)) => {
-                let path = self.still(s, id, self.moment);
+            (Some(s), Some(set)) => {
+                let path = self.set_still(s, set, self.moment);
                 let ready = self.ready.contains(&path).then_some(path.as_path());
                 let failed = self.failed.contains(&path);
                 let label = if failed { "This picture could not be made" } else { "Making the picture" };
@@ -223,6 +294,111 @@ impl App {
                 ui.painter().text(pic.center(), egui::Align2::CENTER_CENTER, text, theme::small(), QUIET);
             }
         }
+    }
+
+    /// The look picked, and the one its drops switch to: which of the two the gallery picks. And the way to keep both as
+    /// a set.
+    fn pair_row(&mut self, ui: &mut egui::Ui, info: &Info, song: Option<&Song>) {
+        let own = song.and_then(|s| self.colors_for(s));
+        if let Some((name, with_colors)) = &mut self.naming_set {
+            let (mut save, mut cancel) = (false, false);
+            let taken = sets::ready_made().iter().any(|s| s.name.eq_ignore_ascii_case(name.trim()));
+            ui.horizontal(|ui| {
+                let room = ui.available_width() - if own.is_some() { 330.0 } else { 150.0 };
+                let edit = ui.add(egui::TextEdit::singleline(name).id(egui::Id::unique("set-name")).hint_text("The set's name").desired_width(room.max(120.0)));
+                if ui.memory(|m| m.focused().is_none()) {
+                    edit.request_focus();
+                }
+                save |= edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                cancel |= edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
+                if own.is_some() {
+                    ui.checkbox(with_colors, "This song's appearance").on_hover_text("Its colors, cover size, vignette and reactions go with the set, to every song");
+                }
+                let tip = if taken { "A set WaveForm comes with has this name" } else { "Keep these looks under this name. One of yours with the same name is replaced" };
+                let ok = !name.trim().is_empty() && !taken;
+                save |= ui.add_enabled_ui(ok, |ui| views::button(ui, "Save")).inner.on_hover_text(tip).on_disabled_hover_text(tip).clicked();
+                save &= ok;
+                cancel |= views::button(ui, "Cancel").clicked();
+            });
+            if save {
+                let ring_of = |id: &str| self.settings.pointer(&format!("/look/rings/{id}")).and_then(serde_json::Value::as_str).map(str::to_string);
+                let set = Set {
+                    name: name.trim().to_string(),
+                    ring: ring_of(&self.picked),
+                    drop_ring: self.drop_look.as_deref().and_then(ring_of),
+                    colors: own.filter(|_| *with_colors),
+                    ..self.pick_set()
+                };
+                (self.mode, self.set) = (LookMode::Sets, set.name.clone());
+                match self.sets.iter_mut().find(|s| s.name.eq_ignore_ascii_case(&set.name)) {
+                    Some(old) => *old = set,
+                    None => self.sets.push(set),
+                }
+            }
+            if save || cancel {
+                self.naming_set = None;
+            }
+            return;
+        }
+        let first = info.look_title(&self.picked);
+        let second = self.drop_look.as_ref().map(|d| info.look_title(d));
+        ui.horizontal(|ui| {
+            ui.scope(|ui| {
+                ui.set_width(ui.available_width() - 118.0);
+                let labels = (format!("Look: {first}"), format!("On drops: {}", second.as_deref().unwrap_or("same look")));
+                let options = [
+                    (false, labels.0.as_str(), "The gallery picks the look"),
+                    (true, labels.1.as_str(), "The gallery picks another look for the drops: every drop switches to it, and back after it"),
+                ];
+                views::segmented(ui, &mut self.on_drops, &options, true);
+            });
+            if views::button(ui, "Save as set…").on_hover_text("Keep these looks, their rings and this song's appearance under a name, for any song").clicked() {
+                self.naming_set = Some((second.map_or(first.clone(), |second| format!("{first} + {second}")), own.is_some()));
+            }
+        });
+    }
+
+    /// Under a set saved here: what is in it, and Delete, which asks once more.
+    fn own_set_row(&mut self, ui: &mut egui::Ui, hint: &str, name: &str) {
+        ui.horizontal(|ui| {
+            let asked = self.deleting_set.as_deref() == Some(name);
+            let room = ui.available_width() - if asked { 170.0 } else { 70.0 };
+            ui.allocate_ui_with_layout(Vec2::new(room.max(60.0), 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(hint).font(theme::small()).color(QUIET)).truncate()).on_hover_text(hint);
+            });
+            if !asked {
+                if views::button(ui, "Delete…").on_hover_text("Take this set off the list. Videos made with it stay as they are").clicked() {
+                    self.deleting_set = Some(name.to_string());
+                }
+            } else if views::button(ui, "Delete this set").clicked() {
+                self.sets.retain(|s| s.name != name);
+                self.deleting_set = None;
+            } else if views::button(ui, "Keep it").clicked() {
+                self.deleting_set = None;
+            }
+        });
+    }
+
+    /// What Pick has now.
+    pub fn pick_set(&self) -> Set {
+        Set { drop: self.drop_look.clone().filter(|d| *d != self.picked), ..Set::of(&self.picked) }
+    }
+
+    /// The sets this version can make, the ones saved here (true) first.
+    fn sets_shown(&self, info: &Info) -> Vec<(Set, bool)> {
+        let own = self.sets.iter().map(|s| (s.clone(), true));
+        own.chain(sets::ready_made().iter().map(|s| (s.clone(), false))).filter(|(s, _)| s.is_known(info)).collect()
+    }
+
+    /// The set chosen, or the first one there is; true: saved here.
+    pub fn set_shown(&self, info: &Info) -> Option<(Set, bool)> {
+        let sets = self.sets_shown(info);
+        sets.iter().find(|(s, _)| s.name == self.set).or(sets.first()).cloned()
+    }
+
+    /// Settings have the rings on.
+    fn rings_on(&self) -> bool {
+        self.settings.pointer("/look/circle") != Some(&serde_json::Value::Bool(false))
     }
 
     /// The ring round the cover for look `id`, which can have any of `rings`: Auto (the one that suits each song's
@@ -390,23 +566,30 @@ impl App {
         }
     }
 
-    pub fn still(&self, song: &crate::model::Song, visual: &str, moment: Moment) -> PathBuf {
+    /// Where the picture of one look on its own is kept.
+    pub fn still(&self, song: &Song, visual: &str, moment: Moment) -> PathBuf {
+        self.set_still(song, &Set::of(visual), moment)
+    }
+
+    /// Where the picture of a look, or of a set, on this song is kept: its name changes with everything it shows.
+    pub fn set_still(&self, song: &Song, set: &Set, moment: Moment) -> PathBuf {
         let root = self.engine.as_ref().map(|e| e.location.root.clone()).unwrap_or_default();
         let setting = |path: &str| self.settings.pointer(path).map_or(String::new(), |v| v.to_string());
-        let look = format!(
+        let ring_of = |look: &str, own: Option<&String>| own.filter(|_| self.rings_on()).map_or_else(|| setting(&format!("/look/rings/{look}")), |r| json!(r).to_string());
+        let mut look = format!(
             "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             setting("/look/emblem_colors"),
             setting("/look/badge"), // the Default looks' badge
             setting("/look/badge_recolor"), // a badge in each look's colours, or its own
             setting("/look/cover_recolor"), // the cover in the middle in each look's colours, or as it is
             setting("/look/circle"),
-            setting(&format!("/look/rings/{visual}")), // the ring chosen for this look: its pictures only
+            ring_of(&set.look, set.ring.as_ref()), // the ring chosen for this look: its pictures only
             setting("/timing/drops"),
             setting("/react"), // camera, kick brightness and drop flash change the picture too
             song.drops.as_ref().map_or(String::new(), |d| d.to_string()),
             song.kept.as_ref().map_or(String::new(), |d| d.to_string()), // the finder's drops it keeps as found
             // The song's own colours: the Colours sheet's while they are set there.
-            crate::colors::Own::key(self.colors_for(song).as_ref()),
+            crate::colors::Own::key(set.colors_over(self.colors_for(song).as_ref()).as_ref()),
             // The Default looks show the song's timed lyrics: their timing, the style, and the switches.
             if song.lyrics_stamp > 0.0 && song.lyrics_on {
                 format!(
@@ -421,14 +604,17 @@ impl App {
                 String::new()
             }
         );
-        crate::cache::still_path(&root, &song.title, &song.file, visual, moment.word(), &look)
+        if let Some(drop) = &set.drop {
+            look += &format!("|{drop}|{}", ring_of(drop, set.drop_ring.as_ref()));
+        }
+        crate::cache::still_path(&root, &song.title, &song.file, &set.look, moment.word(), &look)
     }
 
     /// The pictures wanted now: the ones on disk are shown, the others are queued (when `ask`: not
     /// while a settings change is unsaved). Pictures no longer wanted, of another song or under a key a setting or
     /// the song's drops changed, leave memory and the queue: each is about 2 MB of RAM and of video memory.
-    fn want_stills(&mut self, ctx: &egui::Context, song: &crate::model::Song, wanted: &[(String, Moment)], ask: bool) {
-        let wanted: Vec<(String, Moment, PathBuf)> = wanted.iter().map(|(v, m)| (v.clone(), *m, self.still(song, v, *m))).collect();
+    fn want_stills(&mut self, ctx: &egui::Context, song: &crate::model::Song, wanted: &[(Set, Moment)], ask: bool) {
+        let wanted: Vec<(Set, Moment, PathBuf)> = wanted.iter().map(|(set, m)| (set.clone(), *m, self.set_still(song, set, *m))).collect();
         let keep: HashSet<PathBuf> = wanted.iter().map(|w| w.2.clone()).collect();
         if self.lane_song.as_deref() != Some(song.title.as_str()) {
             // Pictures queued for another song will not come; they may be asked for again later.
@@ -446,7 +632,8 @@ impl App {
         self.ready.retain(|p| keep.contains(p));
         self.pending.retain(|p| keep.contains(p));
         let mut items: Vec<StillItem> = Vec::new();
-        for (visual, moment, out) in wanted {
+        let rings_on = self.rings_on();
+        for (set, moment, out) in wanted {
             let known = self.ready.contains(&out) || self.pending.contains(&out) || self.failed.contains(&out) || self.absent.contains(&out);
             if known || items.iter().any(|i| i.out == out) {
                 continue;
@@ -454,7 +641,10 @@ impl App {
             if out.is_file() {
                 self.ready.insert(out);
             } else if ask {
-                items.push(StillItem { look: visual, at: moment.word().to_string(), out, colors: self.colors_for(song) });
+                let colors = set.colors_over(self.colors_for(song).as_ref());
+                let ring = |ring: &Option<String>| ring.clone().filter(|_| rings_on);
+                let set = Set { ring: ring(&set.ring), drop_ring: ring(&set.drop_ring), ..set };
+                items.push(StillItem { set, at: moment.word().to_string(), out, colors });
             } else {
                 self.absent.insert(out); // looked for once; asked for when asking is possible again
             }

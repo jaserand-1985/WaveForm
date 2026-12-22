@@ -622,6 +622,7 @@ pub fn cmd_info(root: &Path) -> Result<i32, String> {
         let lk = looks::saved_look(root, &out).map(|l| {
             json!({
                 "main": l.main,
+                "drop": l.drop,
                 "circle": l.circle,
                 "palette": l.palette,
                 "seed": l.seed,

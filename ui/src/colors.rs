@@ -142,6 +142,25 @@ impl Own {
         (!map.is_empty()).then_some(Value::Object(map))
     }
 
+    /// These over a song's own (a set's, `sets::Set`): the colours it changes go as a whole, each other thing on its own.
+    pub fn over(&self, song: &Own) -> Own {
+        let base = Own::default();
+        let colours = if (&self.from, self.hue, self.vivid, &self.stops) != (&base.from, base.hue, base.vivid, &base.stops) { self } else { song };
+        let either = |mine: f64, theirs: f64, none: f64| if mine != none { mine } else { theirs };
+        Own {
+            from: colours.from.clone(),
+            hue: colours.hue,
+            vivid: colours.vivid,
+            stops: colours.stops.clone(),
+            badge: self.badge.clone().or_else(|| song.badge.clone()),
+            equalizer: self.equalizer || song.equalizer,
+            react: std::array::from_fn(|i| self.react[i].or(song.react[i])),
+            fit: either(self.fit, song.fit, base.fit),
+            vignette: either(self.vignette, song.vignette, base.vignette),
+            brightness: either(self.brightness, song.brightness, base.brightness),
+        }
+    }
+
     /// The same colours always give the same words (a picture's key), however their JSON came.
     pub fn key(value: Option<&Value>) -> String {
         Own::from_value(value).to_value().map_or(String::new(), |v| v.to_string())

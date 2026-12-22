@@ -148,6 +148,16 @@ struct Disc {
     fx: [f64; 7],
 }
 
+/// What one scene is drawn with besides the song.
+struct Around<'a> {
+    disc: &'a Disc,
+    kick_light: f64,
+    /// This frame's ring layer, for a scene that shows it a second time.
+    ring: Option<Texture>,
+    /// The picture behind it.
+    art: Texture,
+}
+
 pub struct Renderer {
     context: Context,
     root: PathBuf,
@@ -160,7 +170,8 @@ pub struct Renderer {
     memory: Texture,
     noise: Texture,
     black: Texture,
-    art: Option<Texture>,
+    /// Behind the main scene, and behind the drop's when that one shows another picture.
+    art: [Option<Texture>; 2],
     overlay: Option<Texture>,
     cover: Option<Texture>,
     /// The disc's diameter as a share of its picture's side.
@@ -223,7 +234,7 @@ impl Renderer {
             memory: context.texture(growth::COLS as u32, growth::ROWS as u32, Format::Grey, None)?,
             noise: context.cube(64, &Stream::noise().bytes(4 * 64 * 64 * 64))?,
             black: context.texture(1, 1, Format::Rgba, Some(&[0; 4]))?,
-            art: None,
+            art: [None; 2],
             overlay: None,
             cover: None,
             cover_k: 1.,
@@ -289,13 +300,18 @@ impl Renderer {
         self.context.texture(width, height, Format::Rgba, Some(rgba))
     }
 
-    /// The picture behind the scenes (`Dress::pictures`).
-    pub fn set_art(&mut self, img: &RgbImage) -> Result<(), String> {
-        let rgba: Vec<u8> = img.pixels().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
-        let old = self.art.take();
-        let texture = self.picture(img.width(), img.height(), &rgba, old)?;
-        self.context.mipmap(texture);
-        self.art = Some(texture);
+    /// The picture behind the scenes (`Dress::pictures`), and the drop scene's when it is another.
+    pub fn set_art(&mut self, img: &RgbImage, drop: Option<&RgbImage>) -> Result<(), String> {
+        for (k, img) in [Some(img), drop].into_iter().enumerate() {
+            if let Some(old) = self.art[k].take() {
+                self.context.free(old);
+            }
+            let Some(img) = img else { continue };
+            let rgba: Vec<u8> = img.pixels().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+            let texture = self.picture(img.width(), img.height(), &rgba, None)?;
+            self.context.mipmap(texture);
+            self.art[k] = Some(texture);
+        }
         Ok(())
     }
 
@@ -348,7 +364,9 @@ impl Renderer {
     ///
     /// `drop` is the scene a drop brings in, `shot.mix` how much of it shows. A scene that does not show is not drawn,
     /// unless it reads its own last frame: that one keeps going so it is alive when it comes in. `ring` is the ring
-    /// layer drawn over both. The disc is the main scene's, moving to the drop scene's by the mix.
+    /// layer drawn over both, turning into `drop_ring` by the mix when there is one. The disc is the main scene's, moving
+    /// to the drop scene's by the mix.
+    #[allow(clippy::too_many_arguments)]
     pub fn frame(
         &mut self,
         show: &Playback,
@@ -356,6 +374,7 @@ impl Renderer {
         main: &mut Scene,
         drop: Option<&mut Scene>,
         ring: Option<&mut Scene>,
+        drop_ring: Option<&mut Scene>,
         shot: &Shot,
     ) -> Result<Vec<u8>, String> {
         self.context.write(self.spectrum, SPECTRUM as u32, HISTORY as u32, Format::Grey, &show.spectrum(i));
@@ -378,8 +397,21 @@ impl Renderer {
         }
 
         // The ring comes first, because a scene may mirror it.
-        let ringed = ring.map(|r| self.draw(show, &now, r, shot, &disc, kick_light, None)).transpose()?;
-        let a = if mix < 0.999 || main.feedback { Some(self.draw(show, &now, main, shot, &disc, kick_light, ringed)?) } else { None };
+        let [art, drop_art] = [self.art[0], self.art[1].or(self.art[0])].map(|t| t.unwrap_or(self.black));
+        let around = |ring, art| Around { disc: &disc, kick_light, ring, art };
+        let ringed = match (ring, drop_ring) {
+            (Some(ring), Some(other)) if mix > 0.001 => {
+                let picture = &ring.pictures[0];
+                self.context.clear(picture);
+                if mix < 0.999 {
+                    self.paint(show, &now, ring, picture, 1. - mix, shot, &around(None, art))?;
+                }
+                self.paint(show, &now, other, picture, mix, shot, &around(None, art))?;
+                Some(picture.texture)
+            }
+            (ring, _) => ring.map(|r| self.draw(show, &now, r, shot, &around(None, art))).transpose()?,
+        };
+        let a = if mix < 0.999 || main.feedback { Some(self.draw(show, &now, main, shot, &around(ringed, art))?) } else { None };
         // A feedback scene keeps its state in alpha, so there alpha is not how much of the disc shows. An opaque ring
         // hides the scene under the badge, and a look can light the badge from there.
         let light = |s: &Scene| ringed.is_some() && self.badge_light != 0 && (s.has("disc_light") || self.badge_light == 2 && s.has("disc_meter"));
@@ -392,7 +424,7 @@ impl Renderer {
                 sides[0] = sides[1];
             }
             if mix > 0.001 || drop.feedback {
-                b = Some(self.draw(show, &now, drop, shot, &disc, kick_light, ringed)?);
+                b = Some(self.draw(show, &now, drop, shot, &around(ringed, drop_art))?);
             }
         }
         let shown = [a.or(b), b.or(a)].map(|t| t.expect("the main scene shows unless the drop's does"));
@@ -411,25 +443,24 @@ impl Renderer {
         }
     }
 
-    /// Draw one scene into its own picture. `ring` is this frame's ring layer, for a scene that shows it a second time.
-    #[allow(clippy::too_many_arguments)]
-    fn draw(
-        &self,
-        show: &Playback,
-        now: &Moment,
-        scene: &mut Scene,
-        shot: &Shot,
-        disc: &Disc,
-        kick_light: f64,
-        ring: Option<Texture>,
-    ) -> Result<Texture, String> {
-        let gpu = &self.context;
+    /// Draw one scene into its own picture.
+    fn draw(&self, show: &Playback, now: &Moment, scene: &mut Scene, shot: &Shot, around: &Around) -> Result<Texture, String> {
         let current = scene.next;
         scene.next = (current + 1) % scene.pictures.len();
         let picture = &scene.pictures[current];
+        self.context.clear(picture);
+        self.paint(show, now, scene, picture, 1., shot, around)?;
+        Ok(picture.texture)
+    }
+
+    /// Add `share` of one scene to a picture.
+    #[allow(clippy::too_many_arguments)]
+    fn paint(&self, show: &Playback, now: &Moment, scene: &Scene, picture: &Target, share: f64, shot: &Shot, around: &Around) -> Result<(), String> {
+        let gpu = &self.context;
+        let &Around { disc, kick_light, ring, art } = around;
         let before = if scene.feedback { scene.pictures[scene.next].texture } else { self.black };
-        gpu.clear(picture);
-        for (unit, texture) in [self.spectrum, self.wave, before, self.art.unwrap_or(self.black)].into_iter().enumerate() {
+        gpu.aim(picture);
+        for (unit, texture) in [self.spectrum, self.wave, before, art].into_iter().enumerate() {
             gpu.bind(unit as u32, texture);
         }
         gpu.bind_cube(4, self.noise);
@@ -442,7 +473,7 @@ impl Renderer {
             .set("u_dt", now.step)
             .set("u_dur", now.duration)
             .set("u_seed", shot.seed)
-            .set("u_has_art", f64::from(u8::from(self.art.is_some())))
+            .set("u_has_art", f64::from(u8::from(self.art[0].is_some())))
             .set("u_big", now.big)
             .set("u_kick_push", now.push)
             .set("u_badge_light", if ring.is_some() { i32::from(self.badge_light) } else { 0 })
@@ -480,7 +511,7 @@ impl Renderer {
             run.set("u_time", now.time + off * now.step)
                 .set("u_flow", now.flow.0 + off * now.flow.1)
                 .set("u_jitter", jitter)
-                .set("u_weight", 1. / samples as f64);
+                .set("u_weight", share / samples as f64);
             if let Some(clock) = &clock {
                 let ago: [f32; CLOCKS] = clock.behind.map(|v| (v + off * clock.step) as f32);
                 run.set("u_clock", clock.now + off * clock.step).set("u_clock_ago", &ago[..]);
@@ -492,7 +523,7 @@ impl Renderer {
         }
         gpu.sized_points(false);
         gpu.blend(Blend::Off);
-        Ok(picture.texture)
+        Ok(())
     }
 
     /// Bloom, then the final picture. `sides` holds, for each of the two scenes, whether its alpha says how much of the

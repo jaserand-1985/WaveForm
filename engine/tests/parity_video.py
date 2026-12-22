@@ -166,9 +166,17 @@ def still_cases() -> list[tuple[str, dict, dict]]:
          dict(base, items=items(("default_v4", "drop"), ("ocean", "drop")))),
         ("asked in the request", {"look": {"circle": False}}, dict(song=TITLE, width=333, height=187, samples=1, seed=0.8, palette="ember", ring="dots",
                                                                    items=items(("default_v4", "drop"), ("ocean", "drop")))),
+        ("a look for the drops", {"look": {"rings": {"clouds": "wave"}}}, dict(base, items=[
+            dict(look="ocean", drop_look="voltage", at="drop", out="ROOT/out/0.png"), dict(look="ocean", drop_look="ocean", at=15.6, out="ROOT/out/1.png"),
+            dict(look="ocean", drop_look="default_v4", at=15.6, out="ROOT/out/2.png"), dict(look="default_v4", drop_look="clouds", at=17.2, out="ROOT/out/3.png"),
+            dict(look="smoke", drop_look="clouds", at=15.5, drop_ring="spikes", out="ROOT/out/4.png"), dict(look="voltage", drop_look="smoke", at=9, out="ROOT/out/5.png"),
+            dict(look="clouds", ring="dots", drop_look="Gargantua", drop_ring="none", at="calm", out="ROOT/out/6.png", colors=own)])),
+        ("a look for the drops, no rings", {"look": {"circle": False}}, dict(base, items=[
+            dict(look="ocean", drop_look="clouds", at="drop", out="ROOT/out/0.png"), dict(look="ocean", drop_look="clouds", drop_ring="wave", at="drop", out="ROOT/out/1.png")])),
         ("one picture of a song with a cover", {}, dict(song=f"ROOT/../songs/{SECOND}.m4a", look="clouds", at=4, ring="none", out="ROOT/out/0.png")),
         ("what fails", {}, dict(base, items=[dict(look="no_such", at="drop", out="ROOT/out/0.png"), dict(look="ocean", at="soon", out="ROOT/out/1.png"),
                                              dict(look="ocean", at="drop", out="ROOT/out/2.png", colors={"hue": 400}),
+                                             dict(look="ocean", drop_look="no_such", at="drop", out="ROOT/out/4.png"),
                                              dict(look="ocean", at="drop", out="ROOT/out/3.jpg")])),
     ]
 
@@ -351,9 +359,12 @@ def same_events(name: str, said: dict, roots: dict) -> list[dict]:
 def videos(tmp: Path) -> str:
     make_songs(tmp / "songs")
     roots = {e: make_root(tmp / e, tmp / "songs") for e in ("py", "rs")}
-    # The looks the songs have already: two scenes; a Default look; one that flashes. "Broken" has none.
+    # The looks the songs have already: two scenes by luck; a Default look with another asked for on its drops, and colors
+    # asked for with them; one that flashes. "Broken" has none.
     look = lambda main, drop=None, ring="circle_bars", mood=None: dict(main=main, drop=drop, palette="cover", seed=0.42, circle=ring, mood=mood)
-    book = {TITLE: look("aurora", "clouds"), SECOND: look("default_v4", ring="circle_none", mood=[0.7, 0.4]), STROBE: look("strobe", ring="circle_none")}
+    book = {TITLE: look("aurora", "clouds"), STROBE: look("strobe", ring="circle_none"),
+            SECOND: dict(look("default_v4", "clouds", "circle_none", [0.7, 0.4]), drop_circle="circle_wave", appearance={"hue": 40.0, "react": {"camera": 0.5}})}
+    book = {t: book[t] for t in (TITLE, SECOND, STROBE)}
     for root in roots.values():
         (root / "looks.json").write_text(json.dumps(book), encoding="utf-8")
         # One drop of 22 s: its scene shows for 15 of them, 60 % of the song.
@@ -397,6 +408,8 @@ def videos(tmp: Path) -> str:
     done = same_events("done", both(roots, "render", dict(songs=[TITLE], quality="test")), roots)
     assert [e["event"] for e in done] == ["end"] and done[0]["skipped"] == 1, done
     wrong = [dict(songs=["Nope", TITLE, "Nor this"]), dict(songs=5), dict(songs=[1]), dict(redo="again"), dict(look="ocean", redo="keep"), dict(look="no_such"),
+             dict(drop_look="ocean"), dict(look="random", colors={"hue": 40}), dict(look="ocean", drop_look="no_such"), dict(look="ocean", colors={"hue": 400}),
+             dict(look="ocean", drop_look="clouds", redo="keep"), dict(look="ocean", colors="red"),
              dict(quality="best"), dict(settings={"songs_dir": str(tmp / "nowhere")}), dict(settings={"timing": {"fade_in": 99}}),
              dict(settings={"songs_dir": str(tmp / "songs"), "output_dir": str(tmp / "songs/videos")})]
     with ThreadPoolExecutor(4) as pool:
@@ -404,11 +417,12 @@ def videos(tmp: Path) -> str:
             same_events(str(job), said, roots)
             assert said["rs"][0] in (1, 2) and said["rs"][1][0]["event"] == "error", said
     # A new look: luck picks its seed, so only what does not depend on it is compared.
-    said = both(roots, "render", dict(songs=[SECOND], look="default_v3", quality="test"))
+    said = both(roots, "render", dict(songs=[SECOND], look="default_v3", drop_look="clouds", colors={"vivid": 1.2}, quality="test"))
     for e, (code, lines, err) in said.items():
         got = next(x for x in lines if x["event"] == "look")
         assert code == 0 and got["look"]["main"] == "default_v3" and Path(got["out"]).name == f"{SECOND} (Default v3).mp4" and Path(got["out"]).is_file(), (e, lines, err[-600:])
         assert json.loads((roots[e] / "looks.json").read_text())[SECOND] == got["look"], e
+        assert got["look"]["drop"] == "clouds" and got["look"]["drop_circle"].startswith("circle_") and got["look"]["appearance"] == {"vivid": 1.2}, got
     a, b = (next(x for x in said[e][1] if x["event"] == "look") for e in roots)
     assert a["look"]["mood"] == b["look"]["mood"] and a["look"]["palette"] == b["look"]["palette"] and a["drops"] == b["drops"], (a, b)
     return "\n    ".join([f"{4 + len(wrong)} jobs", *out])
