@@ -16,9 +16,9 @@ use crate::cover;
 use crate::looks::{self, Look};
 use crate::onsets::percentile;
 use crate::pillow;
-use crate::projection::{Frames, frame_at};
+use crate::projection::frame_at;
 use crate::scenes;
-use crate::stage::{Song, Stage};
+use crate::stage::{Act, Song, Stage};
 use crate::story::{self, Part, Role, Roles};
 
 const FPS: usize = 60;
@@ -231,15 +231,17 @@ impl Asked<'_> {
         let circle = Some(format!("circle_{ring}"));
         let dressed = Look { main: look.clone(), drop, palette: palette.to_string(), seed, circle, mood: self.mood, drop_circle, parts, ..Look::default() };
         let act = stage.prepare(self.cfg, song, &dressed, own.as_ref(), FPS)?;
-        let rgb = stage.still(&act, moment(&act.show.frames, song, at)?)?;
+        let rgb = stage.still(&act, moment(&act, song, at)?)?;
         save(Path::new(out), &rgb, stage.size)?;
         Ok(out.to_string())
     }
 }
 
-/// The frame shown at a time in seconds, at one of three moments ("calm", "groove", or "drop", a kick in the first one), or
-/// in one of the song's parts (`story::Part`). A part the song does not have is shown at the moment most like it.
-pub fn moment(f: &Frames, song: &Song, at: &str) -> Result<usize, String> {
+/// The frame shown at a time in seconds, at one of three moments ("calm", "groove", or "drop", a kick in the first one; a look
+/// that saves something for the climax is shown there), or in one of the song's parts (`story::Part`). A part the song does not
+/// have is shown at the moment most like it.
+pub fn moment(act: &Act, song: &Song, at: &str) -> Result<usize, String> {
+    let f = &act.show.frames;
     let s = &f.scalars;
     // Land on a hit, so that what moves with the music shows.
     let hit_near = |j: usize, reach: usize| {
@@ -262,7 +264,7 @@ pub fn moment(f: &Frames, song: &Song, at: &str) -> Result<usize, String> {
     {
         let Some(span) = story::spans(f).into_iter().find(|s| s.part == part) else {
             return moment(
-                f,
+                act,
                 song,
                 if part == Part::Last {
                     "drop"
@@ -288,7 +290,8 @@ pub fn moment(f: &Frames, song: &Song, at: &str) -> Result<usize, String> {
         "groove" => pick(0.8),
         "drop" => {
             let loudest = || (0..f.n).fold(0, |best, i| if s.energy[i] > s.energy[best] { i } else { best });
-            hit_near(song.drops().first().map_or_else(loudest, |d| ((d[0] + 5.) * f.fps as f64) as usize), f.fps)
+            let first = if act.climax { Some(act.show.climax().at) } else { song.drops().first().map(|d| d[0]) };
+            hit_near(first.map_or_else(loudest, |at| ((at + 5.) * f.fps as f64) as usize), f.fps)
         }
         _ => {
             let ms = api::ms_of_str(at).ok_or_else(|| format!("\"{at}\" is not a moment: calm, groove, drop, a part of the song or a time in seconds"))?;

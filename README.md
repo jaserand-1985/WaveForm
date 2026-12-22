@@ -52,6 +52,11 @@ like an eclipse. A diamond ploughs through the land ahead and raises it in time 
 the sky, and the mountains turn out to be the grooves of a colossal record with the whole song cut into it: the cover is its
 label, the diamond is its needle, and what has been played shines in the cover's colors until the picture is whole.
 
+**Phoenix Rising**, under **Pick**, begins as a volcano at night, with a river of lava for every pitch and an eruption on
+every drop. Before the song's climax a ball of fire grows over the crater, fed by the kicks, until the cover is in the middle of
+it. On the climax it bursts and a phoenix rises out of it, the cover for its heart. It flies over the mountain for the rest of the
+song and burns down to its heart at the end.
+
 **Cathedral**, under **Pick**, makes the song's cover the great window of a dark nave standing in still water. Notes
 light the window's petals and run down the vault toward you, and candles burn as tall as their pitch is loud. The light
 drains away while a drop builds; when it lands the walls turn to stained glass and panes of it float in the air.

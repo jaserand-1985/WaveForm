@@ -289,7 +289,7 @@ impl App {
                         views::segmented(
                             ui,
                             &mut self.moment,
-                            &[(Moment::Calm, "calm", "A quiet part"), (Moment::Groove, "groove", "A busy part"), (Moment::Drop, "drop", "Just after the first drop")],
+                            &[(Moment::Calm, "calm", "A quiet part"), (Moment::Groove, "groove", "A busy part"), (Moment::Drop, "drop", "A few seconds into a drop")],
                             true,
                         );
                     });

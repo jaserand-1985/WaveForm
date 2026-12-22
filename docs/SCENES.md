@@ -34,6 +34,7 @@ and helper (`pal`, `palc`, `spec`, `specAt`, `wave`, `fbm`, `fbm3`, `tnoise`, `c
 | `disc_light` | A channel scene can light its badge by writing RGB gain behind it (Glasswing, `default_v4`; Cymatics, the water's light on the badge's rim; section 1b). Off by default. |
 | `disc_meter` | A channel scene can play the badge's own equalizer (section 1b, "Lighting a badge"), and nothing else of the light: Emblem, Default v2 and v3. Off by default. |
 | `clock` | `[a, b, c]`: the look runs a clock of its own, `u_clock` (`gl.clock`). Its pace against real time is `a + b` x the musical clock's pace while the song is not in a drop (the musical clock, `u_flow`, runs 0.4 in a calm passage and 1.6 in the hardest), and `c` inside a drop, easing from one to the other as the drop comes and goes. For things that should drift while the music is calm and race in a drop. Used by `magnetar` for the rotating field and by `default_v4` (`[0.094, 0.201, 1.0]`: its wings move a fifth as fast in a calm passage as in a drop; the owner: "the slow wing flow in calm parts like v1 does"). Not for something that travels on through the change of pace: `cymatics` had one, and when a drop ended every wave on its way slowed down where it was (the owner: "I see the rough waves literally slow down instead of dissipating normally"); its water runs on real time. Without it `u_clock` is `u_flow`. |
+| `climax` | `true`: the look saves something for the song's climax (`engine/src/climax.rs`). The cover then moves with it (the ball, the bird's heart, home again), and the app's picture "in the drop" is taken 5 s after the climax, not after the first drop. Only `phoenix_rising`. |
 | `ring_hold` | Seconds the newest main drop's row stays in `u_hits` (`gl.hits_at`), after the others, for a world whose drop sends out something that travels further than a ring lives (2.25 s). Only `cymatics` (6.5: its wave train runs on until the last of it has left the frame; the owner: "ripples should continue until they are off screen especially during drops"). Without it the row goes with its ring, as always. |
 | `soft_rise` | Seconds over which a soft drop (a drop with no ring) comes in: the world's drop light (`u_drop`, `u_impact`, `u_big`) and the engine's flash, bloom, colour fringe and drop zoom swell in over that long, and a build-up lets go over it, where a drop lands in one frame (`gl.Engine.frame`). Main drops are untouched. Only `nebula` (0.175): the owner, of its soft drop's flash, "should be more soft/gradual", "only for nebula"; from drafts, 0.35 "too soft" (no flash left at all) "and a tiny bit more brightness", 0.1 "too quick". The fade is a main drop's, timed from the drop's start, so a longer rise also means a lower, shorter peak. |
 | `post` | Overrides for `gl.POST`: `bloom`, `threshold`, `exposure`, `vignette`, `ca`, `grain`, `sat`, `contrast`, `punch` (the house zoom-in on each kick, times this; `0` in a world whose camera flies, such as `cubes`, where it reads as the camera jolting forward on the beat; a drop's zoom stays unless `punch_impact` is `0` too, as in `singularity`, where any whole-scene zoom reads as camera shake), `flash` (the white flash on a drop, times this; `voltage` 0.30: its own strikes are the flash, and the full one turned the dark behind them grey). |
@@ -273,6 +274,28 @@ as flat ovals. 756,000 points are the spray, the wake, the bubbles and the life 
   with the angle.
 - Smoke walked along a ray that looks up is smeared into streaks. Here each pixel keeps its place and only the depth is walked.
 - `born()` numbers a beat from the frame's own time, not the sub-frame's (`within()`), or one spark is drawn as four.
+
+**Phoenix Rising** (`phoenix_rising.glsl`, **Look → Pick**) is Volcano until the song's climax and Phoenix after it, in one place and
+under one camera, with a ball of fire between the two. Both of those stay as they are; their parts are copied here. 1,967,816
+points serve twice: before the climax they are the fountain, the threads of fire round the ball and the sparks it draws in, after it
+the feathers.
+
+`engine/src/climax.rs` finds the climax once a song: the last big drop with 12 s or more after it, else the last soft one, else, in a
+song without drops, the place where it steps up to its strongest, on a kick. A scene that wants it declares
+`uniform vec4 u_rise;` itself: seconds since the climax (less than 0 before it), how far the ball has grown (0 to 1) and its
+pace, seconds since it began to. The ball grows for 4 to 16 s, half of it evenly and half in gulps on the kicks.
+
+- **The cover's way and the view's are one.** `climax.rs` moves the cover, `aim()` in the shader moves the mountain; `thrown` and
+  `home` have to be the same in both.
+- **The bird is born from the ball**: `formed(c, a)` says when a piece that belongs `c` from the heart is in its place. Until then it
+  flies in the fire and is hardly seen (`to * to * to` in `burn`), or it is a white fog.
+- **Fire is bright where it is hot.** Pale colours at a middling brightness look like beige paper. `blast()` and `orb()` go to white only
+  together with their light.
+- What a ball of fire carries is looked up in the ball's own measure (`v / R`), so it flies outward with it. Smoke that is looked up in
+  the picture's measure stands still while the edge runs over it.
+- Four sub-frames are four steps through the smoke's layers only when each is moved by a quarter: `ign() + within() / u_dt`. Twice
+  that gives two of them the same place, and the pattern of the noise shows.
+- From further off the crater is small, and a kick's sparks are all in one point when they start: they are faded in as they leave it.
 
 **Revolution** (`revolution.glsl`, **Look → Pick**) is one place seen from two heights: a record as big as a country, whose grooves are
 mountains when the camera is low. The land is a height met by walking the ray, the arm and its needle are distances met the same way,

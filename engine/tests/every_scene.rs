@@ -62,7 +62,7 @@ fn every_look_and_ring_draws() {
 #[test]
 fn a_scene_takes_as_many_rows_as_it_is_handed() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    for id in ["phoenix", "leviathan", "volcano"] {
+    for id in ["phoenix", "leviathan", "volcano", "phoenix_rising"] {
         let scene = std::fs::read_to_string(root.join(format!("shaders/scenes/{id}.glsl"))).unwrap();
         assert!(scene.contains(&format!("uniform vec4 u_strokes[{}]", waveform_engine::wingbeat::ROWS)), "{id}");
     }

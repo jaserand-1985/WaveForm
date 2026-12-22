@@ -384,7 +384,7 @@ impl Renderer {
     /// `drop` is the scene that comes in, as on a drop, `shot.mix` how much of it shows. A scene that does not show is not drawn,
     /// unless it reads its own last frame: that one keeps going so it is alive when it comes in. `ring` is the ring
     /// layer drawn over both, turning into `drop_ring` by the mix when there is one. The disc is the main scene's, moving
-    /// to the drop scene's by the mix.
+    /// to the drop scene's by the mix. A scene with "climax" in its meta has a disc that goes its own way through the song.
     #[allow(clippy::too_many_arguments)]
     pub fn frame(
         &mut self,
@@ -408,7 +408,9 @@ impl Renderer {
         let post = main.post.mix(other.post, mix);
         let between = |a: &[f64], b: &[f64], k: usize| lerp(a[k], b[k], mix);
         let fx: [f64; 7] = std::array::from_fn(|k| between(&main.fx, &other.fx, k));
-        let [x, y, rest] = [0, 1, 2].map(|k| between(&main.disc, &other.disc, k));
+        let place = |s: &Scene| if s.has("climax") { show.climax().disc(i, show.frames.fps, s.disc) } else { s.disc };
+        let (here, there) = (place(main), place(other));
+        let [x, y, rest] = [0, 1, 2].map(|k| between(&here, &there, k));
         let mut disc = Disc { place: [x, y, show.radius(i, rest, fx[6])], rest, fx };
         let channel = self.channel.unwrap_or(main.is_channel());
         if self.layout != (0., 1.) && channel {
@@ -529,6 +531,9 @@ impl Renderer {
             }
             let at = record.at(now.index, fps);
             run.set("u_spin", at.spin).set("u_shot", at.shot).set("u_lean", at.lean);
+        }
+        if scene.reads("u_rise") {
+            run.set("u_rise", show.climax().at(now.index, show.frames.fps));
         }
         if scene.reads("u_drop_age") {
             run.set("u_drop_age", f64::from(now.drop_age));

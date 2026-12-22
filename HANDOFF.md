@@ -35,6 +35,29 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Still Python: `tests\api_test.py` (it asks `WaveForm.exe` what the app asks), scripts in `tools\`, CI's `reference` job.
   `tools\drop_score.py` scores the Python drop finder only: before the Rust finder is changed it needs a Rust counterpart.
 
+## Phoenix Rising, a new look under Pick (2026-12-22; not released)
+
+- The owner of this copy: "starting with the volcano then having the phoenix rise out of it at a certain climax of the song/beat.
+  Like a ball of fire building up at the top then exploding into the phoenix." One look, `phoenix_rising.glsl`: Volcano until the
+  climax, Phoenix after it, and between them a ball of fire that the kicks feed. What drives what stands at the top of the file, how
+  it is built in `docs/SCENES.md`, section 1c. Volcano and Phoenix are as they were. Role `"pick"` until the owner approves it.
+- New in the engine: `engine/src/climax.rs` finds the climax once a song (the last big drop with 12 s or more after it; in a song
+  without drops, where it steps up to its strongest) and works out how the ball grows and where the cover hangs. `render.rs` hands
+  it to a look that declares `u_rise`, and moves the cover for one with `"climax": true` in its meta; only this one does.
+  `still.rs` pictures such a look 5 s after the climax where others are pictured in the first drop, so its tile in the app shows the bird.
+- `look -- sheet` takes `--at climax-2,climax+0.5` for such a look.
+- `look -- qa` on five songs (three with hard drops, a synthetic break at 174 BPM, a synthetic piano piece without a drop), in Ember,
+  Blood Moon and Ice: flash 0.5 a second at most and none over 3, red flash 0.5, dark 0, fog 0, jump 5.7 at most (the burst, in the
+  piece without a drop), drop/x 1.78 to 1.97.
+- At 1440p with 4 samples on an RTX 2060 SUPER a frame takes 57 ms on the mountain, 64 while the ball grows, 109 in the two seconds of
+  the burst and 89 with the bird, where Volcano took 50 and Phoenix 53 beside it.
+- Seen at full size and in consecutive frames: the ball's beginning, its growth, the last half second, the burst, the bird's birth, the
+  flight and the ending; in all 16 palettes and on five seeds. No whole song has been rendered with it. Whether the climax it picks is
+  the one they would pick, and whether the burst sits on the beat, is the owner's to judge by ear.
+- In the app (a copy of it with two test songs) it stands under Pick and its picture shows the bird. The "drop" button's hover text now
+  says "A few seconds into a drop": "Just after the first drop" was not true for this look.
+- No set and no story uses it: it already is a story of its own, and a second look on the drops would hide the burst.
+
 ## Revolution, a new look under Pick (2026-12-22; not released)
 
 - The owner of this copy asked for "a beautiful new music visualizer style option in waveform that shows off all your capabilities

@@ -5,6 +5,7 @@ pub mod api;
 pub mod badge;
 pub mod beats;
 pub mod cli;
+pub mod climax;
 pub mod config;
 pub mod cover;
 mod difflib;

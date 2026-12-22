@@ -87,6 +87,8 @@ pub struct Act<'a> {
     pub colors: Vec<String>,
     look: Look,
     palette: [[f32; 3]; 5],
+    /// The main look saves something for the song's climax (`Climax`).
+    pub climax: bool,
     /// The looks that play in it and the ring of each: `look.main` first, then the drops'.
     pub cast: Vec<(String, String)>,
     /// Per frame, which of them is on screen.
@@ -150,6 +152,7 @@ impl Stage {
         }
         let meta = &self.scenes[&look.main].meta;
         let channel = self.scenes[&look.main].is_channel();
+        let climax = meta["climax"] == true;
         // How a drop lands is what the look of the drops asks.
         let on_drops = [Part::Drop, Part::Last].iter().find_map(|part| Some(&look.parts.get(part)?.look));
         let drop_meta = look.drop.as_ref().or(on_drops).map(|id| &self.scenes[id].meta);
@@ -203,7 +206,7 @@ impl Stage {
                 self.draw.layout = lyrics::LAYOUT;
             }
         }
-        Ok(Act { show, colors, look: look.clone(), palette, cast, cues })
+        Ok(Act { show, colors, look: look.clone(), palette, climax, cast, cues })
     }
 
     /// Frame `i` as RGB. `fade` 0 is black, `overlay` is the title's opacity.

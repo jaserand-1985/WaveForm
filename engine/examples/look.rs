@@ -7,7 +7,8 @@
 //!
 //! A look is `id`, `id>id on the drops`, either with `:palette`, or `set:Name`. `sets` is every ready-made set, `stories` those
 //! with a look for each part of the song, `looks` every look the app shows. `--at parts` is a moment in each part of the song,
-//! `--at turns` the middle of each change of look. `parts <look> --song a.mp3` says when they are,
+//! `--at turns` the middle of each change of look, `--at climax-2,climax+0.5` seconds from the moment a look with "climax" in its
+//! meta waits for. `parts <look> --song a.mp3` says when they are,
 //! and `--parts open=ocean,end=ocean` gives looks to parts. `--palette all` is the 16 named ones. A scene whose file starts with `_` can be drawn too.
 //!
 //! sheet  one picture as it is, several side by side with their names. --size 960x540 --samples 2 --cols 3 --tile 640
@@ -215,7 +216,12 @@ impl Tool {
                     let turns = act.cues.windows(2).enumerate().filter(|(_, c)| c[0].mix < 0.5 && c[1].mix >= 0.5);
                     all.extend(turns.map(|(i, c)| (format!("{} to {}", act.cast[c[1].from].0, act.cast[c[1].to].0), i + 1)));
                 }
-                _ => all.push((at.to_string(), still::moment(f, song, at)?)),
+                _ if at.starts_with("climax") => {
+                    let by: f64 = Some(&at["climax".len()..]).filter(|by| !by.is_empty()).map_or(Ok(0.), str::parse).map_err(|e| format!("{at}: {e}"))?;
+                    let i = ((act.show.climax().at + by).max(0.) * f.fps as f64).round() as usize;
+                    all.push((at.to_string(), i.min(f.n - 1)));
+                }
+                _ => all.push((at.to_string(), still::moment(act, song, at)?)),
             }
         }
         Ok(all)
@@ -327,7 +333,7 @@ impl Tool {
         println!("{} x {}, {samples} samples, {}", size.0, size.1, stage.draw.card());
         for look in asked {
             let act = self.prepare(&mut stage, &song, look, 0.37, 60)?;
-            let i = still::moment(&act.show.frames, &song, self.get("at", "drop"))?;
+            let i = still::moment(&act, &song, self.get("at", "drop"))?;
             stage.still(&act, i)?;
             let started = Instant::now();
             for k in 1..=10 {

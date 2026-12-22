@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::analyze::{RATE, SR, mono};
 use crate::badge::Motion;
+use crate::climax::Climax;
 use crate::growth::Growth;
 use crate::hits::ease;
 use crate::onsets::percentile;
@@ -47,6 +48,7 @@ pub struct Playback<'a> {
     voltage: OnceCell<Arc<Vec<Discharge>>>,
     growth: OnceCell<Growth>,
     record: OnceCell<Record>,
+    climax: OnceCell<Climax>,
     wingbeat: OnceCell<Wingbeat>,
     clocks: Clocks,
 }
@@ -118,6 +120,7 @@ impl<'a> Playback<'a> {
             voltage: OnceCell::new(),
             growth: OnceCell::new(),
             record: OnceCell::new(),
+            climax: OnceCell::new(),
             wingbeat: OnceCell::new(),
             clocks: Clocks::default(),
         })
@@ -179,12 +182,24 @@ impl<'a> Playback<'a> {
         self.growth.get_or_init(|| Growth::new(&self.track.analysis.music.spec))
     }
 
+    /// The start and end of each drop in seconds, and whether it is a big one.
+    fn drops(&self) -> Vec<(f64, f64, bool)> {
+        let at = |frame: usize| frame as f64 / self.frames.fps as f64;
+        self.frames.events.iter().map(|&(a, b, main)| (at(a), at(b), main)).collect()
+    }
+
     /// Revolution's record of the whole song, cut on first use.
     pub fn record(&self) -> &Record {
-        let (f, music) = (&self.frames, &self.track.analysis.music);
-        self.record.get_or_init(|| {
-            let drops: Vec<_> = f.events.iter().map(|&(a, b, main)| (a as f64 / f.fps as f64, b as f64 / f.fps as f64, main)).collect();
-            Record::new(&music.spec, &music.flow, &music.energy, &self.track.pcm, &drops)
+        let music = &self.track.analysis.music;
+        self.record.get_or_init(|| Record::new(&music.spec, &music.flow, &music.energy, &self.track.pcm, &self.drops()))
+    }
+
+    /// The climax Phoenix Rising waits for, found on first use.
+    pub fn climax(&self) -> &Climax {
+        let f = &self.frames;
+        self.climax.get_or_init(|| {
+            let kicks: Vec<_> = self.table.rows.iter().map(|row| (f64::from(row[0]) / f.fps as f64, f64::from(row[5]))).collect();
+            Climax::new(f.n as f64 / f.fps as f64, &self.drops(), &self.track.analysis.music.energy, &kicks)
         })
     }
 
