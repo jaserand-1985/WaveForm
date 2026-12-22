@@ -35,6 +35,20 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Still Python: `tests\api_test.py` (it asks `WaveForm.exe` what the app asks), scripts in `tools\`, CI's `reference` job.
   `tools\drop_score.py` scores the Python drop finder only: before the Rust finder is changed it needs a Rust counterpart.
 
+## Cathedral, Leviathan and Volcano, three new looks under Pick (2026-12-22; not released)
+
+- The owner of this copy asked for ideas, was given three, and said "All 3 ideas." Role `"pick"` until the owner approves them.
+  `cathedral.glsl`, `leviathan.glsl`, `volcano.glsl`: what drives what stands at the top of each file, how they are built in
+  `docs/SCENES.md`, section 1c.
+- `look -- qa` on four songs each (two with hard drops, a synthetic break at 174 BPM, a synthetic piano piece): flash 0.5 a second at
+  most (Cathedral; the others 0), none over 3, dark 0, fog 0, jump 2.9 at most, drop/x 1.45 to 2.5.
+- At 1440p with 4 samples on an RTX 2060 SUPER a frame takes 52 ms (Cathedral), 39 ms (Leviathan) and 54 ms (Volcano), where
+  Phoenix took 53 to 54 beside them. The card's clock moves these numbers: in a later run Volcano took 67 and Phoenix 69.
+- Seen at full size and in consecutive frames through the build, the drop, the end of a drop, drops close together and soft drops;
+  each in all 16 palettes. No whole song has been rendered with them. Whether the tail's beats and the crater's
+  flares sit on the kicks is the owner's to judge by ear.
+- No ready-made set or story uses them yet.
+
 ## Song story: the look changes with the song (2026-12-22; not released)
 
 - The owner of this copy picked it from a list of ideas: "the look changes through the whole song (intro, verse, build, drop,

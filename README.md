@@ -47,6 +47,18 @@ sunrise over a planet for the opening, Saturn for the verse, a nebula while it b
 stories come with WaveForm, and a click on any part of the song picks another look for it. Each look shows on your own song before you
 render it.
 
+**Cathedral**, under **Pick**, makes the song's cover the great window of a dark nave standing in still water. Notes
+light the window's petals and run down the vault toward you, and candles burn as tall as their pitch is loud. The light
+drains away while a drop builds; when it lands the walls turn to stained glass and panes of it float in the air.
+
+**Leviathan**, under **Pick**, is a whale made of light in a night sea, with the cover for a moon. Her tail beats with
+the kicks and the notes run along her body. She dives while a drop builds and breaks through the surface as it lands,
+then swims on in the sky.
+
+**Volcano**, under **Pick**, sets the cover in the smoke over a mountain at night. Every pitch has a river of lava of its
+own, and kicks make the crater flare. While a drop builds the rivers run dry and the ground cracks open; the drop is the
+eruption.
+
 **Phoenix**, under **Pick**, is a bird of fire with the song's cover for its heart. Its wings beat with the kicks and
 trail flame, and every feather plays a pitch of its own. While a drop builds the bird burns down to its heart; when the
 drop lands it is born again in a storm of sparks.

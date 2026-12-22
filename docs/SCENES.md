@@ -252,6 +252,27 @@ the newest twelve: seconds since the beat began, how long it lasts, its weight (
   fire has come). On a drop the same pieces unfold out of the heart in 0.2 s.
 - `breed()` gives each seed its own tail, crest and feather length; the head looks left or right.
 
+**Cathedral** (`cathedral.glsl`, **Look → Pick**) is a nave whose end wall is a window round the cover: walls, vault and arcade
+are worked out from the ray, the water mirrors them, and 262,144 points are the candles' flames, the dust in the light and the glass
+dust that bursts out of the window on a drop. A sound leaves the window and travels toward us (`CARRY`), so near things play
+what the window played before.
+
+**Leviathan** (`leviathan.glsl`, **Look → Pick**) is one body met by walking the ray: a round spine that bends, with fins and flukes
+as flat ovals. 756,000 points are the spray, the wake, the bubbles and the life in the water.
+
+- A pose that a build leads up to and a drop goes on from has to be the same on both sides of the drop's first frame. The way up is
+  worked out from `u_build`, the leap from the seconds since the drop, and both meet in the same two constants.
+- `u_impact` is `exp(-2 * seconds)` since every drop, soft ones too, so `-0.5 * log(u_impact)` is the drop's age. `u_hits[0]` is not:
+  a soft drop has no ring. The meta needs `"soft_rise": 0.0`.
+
+**Volcano** (`volcano.glsl`, **Look → Pick**) is a height over the ground met by walking the ray, a volume of smoke, and 545,000 points
+(sparks, fountain, thrown rocks, embers). The rivers lie in the valleys of the same function that makes the mountain.
+
+- A river must not turn so far with the angle that it runs uphill: `river` winds with the distance from the crater, and only a little
+  with the angle.
+- Smoke walked along a ray that looks up is smeared into streaks. Here each pixel keeps its place and only the depth is walked.
+- `born()` numbers a beat from the frame's own time, not the sub-frame's (`within()`), or one spark is drawn as four.
+
 ## 2. Art direction (the rules that make it look expensive)
 
 1. **Dark stage, bright hero.** Background stays below ~0.05 linear; one clear subject carries
