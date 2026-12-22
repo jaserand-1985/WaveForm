@@ -62,8 +62,10 @@ fn every_look_and_ring_draws() {
 #[test]
 fn a_scene_takes_as_many_rows_as_it_is_handed() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let phoenix = std::fs::read_to_string(root.join("shaders/scenes/phoenix.glsl")).unwrap();
-    assert!(phoenix.contains(&format!("uniform vec4 u_strokes[{}]", waveform_engine::wingbeat::ROWS)));
+    for id in ["phoenix", "leviathan", "volcano"] {
+        let scene = std::fs::read_to_string(root.join(format!("shaders/scenes/{id}.glsl"))).unwrap();
+        assert!(scene.contains(&format!("uniform vec4 u_strokes[{}]", waveform_engine::wingbeat::ROWS)), "{id}");
+    }
     let common = std::fs::read_to_string(root.join("shaders/lib/common.glsl")).unwrap();
     assert!(common.contains(&format!("uniform vec4 u_discharge[{}]", waveform_engine::voltage::ROWS)));
 }

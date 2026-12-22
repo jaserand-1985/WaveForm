@@ -64,6 +64,10 @@ float stillUp(float a){
     float from = mix(u_clock_ago[k], u_clock_ago[k + 1], n - i), to = mix(u_clock_ago[min(k + 15, 32)], u_clock_ago[min(k + 16, 32)], n - i);
     return smoothstep(0.70, 0.84, sat(((to - from) / 2.0 - 0.45) / 0.90));
 }
+// u_strokes is the frame's, u_time the sub-frame's: what has to be the same number all through a frame takes this off first.
+float within(){ return u_time - u_dt * round(u_time / u_dt); }
+// The number of a beat, which its sparks are drawn from: the same in every frame it lives in.
+float born(float ago){ return floor((u_time - within() - ago) * 30.0 + 0.5); }
 float turn(){ return TAU * u_seed + 0.022 * u_clock; }      // we walk slowly round it
 float heard(float f, float down){                           // a pitch as it passes this far down the mountain
     float a = min(down * FLOW, 4.1), now = specSoft(f, a / 4.267, 1.2), was = specSoft(f, (a + 0.09) / 4.267, 1.2);
@@ -152,9 +156,10 @@ void burst(int id, out vec2 p, out float radius, out vec3 light){
     p = vec2(9.0); radius = 0.0; light = vec3(0.0);
     vec4 beat = u_strokes[id % 12];
     int n = id / 12;
-    float a = beat.x, born = floor((u_time - a) * 30.0 + 0.5);
-    if(a > 3.2 || born < 0.0) return;
-    vec3 h = hash33(vec3(n, 21.0, born)), r = hash33(vec3(n, 22.0, born)), way = hash33(vec3(n / 60, 23.0, born));
+    float a = beat.x, who = born(a);
+    if(a > 3.2 || who < 0.0) return;
+    a += within();
+    vec3 h = hash33(vec3(n, 21.0, who)), r = hash33(vec3(n, 22.0, who)), way = hash33(vec3(n / 60, 23.0, who));
     float power = beat.z * (0.45 + 0.75 * u_energy + 0.35 * u_drop) * (1.0 - 0.85 * smoothstep(0.05, 0.5, building()));
     if(h.z > 0.25 + 0.75 * power) return;
     float t = a - 0.05 - 0.12 * r.y, th = TAU * way.x + 0.35 * (h.x - 0.5), out_ = (0.10 + 0.62 * way.y) * (0.6 + 0.4 * h.x), up = (1.3 + 2.0 * power * (0.35 + 0.65 * way.z)) * (0.55 + 0.45 * h.y);
@@ -196,11 +201,11 @@ void bomb(int id, out vec2 p, out float radius, out vec3 light){
     // half are thrown as the drop begins, half later, on the strong beats
     vec3 h = hash33(vec3(who, 26, 7));
     float t, seed_ = 0.0;
-    if(who < 45) t = a - 0.05 - 0.9 * h.z * h.z;
+    if(who < 45) t = a + within() - 0.05 - 0.9 * h.z * h.z;
     else {
         vec4 beat = u_strokes[who % 9];
-        t = beat.x - 0.05;
-        seed_ = floor((u_time - beat.x) * 30.0 + 0.5);
+        t = beat.x - 0.05 + within();
+        seed_ = born(beat.x);
         if(beat.z < 0.45 || u_drop < 0.6 || a < beat.x + 1.0) return;
     }
     if(t < 0.0 || t > 4.6) return;
@@ -248,9 +253,9 @@ vec3 sky(vec2 at, bool full_){
     float e = u_energy, D = opening(), up = max(at.y - HZ, 0.0);
     vec3 c = mix(dye(C_LOW), dye(C_MID), 0.30) * (0.006 + 0.040 * exp(-3.0 * up)) * (0.6 + 0.6 * e + 0.8 * D);
     // hills at the end of the plain
-    float hx = at.x + FOC * 0.022 * u_clock + 5.0 * u_seed, hill = 0.035 * fbm(vec2(hx * 2.2, 1.0)) + 0.05 * sq(vnoise(vec2(hx * 0.9, 7.0)));
+    float hx = at.x + FOC * 0.022 * u_clock + 5.0 * u_seed, hill = 0.004 + 0.035 * fbm(vec2(hx * 2.2, 1.0)) + 0.05 * sq(vnoise(vec2(hx * 0.9, 7.0)));
     float before = smoothstep(hill + 0.003, hill - 0.003, at.y - HZ);
-    c *= 1.0 - 0.80 * before;
+    c *= 1.0 - 0.55 * before;
     if(before > 0.99) full_ = false;
     if(full_){
         vec2 st = at + vec2(FOC * 0.022 * u_clock, 0.0), g = rot(-0.5 + 0.9 * u_seed) * st;
@@ -449,13 +454,13 @@ vec3 lightning(vec2 at){
     if(u_drop < 0.5 || dropAge() < 0.8) return c;
     for(int i = 0; i < 3; i++){
         vec4 beat = u_strokes[i];
-        float born = floor((u_time - beat.x) * 30.0 + 0.5), on = exp(-9.0 * beat.x) * step(0.4, beat.z);
-        vec3 h = hash33(vec3(born, 31, 7));
+        float who = born(beat.x), on = exp(-9.0 * beat.x) * step(0.4, beat.z);
+        vec3 h = hash33(vec3(who, 31, 7));
         if(on < 0.02 || h.z < 0.45) continue;
         float side = h.x < 0.5 ? -1.0 : 1.0;
         vec2 A = u_disc.xy + vec2(side * (0.30 + 0.45 * h.y), 0.10 + 0.40 * abs(h.x - 0.5)), B = A + vec2(side * 0.20 * (h.y - 0.7), -0.30);
         float u = sat(dot(at - A, B - A) / dot(B - A, B - A));
-        vec2 w = vec2(tnoise(vec3(u * 7.0, born, 1.0)) - 0.5, 0.0) * 0.16 + vec2(tnoise(vec3(u * 23.0, born, 4.0)) - 0.5, 0.0) * 0.05;
+        vec2 w = vec2(tnoise(vec3(u * 7.0, who, 1.0)) - 0.5, 0.0) * 0.16 + vec2(tnoise(vec3(u * 23.0, who, 4.0)) - 0.5, 0.0) * 0.05;
         float d = length(at - mix(A, B, u) - w * smoothstep(0.0, 0.1, u));
         c += mix(dye(C_HI), vec3(1.0), 0.55) * on * (1.6 * bell(d / 0.0028) + 0.10 * exp(-d / 0.05)) * (1.0 - 0.6 * u);
     }
