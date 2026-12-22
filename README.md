@@ -41,9 +41,13 @@
 the middle (WaveForm's, or your own logo), the spectrum round it, the cover behind. **Pick** puts one look of your
 choice on every song you add, and **On drops** picks a second one that every drop switches to. **Sets** are looks that go
 together, one click for all of it: a calm sea that turns to lightning on the drop, northern lights that give way to a
-black hole, a city at night that opens onto a neon road. Twelve come with WaveForm, and **Save as set…** keeps your own:
+black hole, a city at night that opens onto a neon road. Fourteen come with WaveForm, and **Save as set…** keeps your own:
 two looks, their rings, and a song's colors and reactions if you like. Each look shows on your own song before you
 render it.
+
+**Phoenix**, under **Pick**, is a bird of fire with the song's cover for its heart. Its wings beat with the kicks and
+trail flame, and every feather plays a pitch of its own. While a drop builds the bird burns down to its heart; when the
+drop lands it is born again in a storm of sparks.
 
 **Glasswing**, under **Pick**, lights the badge with the music. Curved glass fins bend on the beat, with bass at the top
 and treble at the bottom. On drops, wings unfold on both sides. Each note travels out to the tips, trailing

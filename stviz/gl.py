@@ -13,6 +13,7 @@ from pathlib import Path
 import moderngl
 import numpy as np
 
+from . import wingbeat
 from .analyze import FINE, HIST, N_BANDS, RATE, SCALARS, WAVE_N, Beats, Features, beat_map, events_of, frames_at
 from .badge import motion as badge_motion
 from .growth import COLS as TREE_COLS, ROWS as TREE_ROWS, Growth
@@ -608,6 +609,7 @@ class Scene:
             raise RuntimeError(f"scene '{self.id}' failed to compile (line numbers are for {self.id}.glsl):\n{e}") from None
         _set(self.prog, u_spec=0, u_wave=1, u_prev=2, u_art=3, u_noise=4, u_ring=5, u_memory=6)
         self.remembers = "u_memory" in self.prog or "u_grown" in self.prog      # the whole song so far (stviz/growth.py)
+        self.flies = "u_strokes" in self.prog                                   # its wings beat on the kicks (stviz/wingbeat.py)
         self.discharge = self.prog.get("u_discharge", None)
         self.vao = eng.ctx.vertex_array(self.prog, [])
         self.tex = [eng._target(eng.w, eng.h) for _ in range(2 if self.feedback else 1)]
@@ -671,6 +673,7 @@ class Engine:
         self._hitc = None                                 # (features, song, soft, hit_table) of the song being rendered
         self._push = self._badge = None                   # motion curves computed with the hit table
         self._discharge = None                            # optional discharge history, also built once per song
+        self._strokes = (None, None)                      # (hit table, wingbeat.strokes) of the song, for a scene that reads u_strokes
         self._growth, self.memory = (None, None), None    # (features, Growth) of the song, and its u_memory: made for a scene that reads them
         self._clocks = (None, {})                         # (features, {scene id: clock()}) of the song being rendered
         self._disc = dict(u_disc=(*DISC[:2], DISC[2]), u_disc0=DISC[2], u_fx=(0.6, 1.0, 1.0, 1.0), u_fx2=(1.0, 1.0, 0.0))
@@ -781,6 +784,10 @@ class Engine:
             u["discharge"] = self._discharge[i]
         if a.remembers or (b is not None and b.remembers):
             u["grown"] = self._remember(f).at(i, f.fps)
+        if a.flies or (b is not None and b.flies):
+            if self._strokes[0] is not self._hitc[3]:
+                self._strokes = (self._hitc[3], wingbeat.strokes(self._hitc[3], f.fps, f.duration))
+            u["strokes"] = wingbeat.at(self._strokes[1], i / f.fps)
         u.update(time=i / f.fps, dt=1.0 / f.fps, dur=f.duration, seed=seed,
                  dflow=float(f.s["flow"][min(i + 1, f.n - 1)] - f.s["flow"][i]),
                  clock=lambda sc: self._clock(f, i, sc))
@@ -920,6 +927,9 @@ class Engine:
         if sc.remembers:
             self.memory.use(6)
             _set(p, u_grown=u["grown"])
+        if sc.flies:
+            m = p["u_strokes"]
+            m.write(u["strokes"][:m.array_length].tobytes())
         if sc.discharge is not None:
             sc.discharge.write(u["discharge"][:sc.discharge.array_length].tobytes())
         _set(p, u_soft=u["soft"], u_kick=u["kick"] * self._kl)   # a kick's light, as much as this world shows of it

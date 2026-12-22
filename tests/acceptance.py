@@ -1189,6 +1189,33 @@ def test_growth():
     assert "uniform sampler2D u_memory" in src and "uniform float u_grown" in src
 
 
+def test_wingbeat():
+    """When Phoenix beats its wings (stviz/wingbeat.py): on every kick, up again when the next one lands, by itself where
+    there are none, the same at every frame rate; and the shader takes as many beats as it is told of."""
+    W = importlib.import_module("stviz.wingbeat")
+    song = A.synth_song()
+    flights = {}
+    for fps in (60, 30):
+        f = A.analyze_pcm(song, fps)
+        table = gl.hit_table(f)
+        beats = flights[fps] = W.strokes(table, fps, f.duration)
+        starts, lasts = beats[:, 0], beats[:, 1]
+        assert starts[0] < W.APART + 1e-6 and np.allclose(starts[:-1] + lasts[:-1], starts[1:]), "a beat does not end where the next begins"
+        assert lasts.max() <= W.GLIDE + 1e-6 and lasts.min() > W.APART - 1e-6
+        kicks = table[table[:, 5] >= W.LIGHT, 0] / fps
+        assert len(kicks) > 10 and all(np.abs(starts - k).min() <= W.APART for k in kicks), "a kick moves no wing"
+        own = beats[beats[:, 2] != W.IDLE, 0]
+        assert all(np.abs(kicks - s).min() < 1e-6 for s in own), "a heavy beat without a kick"
+    a, b = (flights[fps][flights[fps][:, 2] != W.IDLE, 0] for fps in (60, 30))
+    assert len(a) == len(b) and np.abs(a - b).max() <= 1 / 30 + 1e-6, "another frame rate beats at other times"
+    rows = W.at(flights[60], 10.0)
+    begun = 10.0 - rows[:, 0]
+    assert rows.shape == (W.ROWS, 4) and (np.diff(rows[:, 0]) > 0).all() and rows[0, 0] < rows[0, 1], "not the newest beats"
+    assert np.allclose(np.sort(begun), flights[60][flights[60][:, 0] <= 10.0, 0][-W.ROWS:], atol=1e-4)
+    assert (W.at(W.strokes(np.zeros((0, 8)), 60, 12.0), 0.0)[0] == np.float32([0, 12 / 7, W.IDLE, 0])).all(), "a song without kicks"
+    assert f"uniform vec4 u_strokes[{W.ROWS}]" in (gl.SH / "scenes" / "phoenix.glsl").read_text(encoding="utf-8")
+
+
 def test_voltage():
     """Voltage's electricity is worked out a song ahead (stviz/voltage.py) and read by its shader: the two agree on the
     table, a strike is on its drum's frame at every frame rate, the sky answers the volume, the badge stays clean."""
@@ -1347,7 +1374,7 @@ def test_sync():
 def main():
     tests = [("1 analysis", A.selftest), ("2 scenes", test_scenes), ("2b badge motion", test_badge_motion), ("3 looks", test_looks),
              ("4 title card", test_overlay), ("4b cover", test_cover), ("5 selection", test_selection), ("5c timing", test_timing), ("5c2 drop score", test_scorer), ("5c3 approval", test_approval), ("5c4 kick weights", test_kick_weights), ("5d beat", test_beats), ("5e returns", test_returns), ("5f lifts", test_lifts),
-             ("5b channel look", test_channel_look), ("5g a look's clock", test_clock), ("5h particles", test_particles), ("5j voltage", test_voltage), ("5k growth", test_growth), ("5i cover fit", test_cover_fit),
+             ("5b channel look", test_channel_look), ("5g a look's clock", test_clock), ("5h particles", test_particles), ("5j voltage", test_voltage), ("5k growth", test_growth), ("5l wingbeat", test_wingbeat), ("5i cover fit", test_cover_fit),
              ("6 pipeline", test_pipeline), ("6b GPU encoding", test_gpu_encoding),
              ("7 a/v sync", test_sync)]
     bad = 0

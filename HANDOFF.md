@@ -21,6 +21,19 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Not done: nothing was rendered for the owner ("stop all generation" still holds); the owner has not seen the app.
 
 
+## Phoenix, a new look under Pick (2026-12-22; not released)
+
+- The owner of this copy asked for "a bird of fire whose wings beat with the kick. It burns down as the song builds, then is
+  reborn on the drop". `phoenix.glsl`; what drives what stands at the top of the file. Role `"pick"` until the owner approves it.
+- The wings beat on the engine's own kick list, not on the bass level (that hardly moved them): `stviz/wingbeat.py` and
+  `engine/src/wingbeat.rs` (`docs/SCENES.md`). Whether the beats sit on the kicks is the owner's to judge by ear.
+- `preview qa`'s numbers on a song with hard drops, a synthetic break at 174 BPM and a synthetic piano piece: flash 0, red flash
+  2.5 at most (Ember, Bloodmoon), dark 0, fog 0, jump 1.5 at most, drop/x 1.9 to 2.5. 83 ms a frame at 1440p with 4 samples on
+  an RTX 2060 SUPER, where Heartwood took 121 and Nebula 119 in the same run.
+- Two ready-made sets use it: From the Ashes (after Eclipse II) and Firebird (after Heartwood). 0.5 flashes a second at most.
+- In a tool, use one `gl.Engine` at a time: the last one made owns the card's context, and an older one then draws with the
+  wrong textures.
+
 ## Two looks in one video, and sets (2026-12-22; not released)
 
 - The owner of this copy asked for "combination sets". The engine always could mix a second scene into the drops
@@ -29,7 +42,7 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   the song's own), written to `looks.json`, the sidecar and the `look` event only when there.
 - The app: Pick's *On drops* and *Save as set…*, and the Sets mode (`ui/src/sets.rs`, `sets.json`; `views/looks.rs`). Sets
   saved in the app are in its own state (`Saved.sets`), not in `user.json`.
-- The twelve ready-made sets were looked at on two songs and measured on a synthetic hard-hitting one: 2.5 flashes a second at
+- The first twelve ready-made sets were looked at on two songs and measured on a synthetic hard-hitting one: 2.5 flashes a second at
   most (the two with Voltage), 0 % over 3. Left out because the drop came out darker than what is before it: Ocean with
   Blob, Saturn with Astrolux.
 - `parity_projection.py` had failed since Heartwood (its stand-in scene lacked `remembers`); fixed here.

@@ -499,6 +499,7 @@ desktop app in this phase. The UI, Python reference engine, shaders, installer a
 - `engine/tests/parity_phase1.py` compares six commands with Python and runs the Rust-only `checks` command. Python exposes `api.checks()` as a function. Fixtures use temporary project copies, a synthetic WAV and an MP4 with a letterboxed first frame.
 - Upstream already included the identical `shaders/scenes/astrolux.glsl` in v0.1.0.71. The local file and its modification time were preserved.
 - `engine/src/growth.rs` — port of `stviz/growth.py`, Heartwood's memory of a whole song (2026-12-21). Its unit tests hold Python's values; `parity_frames.py --only heartwood` compares the pictures.
+- `engine/src/wingbeat.rs` — port of `stviz/wingbeat.py`, the beats of Phoenix's wings (2026-12-22). Its unit tests hold Python's values; `parity_frames.py --only phoenix` compares the pictures.
 
 ## Reproduce the checks
 

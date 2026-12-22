@@ -10,5 +10,7 @@
   {"name": "First Light", "look": "saturn", "drop": "orbit", "note": "A planet and its rings, then sunrise over its horizon."},
   {"name": "Golden Hour", "look": "heartwood", "drop": "astrolux", "colors": {"from": "gold"}, "note": "A golden tree, then golden clockwork over still water."},
   {"name": "Inferno", "look": "cubes", "drop": "eclipse_ii", "colors": {"from": "inferno"}, "note": "A glowing city of blocks, then a sun on fire."},
-  {"name": "Overload", "look": "emblem", "drop": "voltage", "note": "The logo in the middle, struck by lightning on every drop."}
+  {"name": "Overload", "look": "emblem", "drop": "voltage", "note": "The logo in the middle, struck by lightning on every drop."},
+  {"name": "From the Ashes", "look": "eclipse_ii", "drop": "phoenix", "colors": {"from": "ember"}, "note": "A dark sun, and on the drop a bird of fire breaks out of it."},
+  {"name": "Firebird", "look": "heartwood", "drop": "phoenix", "note": "A tree of light grows, and a firebird rises from it on the drop."}
 ]

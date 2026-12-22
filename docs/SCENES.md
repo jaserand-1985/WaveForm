@@ -225,6 +225,22 @@ growth (`u_memory`, x the band, y the step). A blossom looks its own note up the
 - A strand of points looks brighter where it runs toward the camera. `along` divides that out.
 - The whole song goes by again in its last seconds, before the picture fades.
 
+**Phoenix** (`phoenix.glsl`, **Look → Pick**) is a bird of fire with the cover for its heart: 1,826,816 points in eleven pools
+(flight feathers, the shorter ones over them, trails, soft fire, breast, head, crest, tail, the fuse that is the song's
+clock, embers, the drop's sparks) over a fragment that draws the sheets of flame on the wings and the smoke behind, which the
+bird lights. Its wings beat on the kicks. A wing thrown down has to be up again when the next kick lands, so each beat must
+know how long it has: `stviz/wingbeat.py` (`engine/src/wingbeat.rs` in the app) works that out once a song from the hit
+table, with slow beats of its own where there are no kicks. A scene that declares `uniform vec4 u_strokes[12];` is handed
+the newest twelve: seconds since the beat began, how long it lasts, its weight (`tests\acceptance.py` 5l).
+
+- `stroke(ago)` is the wing as it was `ago` seconds ago. A trail asks it for the moment its flame left the feather, so fire
+  follows a wing by itself, at any speed.
+- `u_strokes` and `u_hits` are the frame's, `u_time` is the sub-frame's. What mixes them (an ember's birth, its age) takes
+  `within()` off first; without that one ember is drawn as four, side by side.
+- A build burns the bird from the feathers' tips to the heart (`burn`: how far a piece is from the heart, against how far the
+  fire has come). On a drop the same pieces unfold out of the heart in 0.2 s.
+- `breed()` gives each seed its own tail, crest and feather length; the head looks left or right.
+
 ## 2. Art direction (the rules that make it look expensive)
 
 1. **Dark stage, bright hero.** Background stays below ~0.05 linear; one clear subject carries

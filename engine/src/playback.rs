@@ -16,6 +16,7 @@ use crate::projection::{ExactEvent, Frames, Track, frame_at};
 use crate::rings::{HitTable, Style};
 use crate::structure::BANDS;
 use crate::voltage::Discharge;
+use crate::wingbeat::Wingbeat;
 
 /// Rows of spectrum history a shader can read, one each 1/60 s.
 pub const HISTORY: usize = 256;
@@ -44,6 +45,7 @@ pub struct Playback<'a> {
     pub soft: f32,
     voltage: OnceCell<Arc<Vec<Discharge>>>,
     growth: OnceCell<Growth>,
+    wingbeat: OnceCell<Wingbeat>,
     clocks: Clocks,
 }
 
@@ -102,7 +104,18 @@ impl<'a> Playback<'a> {
         let frames = track.analysis.project(events, fps)?;
         let table = frames.hit_table(style);
         let badge = track.badge(&frames, events, &table.rows)?;
-        Ok(Self { track, frames, table, badge, style, soft: song.soft, voltage: OnceCell::new(), growth: OnceCell::new(), clocks: Clocks::default() })
+        Ok(Self {
+            track,
+            frames,
+            table,
+            badge,
+            style,
+            soft: song.soft,
+            voltage: OnceCell::new(),
+            growth: OnceCell::new(),
+            wingbeat: OnceCell::new(),
+            clocks: Clocks::default(),
+        })
     }
 
     pub fn at(&self, i: usize) -> Moment {
@@ -158,6 +171,12 @@ impl<'a> Playback<'a> {
     /// Heartwood's memory of the whole song, worked out on first use.
     pub fn growth(&self) -> &Growth {
         self.growth.get_or_init(|| Growth::new(&self.track.analysis.music.spec))
+    }
+
+    /// The beats of Phoenix's wings, worked out on first use.
+    pub fn wingbeat(&self) -> &Wingbeat {
+        let f = &self.frames;
+        self.wingbeat.get_or_init(|| Wingbeat::new(&self.table.rows, f.fps, f.n as f64 / f.fps as f64))
     }
 
     /// `HISTORY` rows of `SPECTRUM` bytes, now first. Rows from before the song are silent.

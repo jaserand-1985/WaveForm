@@ -46,3 +46,4 @@ pub mod timing;
 pub mod video;
 pub mod voltage;
 pub mod whisper;
+pub mod wingbeat;

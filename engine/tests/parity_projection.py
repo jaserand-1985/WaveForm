@@ -26,7 +26,7 @@ def scene_inputs(f, style, samples):
     engine = SimpleNamespace(song=song, spec=texture, wave=texture, scalars=scalars, react={},
                              layout=(0., 1.), badge_light=0, _disc_uniforms=lambda *_: {},
                              _draw=lambda *_: True, _finish=lambda a, b, mix, post, u, *_: u)
-    scene = SimpleNamespace(discharge=None, remembers=False, meta=style, kick_light=1., post=gl.POST, feedback=False)
+    scene = SimpleNamespace(discharge=None, remembers=False, flies=False, meta=style, kick_light=1., post=gl.POST, feedback=False)
     for i in samples:
         u = gl.Engine.frame(engine, f, i, scene, pal=None, seed=0.)
         yield [u[k] for k in ("impact", "drop", "build", "big")]

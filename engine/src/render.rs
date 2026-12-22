@@ -499,6 +499,9 @@ impl Renderer {
             gpu.write(self.memory, growth::COLS as u32, growth::ROWS as u32, Format::Grey, &growth.rings);
             run.set("u_grown", growth.at(now.index, show.frames.fps));
         }
+        if scene.reads("u_strokes") {
+            run.set("u_strokes", &show.wingbeat().at(now.time)[..]);
+        }
         let clock = (scene.reads("u_clock") || scene.reads("u_clock_ago")).then(|| show.clock(now.index, scene.pace));
 
         gpu.blend(Blend::Add);
