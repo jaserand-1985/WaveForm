@@ -395,6 +395,8 @@ that wants these declares them itself. Each value comes with its pace a second a
   behind it (`back`, `glow_`), and thin places are lighter than thick ones (`worn`). Light on its near side alone makes paper of it.
 - **Its far side is the lit one.** In a strong wind a torn end folds over and shows us that side (`faces`). Without the sun's light on it the
   fold was a black gap in the cloth for a few frames, dozens of times in a song. No still had shown it: the whole-song draft did.
+  In a crease farther in, that light has come through the cloth beyond it first. At full strength there it is a bright jagged line: a crease
+  shows each ribbon's edge.
 - **A weave has two ranges.** From afar it is a grid that fades out before it can shimmer; near by each thread goes over one and under the
   next (`weave`). What a pixel covers says which.
 - **Torn, not cut.** `whole()` is how far inside its outline a place is: edges, rips, tears and holes in one distance. Past it single threads

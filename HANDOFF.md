@@ -53,7 +53,12 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - The whole-song draft showed what no still had: where a torn end folded over in the wind, the side that came to the front was black, a gap in
   the cloth for a few frames, dozens of times. It has the sun on it now, as it should: the sun is behind the cloth.
 - In Play it holds 60 pictures a second at 640, 960 and 1280 wide, none late, from the first big drop on: asked of the engine as the app asks.
-- They chose it ("I like number 2"), so their song is rendered with it in High after a whole-song draft.
+- They chose it ("I like number 2"), so their song was rendered with it in High, after two whole-song drafts: 14,285 frames at 1440p in 14
+  minutes on an RTX 2060 SUPER. Flash 0.5; no letters but the painted words and the owner's logo; no still frame outside the fades; the sound
+  3.433 s after the video's start, where the opening says it is. The four largest steps are the four drops, on their frames.
+- The first High render had a bright jagged line in five creases, a fifth of a second each: the light just given to the torn end lit them as
+  well. The check of places that change for a single frame found it. Fixed (`loose` in `ribbon()`) and rendered again; the first one is kept
+  beside it. They have not given their verdict yet.
 - Checks: `what_ribbons_hide_is_not_drawn`, five of `quill.rs`, and the letters and the rest at the end held to the shader
   (`a_scene_takes_as_many_rows_as_it_is_handed`).
 

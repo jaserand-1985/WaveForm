@@ -438,9 +438,10 @@ void ribbon(out vec3 light, out vec3 through){
     vec3 lamp = sunlight() * glow_ * (1.06 + 0.80 * WAVE + 0.10 * BEAT * u_big) * SUNNY;
     vec3 deep = mix(vec3(1.0), emberlight(), mix(0.62, 0.18, exp(-r / 0.45)));
     light = linen * (lamp * deep * pow(back, 1.7) + emberlight() * SUNNY * (0.045 + 0.055 * bell(r / 0.5))) * thin * net * 0.78;
-    // its torn end folds over in the wind: there we see the side that the sun shines on, and what stands along its rays has the light of the sky round it
-    float faces = dot(n, L);
-    light += linen * net * SUNNY * (sunlight() * 1.7 * max(faces, 0.0) + mix(emberlight(), sunlight(), 0.6) * mix(0.12, 0.42, smoothstep(2.7, 3.5, q.x)) * smoothstep(0.34, 0.0, abs(faces)));
+    // where it folds over in the wind we see the side that the sun shines on, and what stands along its rays has the light of the sky round it.
+    // Nothing is between the sun and the torn end. In a crease farther in the light has come through the cloth beyond it: it is no brighter than that
+    float faces = dot(n, L), loose = smoothstep(2.7, 3.5, q.x);
+    light += linen * net * SUNNY * (sunlight() * mix(0.34 * deep, vec3(1.7), loose) * max(faces, 0.0) + mix(emberlight(), sunlight(), 0.6) * mix(0.12, 0.42, loose) * smoothstep(0.34, 0.0, abs(faces)));
     // what falls on this side of it: the sky, and by night the moon behind us
     float wakes = smoothstep(0.0, 7.0, u_time);
     light += linen * net * (C_LOW * (0.10 + 0.16 * max(n.y, 0.0)) * mix(1.0, wakes, DARK) + 0.05 * emberlight() * SUNNY * max(dot(n, normalize(vec3(-0.3, -0.8, -0.5))), 0.0));
