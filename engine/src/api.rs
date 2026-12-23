@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 
 use crate::config;
 use crate::cover;
+use crate::drops::{self, Mark};
 use crate::encode;
 use crate::gpu;
 use crate::listener;
@@ -445,12 +446,7 @@ pub(crate) fn kept_ticks(song: &Path, cfg: &Value) -> Option<KeptTicks> {
     }
     let mut listed = HashSet::new();
     for x in drops_at {
-        let s = match x {
-            Value::String(s) => s.to_lowercase().replace("soft", ""),
-            Value::Number(n) => n.to_string(),
-            _ => continue,
-        };
-        if let Some(q) = ms_of_str(&s) {
+        if let Some((q, _)) = drops::entry(x) {
             listed.insert(q);
         }
     }
@@ -856,31 +852,21 @@ pub fn cmd_colors(root: &Path, req: &Value) -> Result<i32, String> {
 }
 
 fn drop_entry(value: &Value, seconds: f64, last_ms: i64) -> Result<(i64, Value), String> {
-    let (time, soft) = if let Some(t) = value.as_f64() {
-        (t, false)
-    } else if let Some(text) = value.as_str() {
-        let lower = text.trim().to_lowercase();
-        let time =
-            lower.replace("soft", "").trim().parse::<f64>().map_err(|_| format!("\"{text}\" is not a drop: a time in seconds, or \"<seconds> soft\""))?;
-        (time, lower.ends_with("soft"))
-    } else {
-        return Err("a drop is a time in seconds, or \"<seconds> soft\"".into());
-    };
-    let ms = (time * 1000.).round_ties_even() as i64;
-    if !time.is_finite() || ms <= 0 || time >= seconds {
-        return Err(format!("a drop at {time:.3} s is outside the song (0 to {seconds:.1} s)"));
+    let (ms, kind) = drops::entry(value).ok_or_else(|| format!("{value} is not a drop: a time in seconds, \"<seconds> soft\" or \"<seconds> climax\""))?;
+    let t = ms as f64 / 1000.;
+    if ms <= 0 || t >= seconds {
+        return Err(format!("a drop at {t:.3} s is outside the song (0 to {seconds:.1} s)"));
     }
     if ms > last_ms {
-        return Err(format!("a drop at {time:.3} s is after the music ends: the last place a drop can start is {:.3} s", last_ms as f64 / 1000.));
+        return Err(format!("a drop at {t:.3} s is after the music ends: the last place a drop can start is {:.3} s", last_ms as f64 / 1000.));
     }
-    let t = ms as f64 / 1000.;
+    let digits = if ms % 10 == 0 { 2 } else { 3 };
     Ok((
         ms,
-        if soft {
-            let digits = if ms % 10 == 0 { 2 } else { 3 };
-            json!(format!("{t:.digits$} soft"))
-        } else {
-            json!(t)
+        match kind {
+            Mark::Soft => json!(format!("{t:.digits$} soft")),
+            Mark::Climax => json!(format!("{t:.digits$} climax")),
+            Mark::Main => json!(t),
         },
     ))
 }

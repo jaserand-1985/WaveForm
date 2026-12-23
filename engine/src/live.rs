@@ -103,7 +103,7 @@ fn show(root: &Path, lane: &mut Lane, lines: &mut Lines, slow: &mut HashMap<Stri
     let (look, own) = Asked::new(root, &cfg, req, &man, song).dress(item, &mut item["look"].as_str().unwrap_or("default").to_string(), song)?;
     let act = stage.prepare(&cfg, song, &look, own.as_ref(), FPS)?;
     let (n, duration) = (act.show.frames.n, act.show.at(0).duration);
-    let curtain = Curtain::new(&cfg, duration);
+    let curtain = Curtain::new(&cfg, duration, stage.draw.sung());
     curtain.hang(stage, &cfg, &song.title)?;
 
     if let Some(at) = req.get("from").and_then(Value::as_str) {

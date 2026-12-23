@@ -206,6 +206,9 @@ if True:
     assert code == 2 and "outside" in out[0]["message"], out
     code, out, _ = call("drops", {"song": title, "drops": [0.0004]})                          # no millisecond at all: refused
     assert code == 2 and "outside" in out[0]["message"], out
+    code, out, _ = call("drops", {"song": title, "drops": ["45 climax", 30.5]})               # a main drop Phoenix Rising waits for
+    assert code == 0 and out[0]["pinned"] == [30.5, "45.00 climax"], out
+    assert json.loads(USER.read_text(encoding="utf-8"))["drops"][title] == [30.5, "45.00 climax"], "settings dropped the climax"
     code, out, _ = call("drops", {"song": title, "drops": [0.001, "30.0834 soft"]})            # the first tick takes a drop
     assert code == 0 and out[0]["pinned"] == [0.001, "30.083 soft"], out
     code, out, _ = call("drops", {"song": title, "drops": [round(tl["last"] + 0.5, 3)]})      # after the music: refused

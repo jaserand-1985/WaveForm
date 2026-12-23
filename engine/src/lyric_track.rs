@@ -276,6 +276,11 @@ impl Track {
         self.pictures.drain(..).for_each(|p| gpu.free(p.2));
     }
 
+    /// When the first line comes and when the last has gone, seconds.
+    pub fn span(&self) -> Option<(f64, f64)> {
+        Some((self.lines.first()?.t0, self.lines.last()?.t1))
+    }
+
     /// 0 to 1: how much of the screen's bottom the lyrics hold now. The title card gives way to them.
     pub fn presence(&self, t: f64) -> f64 {
         self.lines.first().map_or(0., |l| smooth(t - (l.t0 - 1.2)))

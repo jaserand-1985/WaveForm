@@ -22,7 +22,7 @@ fn song() -> Song {
         [(note + kick) as f32, (0.8 * note + kick) as f32]
     };
     let track = Track::listen((0..14 * RATE as usize).map(sound).collect(), false).unwrap();
-    let drop = ExactEvent { start: 7 * EXACT, end: 12 * EXACT, main: true };
+    let drop = ExactEvent { start: 7 * EXACT, end: 12 * EXACT, main: true, climax: false };
     let art = RgbImage::from_fn(256, 256, |x, y| Rgb([200, (x / 2) as u8, 60 + (y / 2) as u8]));
     Song::new(Path::new("a song.wav"), track, vec![drop], art)
 }

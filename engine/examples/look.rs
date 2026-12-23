@@ -9,7 +9,9 @@
 //! with a look for each part of the song, `looks` every look the app shows. `--at parts` is a moment in each part of the song,
 //! `--at turns` the middle of each change of look, `--at climax-2,climax+0.5` seconds from the moment a look with "climax" in its
 //! meta waits for. `parts <look> --song a.mp3` says when they are,
-//! and `--parts open=ocean,end=ocean` gives looks to parts. `--palette all` is the 16 named ones. A scene whose file starts with `_` can be drawn too.
+//! and `--parts open=ocean,end=ocean` gives looks to parts. `--drops "80.01 climax,113 soft"` puts the song's drops there.
+//! `--palette all` is the 16 named ones, and `--stops "#0d0503,#7a1a0c,#ff5a1f,#ffb02e,#fff1c9"` the song's own five colors.
+//! A scene whose file starts with `_` can be drawn too.
 //!
 //! sheet  one picture as it is, several side by side with their names. --size 960x540 --samples 2 --cols 3 --tile 640
 //!        --out previews/look.png (.jpg writes a JPEG)
@@ -24,7 +26,7 @@
 //! bench  milliseconds a frame at 2560 x 1440 with 4 samples
 use image::{GrayImage, RgbImage, imageops};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     io::{Read, Write},
@@ -172,7 +174,8 @@ impl Tool {
             appearance: None,
             parts: asked.parts.iter().map(|(&part, id)| Ok((part, Role { look: id.clone(), circle: ring(id, &None)? }))).collect::<Result<_, String>>()?,
         };
-        let own = cover::tuning(&self.root, asked.colors.as_ref())?;
+        let stops = self.given.get("stops").map(|s| json!({ "stops": s.split(',').collect::<Vec<_>>() }));
+        let own = cover::tuning(&self.root, stops.as_ref().or(asked.colors.as_ref()))?;
         stage.prepare(&self.cfg, song, &look, own.as_ref(), fps)
     }
 
@@ -419,7 +422,11 @@ fn main() -> Result<(), String> {
     }
     let root = given.get("root").map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."), PathBuf::from);
     let root = config::real_path(&root);
-    let tool = Tool { cfg: config::load(None, &root, true)?, root, given };
+    let mut cfg = config::load(None, &root, true)?;
+    if let (Some(drops), Some(song)) = (given.get("drops"), given.get("song")) {
+        cfg["drops"][config::stem_str(Path::new(song))] = drops.split(',').map(str::trim).collect();
+    }
+    let tool = Tool { cfg, root, given };
     let asked = tool.asked(&list)?;
     match what.as_str() {
         "sheet" => tool.sheet(&asked),

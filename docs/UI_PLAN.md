@@ -250,7 +250,7 @@ Drops are on or off per song, in the Drops sheet ("Drops in this song"): off sav
 |---|---|---|
 | Reactions | Camera movement, Kick brightness, Drop flash: three sliders 0 to 200 %, a mark at 100 %, double click resets | `react.camera`, `react.kick_light`, `react.flash` |
 | The default look | which version "Default" means (three tiles); its colours: From each cover / The channel's own | `look.default`, `look.emblem_colors` |
-| The picture | Ring round the cover (toggle); Title card: at the start / always / never; artist name | `look.circle`, `title.show`, `title.artist` |
+| The picture | Ring round the cover (toggle); Title card: at the start (a song sung within its first 5 s has it at the end, after the last line) / always / never; artist name | `look.circle`, `title.show`, `title.artist` |
 | Start and end | Fade in, Fade out (seconds). The silent tail is cut by the engine, no switch (`timing.trim_silence` in config.toml) | `timing.fade_in`, `timing.fade_out` |
 | Encoding | Encoded on: CPU / Graphics card, and what this PC has (the engine's `encoders`, asked the first time Settings open: "This PC's: AMD", none, or looking) | `video.encoder` (`cpu`, `gpu`) |
 | Songs and videos | Songs come from, Videos go to, each with Change… and Open; the songs dropped on the window, with Take them off the list | `songs_dir`, `output_dir`, `added_songs` |
@@ -278,7 +278,8 @@ it, and a Try again button. Same view when the engine is not found.
 **Drops** (added 2026-12-08 on the owner's note: "manual drop (hard and soft) placement on a nice timeline"). A sheet
 like Settings, opened with Edit… beside the Drops switch in the Look column (it was in the header), for one song at a time (song picker, previous and next). The song's
 loudness as a mirrored waveform, a time ruler, the hard hits as small ticks, the drops as markers: a main drop
-(violet, filled head: the ring and the flash) and a soft drop (cyan, hollow head: the flash only). The finder's drops
+(violet, filled head: the ring and the flash), a soft drop (cyan, hollow head: the flash only) and a climax (a violet diamond
+with a white edge: a main drop, and the one Phoenix Rising's bird is born on; a second one, born again). The finder's drops
 that are not in the list show as faint dashed lines. Click adds a main drop, drag moves one (it settles on the
 nearest hard hit within 0.12 s; Alt places it freely), right-click switches main and soft, Delete removes, arrows
 nudge by 0.01 s (Shift 0.1 s). Wheel zooms round the pointer, Shift+wheel or the strip under it moves. Listen (Space)

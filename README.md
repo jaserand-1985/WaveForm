@@ -54,10 +54,11 @@ like an eclipse. A diamond ploughs through the land ahead and raises it in time 
 the sky, and the mountains turn out to be the grooves of a colossal record with the whole song cut into it: the cover is its
 label, the diamond is its needle, and what has been played shines in the cover's colors until the picture is whole.
 
-**Phoenix Rising**, under **Pick**, begins as a volcano at night, with a river of lava for every pitch and an eruption on
-every drop. Before the song's climax a ball of fire grows over the crater, fed by the kicks, until the cover is in the middle of
-it. On the climax it bursts and a phoenix rises out of it, the cover for its heart. It flies over the mountain for the rest of the
-song and burns down to its heart at the end.
+**Phoenix Rising**, under **Pick**, begins as a volcano asleep at night. As the song grows it wakes: a river of lava for every
+pitch, a reddening sky, lightning in the smoke, and an eruption on every drop. Before the song's climax a ball of fire grows over
+the crater, fed by the kicks, until the cover is in the middle of it. On the climax it bursts and a phoenix rises out of it, the
+cover for its heart. It climbs into the night after a star, and at the end it burns down to its heart while the day comes. Mark more
+than one drop as a **climax** (in Drops) and it goes back into the fire and is born again on each.
 
 **Cathedral**, under **Pick**, makes the song's cover the great window of a dark nave standing in still water. Notes
 light the window's petals and run down the vault toward you, and candles burn as tall as their pitch is loud. The light
@@ -182,16 +183,16 @@ Render column estimates the time and the disk space before you start.
 </p>
 
 WaveForm finds a song's drops by itself. The Look column has a **Drops** switch for the song shown (off: no drop
-effects in it) and **Edit…** to place them by ear: the song on a timeline, its loud parts
-light. Click where you want to listen and press **Space** (or **Listen**). **Double-click** adds a **main drop** (the
-ring and the flash) there, and while the song plays **D** drops one where it is; right-click a drop to make it a
-**soft drop** (the flash only), drag to move it (it settles on the nearest beat; hold Alt to place it exactly), and
-Space with a drop selected listens round it; Up and Down select the drop before or after. Ctrl+Z undoes. A time you
-place or type is used exactly as it is, in every quality. An amber **!** on **Edit…** means the song's drops are the
-finder's, not checked by ear yet: listen, then move them or press **They're right**. On the timeline an amber **!**
-beside one of them means the finder is not sure of that drop, and selecting it says why (two possible starts, main
-and soft are close, ...). A song that should have no drop effects at all: switch **Drops in this song** off. Your
-list is saved as you go.
+effects in it) and **Edit…** to place them by ear: the song on a timeline, its loud parts light. Click where you want
+to listen and press **Space** (or **Listen**). **Double-click** adds a **main drop** (the ring and the flash) there,
+and while the song plays **D** drops one where it is; right-click a drop to make it a **soft drop** (the flash only),
+drag to move it (it settles on the nearest beat; hold Alt to place it exactly), and Space with a drop selected listens
+round it; **Climax** marks the drop that Phoenix Rising should save its bird for; Up and Down select the drop before
+or after. Ctrl+Z undoes. A time you place or type is used exactly as it is, in every quality. An amber **!** on
+**Edit…** means the song's drops are the finder's, not checked by ear yet: listen, then move them or press **They're
+right**. On the timeline an amber **!** beside one of them means the finder is not sure of that drop, and selecting it
+says why (two possible starts, main and soft are close, ...). A song that should have no drop effects at all: switch
+**Drops in this song** off. Your list is saved as you go.
 
 ## Lyrics
 
@@ -224,7 +225,8 @@ Everything is saved as you change it.
 - **Match colors** (under Logo and cover): a badge takes the colors of every look it is in, as in the Default looks
   (**Logo**; off, it keeps its own colors everywhere), and the song's cover in the middle of a look can take that look's
   colors too (**Cover**, off until you switch it on).
-- **The picture:** the ring round the cover, the title card (at the start, always, or never) and the artist name on it.
+- **The picture:** the ring round the cover, the title card (at the start, always, or never) and the artist name on it. A song
+  that is sung from its first seconds has it at the end instead.
 - **Lyrics:** on or off, the style, and the speech model that times them. If an older WaveForm left its speech files
   (1.7 GB, no longer used), they are shown here with a button to delete them.
 - **Start and end:** how long each video fades in from black and out to black.

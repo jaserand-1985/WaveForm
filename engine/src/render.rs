@@ -374,6 +374,11 @@ impl Renderer {
         }
     }
 
+    /// When the song's first line comes and when its last has gone (`Track::span`).
+    pub fn sung(&self) -> Option<(f64, f64)> {
+        self.lyrics.as_ref()?.span()
+    }
+
     /// 0 to 1: how much of the title's place the lyrics take at `t` (`Track::presence`).
     pub fn lyrics_presence(&self, t: f64) -> f64 {
         self.lyrics.as_ref().map_or(0., |l| l.presence(t))
@@ -533,7 +538,9 @@ impl Renderer {
             run.set("u_spin", at.spin).set("u_shot", at.shot).set("u_lean", at.lean);
         }
         if scene.reads("u_rise") {
-            run.set("u_rise", show.climax().at(now.index, show.frames.fps));
+            let (climax, fps) = (show.climax(), show.frames.fps);
+            run.set("u_rise", climax.at(now.index, fps)).set("u_again", climax.again(now.index, fps)).set("u_next", climax.next_ball(now.index, fps));
+            run.set("u_soar", climax.soar(now.index, fps)).set("u_woken", climax.woken(now.index, fps));
         }
         if scene.reads("u_drop_age") {
             run.set("u_drop_age", f64::from(now.drop_age));

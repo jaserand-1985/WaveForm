@@ -38,11 +38,13 @@ pub(crate) fn frame_at(tick: usize, rate: usize, fps: usize) -> usize {
 }
 
 /// Source boundaries in 1/3000 s, the common clock for 60 Hz and milliseconds.
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
 pub struct ExactEvent {
     pub start: usize,
     pub end: usize,
     pub main: bool,
+    /// A main drop the owner calls the song's climax (`Climax`).
+    pub climax: bool,
 }
 
 /// Start frame, exclusive end frame, and whether the event gets a ring.
@@ -92,7 +94,7 @@ impl Analysis {
     }
 
     pub fn automatic(&self) -> Vec<ExactEvent> {
-        self.found.iter().map(|d| ExactEvent { start: d.tick * 50, end: d.end * 50, main: d.main }).collect()
+        self.found.iter().map(|d| ExactEvent { start: d.tick * 50, end: d.end * 50, main: d.main, climax: false }).collect()
     }
 
     /// Use the merged project config. An empty pin list disables automatic drops.
@@ -390,12 +392,12 @@ mod tests {
 
     #[test]
     fn collisions_keep_the_main_ring_and_longer_end() {
-        let ev = [
-            ExactEvent { start: 30030, end: 45000, main: false },
-            ExactEvent { start: 30000, end: 42000, main: true },
-            ExactEvent { start: 60000, end: 60001, main: false },
-            ExactEvent { start: 63000, end: 72000, main: true },
-        ];
+        let ev = [(30030, 45000, false), (30000, 42000, true), (60000, 60001, false), (63000, 72000, true)].map(|(start, end, main)| ExactEvent {
+            start,
+            end,
+            main,
+            climax: false,
+        });
         assert_eq!(events_on(&ev, 30, 630), [(300, 450, true), (600, 601, false)]);
     }
 

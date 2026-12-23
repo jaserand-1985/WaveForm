@@ -1,7 +1,7 @@
-//! Drops: one song on a timeline, its main drops (the ring and the flash) and soft drops (the flash
-//! only) placed by hand. The list is saved at once through the engine (`stviz.api drops`, user.json),
-//! and wins over config.toml's list and the drop finder for that song. Listen round a drop to place
-//! it by ear.
+//! Drops: one song on a timeline, its main drops (the ring and the flash), soft drops (the flash
+//! only) and climaxes (main drops a look with a story waits for) placed by hand. The list is saved
+//! at once through the engine (`drops`, user.json), and wins over config.toml's list and the drop
+//! finder for that song. Listen round a drop to place it by ear.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -22,25 +22,67 @@ const PLAY_S: f64 = 8.0;
 /// What an amber mark means, on hover.
 const DOUBT_TIP: &str = "The finder is not sure of this drop: listen to it before you keep it. Change it, or press They're right, and the mark goes.";
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// The ring and the flash.
+    Main,
+    /// The flash only.
+    Soft,
+    /// A main drop that a look with a story waits for: Phoenix Rising's bird bursts out on the first one and is born again
+    /// on the others.
+    Climax,
+}
+
+impl Kind {
+    fn word(self) -> &'static str {
+        match self {
+            Kind::Main => "main",
+            Kind::Soft => "soft",
+            Kind::Climax => "climax",
+        }
+    }
+
+    fn color(self) -> Color32 {
+        if self == Kind::Soft { CYAN } else { VIOLET }
+    }
+
+    /// Its head on the timeline: a dot, a ring or a diamond.
+    fn head(self, painter: &egui::Painter, at: Pos2, r: f32) {
+        match self {
+            Kind::Main => {
+                painter.circle_filled(at, r, self.color());
+            }
+            Kind::Soft => {
+                painter.circle(at, r - 0.5, theme::BG, Stroke::new(2.0, self.color()));
+            }
+            Kind::Climax => {
+                let r = 1.35 * r;
+                let corners = [(0.0, -r), (r, 0.0), (0.0, r), (-r, 0.0)].map(|(x, y)| at + Vec2::new(x, y));
+                painter.add(Shape::convex_polygon(corners.to_vec(), self.color(), Stroke::new(1.5, TEXT)));
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Mark {
     pub t: f64,
-    pub main: bool,
+    pub kind: Kind,
     /// While the drop is still the finder's own as it found it (shown as found, kept by They're right or Use what the
     /// finder found, its time never changed here): its ticks, saved with the list so that keeping it changes nothing
-    /// in the picture. A time placed, dragged, typed or nudged here is the owner's: none. Main or soft may change.
+    /// in the picture. A time placed, dragged, typed or nudged here is the owner's: none. Its kind may change.
     pub kept: Option<Kept>,
 }
 
 impl Mark {
-    /// A drop at `t` placed by hand.
+    /// A drop at `t` placed by hand, main or soft.
     pub fn at(t: f64, main: bool) -> Mark {
-        Mark { t, main, kept: None }
+        Mark { t, kind: if main { Kind::Main } else { Kind::Soft }, kept: None }
     }
 
     /// A drop the finder found, with its ticks when the engine gives them.
     pub fn found(f: &Found) -> Mark {
-        Mark { t: f.t, main: f.main, kept: Kept::of(f) }
+        Mark { kept: Kept::of(f), ..Mark::at(f.t, f.main) }
     }
 
     /// Its time in the list, in whole milliseconds (how the settings hold it, and how a snapshot is matched to it).
@@ -48,26 +90,29 @@ impl Mark {
         (self.t * 1000.0).round() as i64
     }
 
-    /// As the settings write it: `64.05` (main), `"113.00 soft"`; to the millisecond, as placed or typed
-    /// (`64.123`, `"61.735 soft"`). The engine uses a saved time as it is.
+    /// As the settings write it: `64.05` (main), `"113.00 soft"`, `"80.01 climax"`; to the millisecond, as placed or
+    /// typed (`64.123`, `"61.735 soft"`). The engine uses a saved time as it is.
     fn entry(self) -> Value {
         let t = (self.t * 1000.0).round() / 1000.0;
-        if self.main {
-            json!(t)
-        } else {
-            let s = format!("{t:.3}");
-            json!(format!("{} soft", s.strip_suffix('0').unwrap_or(&s)))
+        if self.kind == Kind::Main {
+            return json!(t);
         }
+        let s = format!("{t:.3}");
+        json!(format!("{} {}", s.strip_suffix('0').unwrap_or(&s), self.kind.word()))
     }
 }
 
-/// The list in the settings' form (`73.4`, `"113.0 soft"`) as marks.
+/// The list in the settings' form (`73.4`, `"113.0 soft"`, `"80.01 climax"`) as marks.
 pub fn parse(list: &[Value]) -> Vec<Mark> {
     let mut marks: Vec<Mark> = list
         .iter()
         .filter_map(|v| match v {
             Value::Number(n) => n.as_f64().map(|t| Mark::at(t, true)),
-            Value::String(s) => s.to_lowercase().replace("soft", "").trim().parse::<f64>().ok().map(|t| Mark::at(t, !s.to_lowercase().contains("soft"))),
+            Value::String(s) => {
+                let s = s.to_lowercase();
+                let kind = [Kind::Soft, Kind::Climax].into_iter().find(|k| s.contains(k.word())).unwrap_or(Kind::Main);
+                s.replace(kind.word(), "").trim().parse::<f64>().ok().map(|t| Mark { t, kind, kept: None })
+            }
             _ => None,
         })
         .collect();
@@ -176,7 +221,7 @@ impl Editor {
             return None;
         }
         let tl = self.timeline.as_ref()?;
-        let same = |f: &&Found| f.main == m.main && f.tick.map_or((f.t - m.t).abs() < 5e-4, |tick| m.kept.is_some_and(|k| k.tick == tick));
+        let same = |f: &&Found| f.main == (m.kind != Kind::Soft) && f.tick.map_or((f.t - m.t).abs() < 5e-4, |tick| m.kept.is_some_and(|k| k.tick == tick));
         tl.found.iter().find(same).and_then(|f| f.doubt()).map(str::to_string)
     }
 
@@ -548,16 +593,21 @@ impl App {
             ui.add_space(10.0);
             views::quiet(
                 ui,
-                "Click the timeline to choose where to listen from; Space or Listen plays from there. Double-click, D or Add drop places a main drop there; while the song plays, D places it where the song is. Drag a drop to move it (it settles on the nearest hard hit; hold Alt to place it freely). Right-click a drop to make it main or soft. Wheel: zoom. Shift+wheel or drag the strip below: move. Up and Down: the drop before or after. Space with a drop selected: listen round it. Delete: remove it. Ctrl+Z: undo. An amber mark: the finder is not sure of that drop.",
+                "Click the timeline to choose where to listen from; Space or Listen plays from there. Double-click, D or Add drop places a main drop there; while the song plays, D places it where the song is. Drag a drop to move it (it settles on the nearest hard hit; hold Alt to place it freely). Right-click a drop to make it main or soft. Climax is the drop that Phoenix Rising's bird bursts out on; on a second one it is born again. Wheel: zoom. Shift+wheel or drag the strip below: move. Up and Down: the drop before or after. Space with a drop selected: listen round it. Delete: remove it. Ctrl+Z: undo. An amber mark: the finder is not sure of that drop.",
             );
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
+                // One row at the window's first size (1280 points): on a second one the last of them is out of sight.
                 legend(ui, VIOLET, "Main drop: the ring and the flash");
-                ui.add_space(16.0);
+                ui.add_space(10.0);
                 legend(ui, CYAN, "Soft drop: the flash only");
-                ui.add_space(16.0);
+                ui.add_space(10.0);
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(12.0, 12.0), Sense::hover());
+                Kind::Climax.head(ui.painter(), rect.center(), 4.5);
+                views::quiet(ui, "Climax: for Phoenix Rising");
+                ui.add_space(10.0);
                 legend(ui, QUIET, "Found by the finder");
-                ui.add_space(16.0);
+                ui.add_space(10.0);
                 legend(ui, theme::CAUTION, "The finder is not sure: listen");
             });
         });
@@ -641,18 +691,19 @@ impl App {
             }
             ui.separator();
             ui.add_enabled_ui(sel.is_some(), |ui| {
-                let main = sel.is_some_and(|i| self.drops.marks[i].main);
-                if ui.selectable_label(sel.is_some() && main, "Main").on_hover_text("The ring and the flash").clicked()
-                    && let Some(i) = sel
-                {
-                    self.drops.marks[i].main = true;
-                    self.drops.changed();
-                }
-                if ui.selectable_label(sel.is_some() && !main, "Soft").on_hover_text("The flash only (a pre-drop, a return after a break)").clicked()
-                    && let Some(i) = sel
-                {
-                    self.drops.marks[i].main = false;
-                    self.drops.changed();
+                let kinds = [
+                    (Kind::Main, "Main", "The ring and the flash"),
+                    (Kind::Soft, "Soft", "The flash only (a pre-drop, a return after a break)"),
+                    (Kind::Climax, "Climax", "A main drop, and the moment Phoenix Rising waits for: its bird bursts out on the first one and is born again on a later one"),
+                ];
+                for (kind, name, tip) in kinds {
+                    let is = sel.is_some_and(|i| self.drops.marks[i].kind == kind);
+                    if ui.selectable_label(is, name).on_hover_text(tip).clicked()
+                        && let Some(i) = sel
+                    {
+                        self.drops.marks[i].kind = kind;
+                        self.drops.changed();
+                    }
                 }
                 if ui.button("Remove").on_hover_text("Delete").clicked()
                     && let Some(i) = sel
@@ -845,24 +896,20 @@ impl App {
                 continue;
             }
             let x = x_of(m.t, v0, v1);
-            let color = if m.main { VIOLET } else { CYAN };
+            let color = m.kind.color();
             let selected = self.drops.selected == Some(i);
             let hot = selected || hovered_mark == Some(i) || self.drops.dragging == Some(i);
-            let top = if m.main { lane.top() + 10.0 } else { lane.top() + 34.0 };
+            let top = lane.top() + if m.kind == Kind::Soft { 34.0 } else { 10.0 };
             if hot {
                 painter.vline(x, top..=lane.bottom(), Stroke::new(6.0, color.gamma_multiply(0.18)));
             }
             painter.vline(x, top..=lane.bottom(), Stroke::new(if hot { 2.5 } else { 2.0 }, color));
             let head = Pos2::new(x, top);
-            if m.main {
-                painter.circle_filled(head, if hot { 7.0 } else { 6.0 }, color);
-            } else {
-                painter.circle(head, if hot { 6.5 } else { 5.5 }, theme::BG, Stroke::new(2.0, color));
-            }
+            m.kind.head(&painter, head, if hot { 7.0 } else { 6.0 });
             if selected {
-                painter.circle_stroke(head, 10.0, Stroke::new(1.5, TEXT));
+                painter.circle_stroke(head, if m.kind == Kind::Climax { 12.0 } else { 10.0 }, Stroke::new(1.5, TEXT));
             }
-            let label = format!("{} {}", if m.main { "main" } else { "soft" }, player_clock(m.t));
+            let label = format!("{} {}", m.kind.word(), player_clock(m.t));
             let align = if x > lane.right() - 90.0 { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER };
             let dx = if align == Align2::RIGHT_CENTER { -12.0 } else { 12.0 };
             painter.text(Pos2::new(x + dx, top), align, label, theme::small(), if hot { TEXT } else { color });
@@ -956,7 +1003,8 @@ impl App {
         if response.secondary_clicked()
             && let Some(i) = response.interact_pointer_pos().and_then(|p| near(p, &self.drops.marks))
         {
-            self.drops.marks[i].main = !self.drops.marks[i].main;
+            let kind = &mut self.drops.marks[i].kind;
+            *kind = if *kind == Kind::Soft { Kind::Main } else { Kind::Soft };
             self.drops.selected = Some(i);
             self.drops.changed();
         }
@@ -976,7 +1024,7 @@ impl App {
         sp.rect_filled(strip, 4, theme::BG);
         for m in &self.drops.marks {
             let x = strip.left() + (m.t / total) as f32 * strip.width();
-            sp.vline(x, strip.y_range(), Stroke::new(1.5, if m.main { VIOLET } else { CYAN }));
+            sp.vline(x, strip.y_range(), Stroke::new(1.5, m.kind.color()));
         }
         let shown = Rect::from_min_max(
             Pos2::new(strip.left() + (v0 / total) as f32 * strip.width(), strip.top()),
@@ -1075,6 +1123,10 @@ mod tests {
         let old = [json!(64.08), json!("61.73 soft"), json!("130.30 soft"), json!(108.0)];
         assert_eq!(parse(&old).iter().map(|m| m.entry()).collect::<Vec<_>>(), [json!("61.73 soft"), json!(64.08), json!(108.0), json!("130.30 soft")]);
         assert_eq!(parse(&[json!("61.735 soft")]), vec![Mark::at(61.735, false)]);
+        // A look with a story waits for a climax.
+        let climax = Mark { kind: Kind::Climax, ..Mark::at(80.01, true) };
+        assert_eq!(climax.entry(), json!("80.01 climax"));
+        assert_eq!(parse(&[json!("80.01 climax"), json!("80.010 Climax")]), vec![climax; 2]);
     }
 
     /// docs/AUDIO_TIMING_PLAN.md 2: an Alt mark at 64.050 s stays there (the engine used to move it to a hit at 64.000);
@@ -1228,7 +1280,7 @@ mod tests {
         app.drops.changed();
         assert_eq!(doubts(&app), [None, Some("Right after another drop".to_string()), None]);
         // Main/soft changed by hand: the owner's.
-        app.drops.marks[1].main = true;
+        app.drops.marks[1].kind = Kind::Main;
         assert_eq!(doubts(&app)[1], None);
         // Use what the finder found: its doubts again; They're right: gone.
         app.drops.marks = app.drops.timeline.as_ref().unwrap().found.iter().map(Mark::found).collect();
@@ -1405,7 +1457,7 @@ mod tests {
         assert_eq!(app.drops.selected, Some(1));
         sheet.click(&mut app, "Main");
         app.save_drops_now();
-        assert!(app.drops.marks[1].main);
+        assert_eq!(app.drops.marks[1].kind, Kind::Main);
         assert_eq!(ticks(&app), all);
         // Nudged (→): the owner's time; the others keep their ticks. Ctrl+Z: back, with its ticks.
         sheet.key(&mut app, Key::ArrowRight, Modifiers::NONE);

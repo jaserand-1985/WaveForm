@@ -78,6 +78,7 @@ palettes = []                      # empty = all 16 (used when palette_source = 
                                    # the analysis finds for that song (analyze._drops_from); give every drop of it.
                                    #   73.4          a main drop: it gets the one big ring
                                    #   "113.0 soft"  a soft drop (a pre-drop, a return after a short break): flash, no ring
+                                   #   "80.01 climax"  a main drop, and the one Phoenix Rising saves its bird for
                                    # A time is put on the hit within 0.07 s of it, else used as it is. Check with
                                    #   python tools\drop_reel.py      (a clip round every drop, with a running clock)
 # The owner's verdicts on the second all-songs reel (2026-12-08). "ok": called perfect/good as shown. The others are

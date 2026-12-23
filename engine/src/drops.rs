@@ -550,6 +550,24 @@ pub(crate) fn detect(music: &Music, drums: &[[f32; 4]]) -> Vec<Found> {
     out
 }
 
+/// What a drop in a list by ear is: `"113.00 soft"`, `64.05`, or `"80.01 climax"`, a main drop that is the song's climax.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(crate) enum Mark {
+    Soft,
+    Main,
+    Climax,
+}
+
+/// An entry of a list by ear: its time in milliseconds, and its kind.
+pub(crate) fn entry(value: &serde_json::Value) -> Option<(i64, Mark)> {
+    let text = value.as_str().map_or_else(|| value.to_string(), str::to_lowercase);
+    let (time, kind) = [("climax", Mark::Climax), ("soft", Mark::Soft)]
+        .into_iter()
+        .find(|(word, _)| text.contains(word))
+        .map_or_else(|| (text.clone(), Mark::Main), |(word, kind)| (text.replace(word, ""), kind));
+    crate::api::ms_of_str(&time).map(|ms| (ms, kind))
+}
+
 /// Place a complete list from the editor. A retained start stays on its source
 /// tick. Its end belongs to the pair of adjacent drops and can only be reused
 /// when the following start is still the one the finder saw.
@@ -558,14 +576,13 @@ pub(crate) fn placed(music: &Music, pins: &[serde_json::Value], kept: &crate::ap
     let n = music.loud.len();
     let mut marks = Vec::with_capacity(pins.len());
     for value in pins {
-        let text = value.as_str().map(str::to_lowercase).unwrap_or_else(|| value.to_string());
-        let ms = crate::api::ms_of_str(&text.replace("soft", "")).ok_or_else(|| format!("invalid drop: {value}"))?;
+        let (ms, kind) = entry(value).ok_or_else(|| format!("invalid drop: {value}"))?;
         if ms < 0 {
             continue;
         }
         let saved = kept.get(&ms).copied();
         let tick = saved.map_or_else(|| frame_at(ms as usize, 1000, 60), |s| s.0 as usize);
-        marks.push((ms, !text.contains("soft"), tick, saved));
+        marks.push((ms, kind, tick, saved));
     }
     marks.sort_unstable();
     if marks.is_empty() {
@@ -573,7 +590,7 @@ pub(crate) fn placed(music: &Music, pins: &[serde_json::Value], kept: &crate::ap
     }
     let finder = Finder::new(music, &[]);
     let mut events = Vec::with_capacity(marks.len());
-    for (i, &(ms, main, a, saved)) in marks.iter().enumerate() {
+    for (i, &(ms, kind, a, saved)) in marks.iter().enumerate() {
         if a + 120 >= music.spec.len() {
             continue;
         }
@@ -592,7 +609,7 @@ pub(crate) fn placed(music: &Music, pins: &[serde_json::Value], kept: &crate::ap
         }
         .min(music.spec.len());
         let start = if saved.is_some() { a * 50 } else { ms as usize * 3 };
-        events.push(ExactEvent { start, end: end * 50, main });
+        events.push(ExactEvent { start, end: end * 50, main: kind != Mark::Soft, climax: kind == Mark::Climax });
     }
     Ok(events)
 }

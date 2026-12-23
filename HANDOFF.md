@@ -75,8 +75,30 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - At 1440p with 4 samples on an RTX 2060 SUPER a frame takes 57 ms on the mountain, 64 while the ball grows, 109 in the two seconds of
   the burst and 89 with the bird, where Volcano took 50 and Phoenix 53 beside it.
 - Seen at full size and in consecutive frames: the ball's beginning, its growth, the last half second, the burst, the bird's birth, the
-  flight and the ending; in all 16 palettes and on five seeds. No whole song has been rendered with it. Whether the climax it picks is
-  the one they would pick, and whether the burst sits on the beat, is the owner's to judge by ear.
+  flight and the ending; in all 16 palettes and on five seeds. Whether the climax it picks is the one they would pick, and whether the
+  burst sits on the beat, is the owner's to judge by ear.
+- Then the owner of this copy gave it a song of their own, sung from its first seconds, with its words, and left the picture to us:
+  "you better know what I would like to use for visuals". The words tell this look's story, so the look learned the rest of it, for
+  every song. The mountain begins asleep (ash, a breath of light under the stone on each deep beat) and wakes as the song grows: the
+  first lava, a sky that reddens, a quiet storm in the smoke, and a view that comes nearer. After the drop the bird climbs through
+  clouds after a star. The day comes behind the land in the last 27 s. And a song with two choruses has two climaxes: where the music
+  stops the bird folds itself up into a ball of fire, and is born again on the second.
+- The engine's side of it: a drop can be marked `"80.01 climax"` (`drops.rs` `Mark`; **Climax** in the app's Drops), `climax.rs` works
+  out the waking, the flight and the rebirths (`u_woken`, `u_soar`, `u_again`, `u_next`; `docs/SCENES.md`, section 1c), and
+  `video.rs` `Curtain` puts the title of a song that is sung within its first 5 s at its end, where it never showed before.
+- `look -- sheet`, `qa` and `bench` take `--drops "80.01 climax,113 soft"` and `--stops` with five colors, for a song whose settings
+  are not in this folder.
+- That song's lyrics were timed by hand, word by word, against pictures of its sound: speech recognition alone was up to a line off in
+  the choruses. An empty timed line in the `.lrc` (`[01:19.20]`) takes the line before it away, which the silence before a drop
+  wants. The app's editor cannot make one, so these went into the file by hand, but it no longer loses them when a timing is saved
+  (`lyrics::clears`).
+- One whole song was rendered with it in High, as they asked: 13,688 frames at 1440p in 21 minutes on an RTX 2060 SUPER, no flash at
+  all. A scan of the video found no still or black frame outside its fades; its two largest steps are the two bursts, on the frame of
+  the drop both times (80.017 and 168.017 s for 80.01 and 168.02), and nothing else comes to a third of them. They have not given
+  their verdict yet.
+- `look -- qa` on that song, all of it: flash 0, red 0, dark 0, fog 0, jump 1.0 outside the drops, drop/x 1.58. At 1440p with 4 samples
+  a frame takes 70 to 77 ms on the mountain and in the flight, 113 in the burst and 103 to 109 with the bird over the mountain, where
+  Volcano took 55 and Phoenix 53 beside it: a fifth more than before it learned all this.
 - In the app (a copy of it with two test songs) it stands under Pick and its picture shows the bird. The "drop" button's hover text now
   says "A few seconds into a drop": "Just after the first drop" was not true for this look.
 - No set and no story uses it: it already is a story of its own, and a second look on the drops would hide the burst.

@@ -9,11 +9,11 @@ use serde_json::Value;
 
 use crate::analyze::{RATE, SR, mono};
 use crate::badge::Motion;
-use crate::climax::Climax;
+use crate::climax::{Climax, Heard};
 use crate::growth::Growth;
 use crate::hits::ease;
 use crate::onsets::percentile;
-use crate::projection::{ExactEvent, Frames, Track, frame_at};
+use crate::projection::{EXACT, ExactEvent, Frames, Track, frame_at};
 use crate::record::Record;
 use crate::rings::{HitTable, Style};
 use crate::structure::BANDS;
@@ -49,6 +49,8 @@ pub struct Playback<'a> {
     growth: OnceCell<Growth>,
     record: OnceCell<Record>,
     climax: OnceCell<Climax>,
+    /// The drops the owner calls the climax, in seconds.
+    marked: Vec<f64>,
     wingbeat: OnceCell<Wingbeat>,
     clocks: Clocks,
 }
@@ -110,6 +112,7 @@ impl<'a> Playback<'a> {
         let frames = track.analysis.project(events, fps)?;
         let table = frames.hit_table(style);
         let badge = track.badge(&frames, events, &table.rows)?;
+        let marked = events.iter().filter(|e| e.climax).map(|e| frame_at(e.start, EXACT, fps) as f64 / fps as f64).collect();
         Ok(Self {
             track,
             frames,
@@ -121,6 +124,7 @@ impl<'a> Playback<'a> {
             growth: OnceCell::new(),
             record: OnceCell::new(),
             climax: OnceCell::new(),
+            marked,
             wingbeat: OnceCell::new(),
             clocks: Clocks::default(),
         })
@@ -199,7 +203,15 @@ impl<'a> Playback<'a> {
         let f = &self.frames;
         self.climax.get_or_init(|| {
             let kicks: Vec<_> = self.table.rows.iter().map(|row| (f64::from(row[0]) / f.fps as f64, f64::from(row[5]))).collect();
-            Climax::new(f.n as f64 / f.fps as f64, &self.drops(), &self.track.analysis.music.energy, &kicks)
+            let music = &self.track.analysis.music;
+            Climax::new(&Heard {
+                long: f.n as f64 / f.fps as f64,
+                drops: &self.drops(),
+                marked: &self.marked,
+                energy: &music.energy,
+                bass: &music.bass,
+                kicks: &kicks,
+            })
         })
     }
 

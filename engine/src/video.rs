@@ -72,6 +72,11 @@ impl Drop for Encoding {
     }
 }
 
+/// A song whose first line comes sooner than this, in seconds, leaves its title no time at the start.
+const SOON: f64 = 5.;
+/// Such a song shows it at the end, when this long is left between the last line and the fade.
+const LEFT: f64 = 2.5;
+
 /// What lies over a video's picture: the dark it comes from and goes into, and the song's title at its start.
 pub struct Curtain {
     fade_in: f64,
@@ -79,12 +84,16 @@ pub struct Curtain {
     duration: f64,
     /// "intro", "always" or "off".
     title: String,
+    /// When the title comes instead, in a song that is sung from its first seconds.
+    late: Option<f64>,
 }
 
 impl Curtain {
-    pub fn new(cfg: &Value, duration: f64) -> Self {
+    /// `sung` is when the first of the lyrics shown comes and when the last has gone.
+    pub fn new(cfg: &Value, duration: f64, sung: Option<(f64, f64)>) -> Self {
         let [fade_in, fade_out] = ["fade_in", "fade_out"].map(|k| cfg["timing"][k].as_f64().unwrap_or(0.));
-        Self { fade_in, fade_out, duration, title: cfg["title"]["show"].as_str().unwrap_or("intro").to_string() }
+        let late = sung.filter(|(first, last)| *first < SOON && duration - fade_out - last >= LEFT).map(|(_, last)| last);
+        Self { fade_in, fade_out, duration, title: cfg["title"]["show"].as_str().unwrap_or("intro").to_string(), late }
     }
 
     /// Give the stage the title it shows, unless the settings leave titles out.
@@ -100,7 +109,12 @@ impl Curtain {
     /// `t` seconds into the video: how much light is let through, and how much of the title shows. The title gives way to
     /// `lyrics`, which is how much of a sung line shows.
     pub fn at(&self, t: f64, lyrics: f64) -> (f64, f64) {
-        (ramp(self.fade_in, t) * ramp(self.fade_out, self.duration - t), title_alpha(t, &self.title) * (1. - lyrics))
+        let title = match self.late {
+            Some(_) if self.title == "off" => 0.,
+            Some(from) => ramp(1.2, t - from),
+            None => title_alpha(t, &self.title) * (1. - lyrics),
+        };
+        (ramp(self.fade_in, t) * ramp(self.fade_out, self.duration - t), title)
     }
 }
 
@@ -155,7 +169,7 @@ impl Film<'_> {
         let act = stage.prepare(cfg, song, look, own.as_ref(), fps as usize)?;
         let n = act.show.frames.n;
         let duration = act.show.at(0).duration;
-        let curtain = Curtain::new(cfg, duration);
+        let curtain = Curtain::new(cfg, duration, stage.draw.sung());
         curtain.hang(&mut stage, cfg, &song.title)?;
 
         let (crf, qp) = (cfg["video"]["crf"].as_i64().unwrap_or(16), quality["gpu_qp"].as_i64().unwrap_or(16));
@@ -274,6 +288,24 @@ mod tests {
         assert_eq!([0., 0.5, 1., 3.].map(|t| ramp(1., t)), [0., 0.5, 1., 1.]);
         assert_eq!(ramp(0., 0.), 1.);
         assert_eq!(ramp(1., -0.2), 0.);
+    }
+
+    #[test]
+    fn a_song_sung_from_its_first_seconds_has_its_title_at_the_end() {
+        let title = |show: &str, sung: Option<(f64, f64)>, at: [f64; 5]| {
+            let cfg = json!({ "timing": { "fade_in": 1.5, "fade_out": 3.0 }, "title": { "show": show } });
+            let curtain = Curtain::new(&cfg, 200., sung);
+            let lyrics = |t: f64| if sung.is_some_and(|(first, _)| t > first) { 1. } else { 0. };
+            at.map(|t| (curtain.at(t, lyrics(t)).1 * 1e6).round() / 1e6)
+        };
+        let times = [0.5, 3., 100., 190.6, 194.];
+        assert_eq!(title("intro", None, times), [0., 1., 0., 0., 0.]);
+        assert_eq!(title("intro", Some((20., 190.)), times), [0., 1., 0., 0., 0.]);
+        assert_eq!(title("intro", Some((1.5, 190.)), times), [0., 0., 0., 0.5, 1.]);
+        assert_eq!(title("always", Some((1.5, 190.)), times), [0., 0., 0., 0.5, 1.]);
+        assert_eq!(title("off", Some((1.5, 190.)), times), [0.; 5]);
+        // Sung to its end: no title, as before.
+        assert_eq!(title("intro", Some((1.5, 195.)), times), [0.; 5]);
     }
 
     fn ffmpeg(args: &[&str], out: &Path) -> Vec<u8> {
