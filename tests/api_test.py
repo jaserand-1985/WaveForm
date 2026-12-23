@@ -7,7 +7,7 @@ folder is its own too (a synthetic song): the owner's songs move, and a test mus
 
 WAVEFORM_ENGINE names a program to test in its place: WaveForm.exe, which is the Rust engine.
 """
-import json, os, re, shutil, subprocess, sys, tempfile, wave
+import json, os, re, shutil, subprocess, sys, tempfile, time, wave
 from pathlib import Path
 import numpy as np
 SRC = Path(__file__).resolve().parent.parent
@@ -133,6 +133,31 @@ with tempfile.TemporaryDirectory() as d:
     assert [o.get("event") for o in out[ends[2] + 1:ends[3]]] == ["error"], out
     assert (d / "pic" / "s1.jpg").read_bytes() == (d / "pic" / "a.jpg").read_bytes(), "the lane drew another picture than still"
     assert (d / "pic" / "s4.jpg").read_bytes() == (d / "pic" / "c.jpg").read_bytes(), "the lane drew another picture than still"
+    # The live preview (play): a look set up on a song that stands where it starts to play from, then what the song does. Every
+    # answer names its turn, and a picture's bytes follow its line.
+    with subprocess.Popen([*ENGINE, "play"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=str(ROOT), env=env) as p:
+        def tell(**line):
+            p.stdin.write((json.dumps(line) + "\n").encode())
+            p.stdin.flush()
+        def hear(event):
+            while True:
+                said = json.loads(p.stdout.readline())
+                rgb = p.stdout.read(said["width"] * said["height"] * 3) if said["event"] == "frame" else b""
+                if said["event"] == event:
+                    return said, rgb
+        look = {"song": str(ROOT / "songs" / "Api Song.wav"), "item": {"look": "emblem"}, "width": 320, "height": 180}
+        tell(**look, turn=1, **{"from": "drop"})
+        ready, (first, rgb) = hear("ready")[0], hear("frame")
+        assert ready["turn"] == first["turn"] == 1 and abs(first["t"] - ready["at"]) < 0.02 and ready["moments"]["drop"] == ready["at"], (ready, first)
+        assert ready["drops"] and ready["at"] < ready["drops"][0][0] < ready["seconds"] and len(rgb) == 320 * 180 * 3 and max(rgb) > 100, ready
+        tell(turn=2, at=5.0, when=time.time(), playing=True)
+        frames = [m for m, _ in (hear("frame") for _ in range(30)) if m["turn"] == 2]
+        print("play: ready at", ready["at"], "of", ready["seconds"], "| frames", len(frames), "from", frames[0]["t"], "to", frames[-1]["t"])
+        assert len(frames) > 20 and frames[0]["t"] >= 5.0 and all(a["t"] < b["t"] for a, b in zip(frames, frames[1:])), frames
+        tell(**{**look, "item": {"look": "no_such_visual"}}, turn=3, at=5.0, when=time.time(), playing=True)
+        assert hear("error")[0]["turn"] == 3
+        p.stdin.close()
+        assert p.wait(30) == 0, "the end of stdin ends it"
     # Songs added from anywhere (dropped on the app) are listed beside the songs folder's and only read; one in the
     # videos folder is left out (its video would be written over it); a songs folder that does not exist is then no
     # problem. In the copy's user.json, put back afterwards.

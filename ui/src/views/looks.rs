@@ -13,7 +13,10 @@ use crate::engine::StillItem;
 use crate::model::{Info, Song, Visual};
 use crate::sets::{self, Part, Set, part_label};
 use crate::theme::{self, QUIET, R_PANEL};
-use crate::views;
+use crate::views::{
+    self,
+    live::{self, Look, Wanted},
+};
 use crate::{App, LookMode, Moment};
 
 impl App {
@@ -173,11 +176,15 @@ impl App {
             .filter(|r| r.len() > 1)
             .unwrap_or_default();
 
-        // The large picture takes what is left under the gallery, at 16:9, at most the width.
+        // The large picture takes what is left under the gallery, at 16:9, at most the width. While the song plays in it, it
+        // is larger, and the gallery keeps a row.
         let width = ui.available_width();
-        let large_h = (width * 9.0 / 16.0).min(ui.available_height() * 0.46).max(120.0);
         let ring_h = if rings.is_empty() { 0.0 } else { RING_ROW_H } + if telling { PARTS_ROW_H } else { 0.0 };
-        let gallery_h = (ui.available_height() - large_h - 52.0 - ring_h).max(110.0);
+        let room = ui.available_height() - 52.0 - ring_h;
+        let still_h = (width * 9.0 / 16.0).min(ui.available_height() * 0.46).max(120.0);
+        let live_h = (width * 9.0 / 16.0).min(room - GALLERY_ROW_H).max(still_h);
+        let grown = ui.ctx().animate_bool_with_time_and_easing(ui.scope_id().with("live-size"), self.live.on(), 0.3, egui::emath::easing::cubic_in_out);
+        let gallery_h = (room - egui::lerp(still_h..=live_h, grown)).max(GALLERY_ROW_H);
         let dim = if self.mode == LookMode::Fits || no_selection { 0.55 } else { 0.0 };
         // Keep Default's versions in one row even in the smallest window.
         let cell_width = match self.mode {
@@ -282,16 +289,15 @@ impl App {
         // The large picture and its moment.
         ui.add_space(6.0);
         ui.horizontal(|ui| {
+            let changed = if telling && story_saved.is_none() { ", changed" } else { "" };
             let title = match &chosen {
-                Some(set) if telling => {
-                    let changed = if story_saved.is_none() { ", changed" } else { "" };
+                // The picture of one part. Played, a story is all of them.
+                Some(set) if telling && !self.live.on() => {
                     let look = info.look_title(set.look_in(self.part));
                     format!("{}{changed}: {look} in the {}", set.name, part_label(self.part).0.to_lowercase())
                 }
                 Some(set) => {
-                    let looks: Vec<String> = set.looks().map(|(id, _)| info.look_title(id)).collect();
-                    let name = if set.name.is_empty() { looks.join(" + ") } else { set.name.clone() };
-                    format!("{name}{}", song.as_ref().map_or(String::new(), |s| format!(" on {}", s.title)))
+                    format!("{}{changed}{}", called(set, &info), song.as_ref().map_or(String::new(), |s| format!(" on {}", s.title)))
                 }
                 None => "Picked for each song when it is made".to_string(),
             };
@@ -305,16 +311,17 @@ impl App {
             if moments {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.set_max_width(210.0);
-                    views::segmented(
-                        ui,
-                        &mut self.moment,
-                        &[
-                            (Moment::Calm, "calm", "A quiet part"),
-                            (Moment::Groove, "groove", "A busy part"),
-                            (Moment::Drop, "drop", "A few seconds into a drop"),
-                        ],
-                        true,
-                    );
+                    // While the song plays each of them is a place to jump to, and none is where it is.
+                    let mut moment = if self.live.on() { Moment::Part(Part::Open) } else { self.moment };
+                    let options = [
+                        (Moment::Calm, "calm", "A quiet part"),
+                        (Moment::Groove, "groove", "A busy part"),
+                        (Moment::Drop, "drop", "A few seconds into a drop"),
+                    ];
+                    if views::segmented(ui, &mut moment, &options, true) {
+                        self.moment = moment;
+                        self.live.go_to(moment);
+                    }
                 });
             }
         });
@@ -334,10 +341,21 @@ impl App {
                 let path = self.set_still(s, &set, moment);
                 let ready = self.ready.contains(&path).then_some(path.as_path());
                 let failed = self.failed.contains(&path);
-                let label = if failed { "This picture could not be made" } else { "Making the picture" };
-                views::picture(ui, pic, ready, label, R_PANEL, if no_selection { 0.4 } else { 0.0 }, !failed);
+                views::picture(ui, pic, ready, "", R_PANEL, if no_selection { 0.4 } else { 0.0 }, !failed);
+                if ready.is_none() && !self.live.on() {
+                    // Play is in the middle.
+                    let label = if failed { "This picture could not be made" } else { "Making the picture" };
+                    ui.painter().text(pic.center_bottom() - Vec2::new(0.0, 14.0), egui::Align2::CENTER_BOTTOM, label, theme::small(), QUIET);
+                }
+                // Played, a story is all of its parts.
+                let whole = chosen.as_ref().unwrap_or(&set);
+                let item = self.still_item(s, whole, Moment::Drop);
+                let look = Look { key: item.out.clone(), width: live::width_for(live_h * 16.0 / 9.0 * ui.pixels_per_point()) };
+                let wanted = Wanted { title: s.title.clone(), file: s.file.clone(), item: item.asked(), name: called(whole, &info), look };
+                self.live_view(ui, pic, &wanted, moment);
             }
             _ => {
+                self.live.off();
                 ui.painter().rect_filled(pic, R_PANEL, theme::RAISED);
                 let text = if song.is_none() { "Pick a song to see the looks on it" } else { "The engine picks the world for each song when it is made" };
                 ui.painter().text(pic.center(), egui::Align2::CENTER_CENTER, text, theme::small(), QUIET);
@@ -408,6 +426,7 @@ impl App {
         ui.add_space(4.0);
         if views::cells(ui, &mut at, &cells, &tips) {
             (self.part, self.casting) = (Part::ALL[at], true);
+            self.live.go_to(Moment::of(self.part));
         }
     }
 
@@ -712,12 +731,24 @@ impl App {
         crate::cache::still_path(&root, &song.title, &song.file, &set.look, moment.word(), &look)
     }
 
+    /// The picture of a look, or of a set, on this song, as the engine is asked for it.
+    fn still_item(&self, song: &Song, set: &Set, moment: Moment) -> StillItem {
+        let ring = |ring: &Option<String>| ring.clone().filter(|_| self.rings_on());
+        let (ring, drop_ring) = (ring(&set.ring), ring(&set.drop_ring));
+        StillItem {
+            at: moment.word().to_string(),
+            out: self.set_still(song, set, moment),
+            colors: set.colors_over(self.colors_for(song).as_ref()),
+            set: Set { ring, drop_ring, ..set.clone() },
+        }
+    }
+
     /// The pictures wanted now: the ones on disk are shown, the others are queued (when `ask`: not
     /// while a settings change is unsaved). Pictures no longer wanted, of another song or under a key a setting or
     /// the song's drops changed, leave memory and the queue: each is about 2 MB of RAM and of video memory.
     fn want_stills(&mut self, ctx: &egui::Context, song: &crate::model::Song, wanted: &[(Set, Moment)], ask: bool) {
-        let wanted: Vec<(Set, Moment, PathBuf)> = wanted.iter().map(|(set, m)| (set.clone(), *m, self.set_still(song, set, *m))).collect();
-        let keep: HashSet<PathBuf> = wanted.iter().map(|w| w.2.clone()).collect();
+        let wanted: Vec<StillItem> = wanted.iter().map(|(set, m)| self.still_item(song, set, *m)).collect();
+        let keep: HashSet<PathBuf> = wanted.iter().map(|w| w.out.clone()).collect();
         if self.lane_song.as_deref() != Some(song.title.as_str()) {
             // Pictures queued for another song will not come; they may be asked for again later.
             self.pending.clear();
@@ -734,21 +765,18 @@ impl App {
         self.ready.retain(|p| keep.contains(p));
         self.pending.retain(|p| keep.contains(p));
         let mut items: Vec<StillItem> = Vec::new();
-        let rings_on = self.rings_on();
-        for (set, moment, out) in wanted {
-            let known = self.ready.contains(&out) || self.pending.contains(&out) || self.failed.contains(&out) || self.absent.contains(&out);
-            if known || items.iter().any(|i| i.out == out) {
+        for item in wanted {
+            let out = &item.out;
+            let known = self.ready.contains(out) || self.pending.contains(out) || self.failed.contains(out) || self.absent.contains(out);
+            if known || items.iter().any(|i| i.out == *out) {
                 continue;
             }
             if out.is_file() {
-                self.ready.insert(out);
+                self.ready.insert(item.out);
             } else if ask {
-                let colors = set.colors_over(self.colors_for(song).as_ref());
-                let ring = |ring: &Option<String>| ring.clone().filter(|_| rings_on);
-                let set = Set { ring: ring(&set.ring), drop_ring: ring(&set.drop_ring), ..set };
-                items.push(StillItem { set, at: moment.word().to_string(), out, colors });
+                items.push(item);
             } else {
-                self.absent.insert(out); // looked for once; asked for when asking is possible again
+                self.absent.insert(item.out); // looked for once; asked for when asking is possible again
             }
         }
         let Some(engine) = &self.engine else { return };
@@ -765,11 +793,20 @@ impl App {
     }
 }
 
+/// The gallery is never lower than this: one row of tiles.
+const GALLERY_ROW_H: f32 = 110.0;
+
 /// The Ring row's height with the space above it, taken from the gallery so the large picture keeps its size.
 const RING_ROW_H: f32 = 36.0;
 
 /// The height of a story's strip of parts with the space above it, taken from the gallery like the Ring row's.
 const PARTS_ROW_H: f32 = 50.0;
+
+/// A look or a set in words: a set's name, else its looks'.
+fn called(set: &Set, info: &Info) -> String {
+    let looks: Vec<String> = set.looks().map(|(id, _)| info.look_title(id)).collect();
+    if set.name.is_empty() { looks.join(" + ") } else { set.name.clone() }
+}
 
 /// What a part of the song without a look of its own plays with.
 fn same_as(part: Part) -> String {

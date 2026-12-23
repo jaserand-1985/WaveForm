@@ -6,6 +6,7 @@
 mod cache;
 mod colors;
 mod engine;
+mod live;
 mod model;
 mod player;
 mod report;
@@ -60,6 +61,19 @@ impl From<std::io::Error> for Error {
     fn from(error: std::io::Error) -> Self {
         Self { code: error.raw_os_error().unwrap_or(0) as u32, message: error.to_string() }
     }
+}
+
+/// This key, pressed afresh this frame on its own. Its repeats while it is held are taken with it.
+pub fn pressed_once(i: &mut egui::InputState, which: Key) -> bool {
+    let mut fresh = false;
+    i.events.retain(|event| match event {
+        egui::Event::Key { key, pressed: true, repeat, modifiers, .. } if *key == which && modifiers.matches_logically(Modifiers::NONE) => {
+            fresh |= !*repeat;
+            false
+        }
+        _ => true,
+    });
+    fresh
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, Debug)]
@@ -202,6 +216,8 @@ pub struct App {
     pub updater: Arc<update::UpdateService>,
     pub update_error: Option<String>,
     pub installing: bool,
+    /// The song played on the large picture.
+    pub live: views::live::Live,
     pub drops: views::drops::Editor,
     pub lyrics: views::lyrics::Sheet,
     pub colors: views::colors::Sheet,
@@ -377,6 +393,7 @@ impl App {
             updater,
             update_error: None,
             installing: false,
+            live: views::live::Live::default(),
             drops: views::drops::Editor::default(),
             lyrics: views::lyrics::Sheet::default(),
             colors: views::colors::Sheet::default(),
@@ -416,6 +433,7 @@ impl App {
     /// Finds the engine and asks it what there is.
     pub fn connect(&mut self, ctx: &egui::Context) {
         self.gpu = GpuCheck::NotAsked; // another engine may find another encoder (another ffmpeg)
+        self.live.close();
         if let Some(old) = self.engine.take() {
             old.shut_down(); // nothing of the old one may run on unwatched, its threads included
         }
@@ -448,6 +466,11 @@ impl App {
     /// A render is on, from Render until its engine process has exited (not only until its `end`).
     pub fn rendering(&self) -> bool {
         self.run.as_ref().is_some_and(|run| !run.ended) || self.engine.as_ref().is_some_and(Engine::rendering)
+    }
+
+    /// A sheet lies over the Look and the Render columns.
+    pub fn sheet_open(&self) -> bool {
+        self.settings_open || self.drops.open || self.lyrics.open || self.colors.open
     }
 
     /// No settings change is waiting to be sent or written.
@@ -687,7 +710,7 @@ impl App {
                 }
             }
             Msg::Audio { out, result } => {
-                if !self.lyric_audio_arrived(&out, &result, ctx) {
+                if !self.lyric_audio_arrived(&out, &result, ctx) && !self.live.sound_arrived(&out, &result, ctx) && !player::Whole::unwanted(&out, &result) {
                     self.audio_arrived(out, result)
                 }
             }
@@ -721,31 +744,20 @@ impl App {
     }
 
     pub(crate) fn keys(&mut self, ctx: &egui::Context) {
-        // Esc, pressed afresh this frame; its repeats are taken with it. Held, it acts once: the press that leaves a
-        // text box must not be followed, half a second later, by repeats that close the sheet and lose what was typed.
-        fn esc_once(i: &mut egui::InputState) -> bool {
-            let mut fresh = false;
-            i.events.retain(|ev| match ev {
-                egui::Event::Key { key: Key::Escape, pressed: true, repeat, modifiers, .. } if modifiers.matches_logically(Modifiers::NONE) => {
-                    fresh |= !*repeat;
-                    false
-                }
-                _ => true,
-            });
-            fresh
-        }
         let typing = ctx.text_edit_focused();
         // Esc in a text box: egui has already taken the keyboard from it, before this frame's code runs.
         let left_box = self.was_typing && !typing;
         // Esc belongs to an open list or the close dialog first: they close themselves.
         let esc_taken = self.close_asked || egui::Popup::is_any_open(ctx);
-        let sheet = self.settings_open || self.drops.open || self.lyrics.open || self.colors.open;
+        let sheet = self.sheet_open();
         // Only read keys inside input_mut: egui's context lock is not re-entrant, so memory_mut in
         // there would hang the window for good.
         let (find, esc, all) = ctx.input_mut(|i| {
             (
                 !sheet && i.consume_key(Modifiers::COMMAND, Key::F), // the search is under a sheet
-                !esc_taken && esc_once(i),
+                // Held, it acts once: the press that leaves a text box must not be followed, half a second later, by
+                // repeats that close the sheet and lose what was typed.
+                !esc_taken && pressed_once(i, Key::Escape),
                 !typing && !sheet && i.consume_key(Modifiers::COMMAND, Key::A),
             )
         });
@@ -771,6 +783,8 @@ impl App {
                 self.close_colors();
             } else if self.settings_open {
                 self.settings_open = false;
+            } else {
+                self.live.off();
             }
         }
         if all && let Some(info) = &self.info {
@@ -1032,7 +1046,7 @@ impl App {
     /// The songs, the Look and the Render columns, and the sheets that open over the last two. `window`: the parent of
     /// the file dialogs (None in the tests, which draw this without a window).
     pub fn main_columns(&mut self, ui: &mut egui::Ui, window: Option<&eframe::Frame>) {
-        let covered = self.settings_open || self.drops.open || self.lyrics.open || self.colors.open; // the sheet's columns take no focus under it
+        let covered = self.sheet_open(); // the sheet's columns take no focus under it
         egui::Panel::left("songs")
             .exact_size(320.0)
             .resizable(false)
@@ -1089,6 +1103,7 @@ impl eframe::App for App {
         if self.lyrics.open && self.lyrics.editor.open {
             self.lyric_tick(ctx); // also while the window is minimized: a replay, a pause after a line
         }
+        self.live_tick(ctx);
         self.close_request(ctx);
         self.finish_update(ctx);
         self.fit_window(ctx);
@@ -1149,6 +1164,7 @@ impl eframe::App for App {
         // Out of sight at once: the saves below may take seconds, and a WaveForm started meanwhile must not find this
         // window, bring it forward and quit (it waits for this one to end instead: win::single_instance).
         win::hide_own_windows();
+        self.live.close();
         self.save_lyric_timings_aside();
         self.flush_saves(); // a name typed or a drop moved just before closing is kept
         // A timing by hand that could not be saved is the one thing that cannot be made again: said, not lost unseen.
@@ -1293,6 +1309,8 @@ mod screen {
         named: Vec<(String, Role, Rect)>,
         /// What egui painted to say two widgets share an Id (debug builds: "🔥 ...").
         clashes: Vec<String>,
+        /// All the words drawn in the last frame.
+        words: Vec<String>,
     }
 
     fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
@@ -1313,7 +1331,7 @@ mod screen {
             let ctx = egui::Context::default();
             theme::install(&ctx);
             ctx.enable_accesskit();
-            let mut s = Screen { app, ctx, size, named: Vec::new(), clashes: Vec::new() };
+            let mut s = Screen { app, ctx, size, named: Vec::new(), clashes: Vec::new(), words: Vec::new() };
             for _ in 0..3 {
                 s.frame(vec![]); // the layout settles
             }
@@ -1331,6 +1349,7 @@ mod screen {
             let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), events, ..Default::default() };
             let app = &mut self.app;
             let mut out = self.ctx.run_ui(raw, |ui| {
+                app.live_tick(ui.ctx());
                 // As App::ui lays it out: the header, the banners and the status line, then the columns.
                 egui::CentralPanel::no_frame().frame(egui::Frame::new().fill(theme::BG)).show(ui, |ui| {
                     app.header(ui);
@@ -1354,7 +1373,12 @@ mod screen {
             out.textures_delta.clear();
             let mut all = Vec::new();
             out.shapes.iter().for_each(|c| texts(&c.shape, &mut all));
-            self.clashes.extend(all.into_iter().filter(|t| t.contains('🔥')));
+            self.clashes.extend(all.iter().filter(|t| t.contains('🔥')).cloned());
+            self.words = all;
+        }
+
+        fn says(&self, words: &str) -> bool {
+            self.words.iter().any(|w| w == words)
         }
 
         /// Where the control called `name` is drawn (a control, not the words shown beside it).
@@ -1689,6 +1713,185 @@ mod screen {
         s.app.settings["look"]["circle"] = serde_json::json!(false);
         s.settle();
         assert!(s.find("Spikes").is_none(), "rings off in Settings: no Ring row");
+    }
+
+    /// Play on the large picture: the song starts at the moment shown, and the picture, Space, the time bar, the moments
+    /// and the gallery do what they say while it plays.
+    #[test]
+    fn a_song_plays_on_the_large_picture() {
+        use views::live::{Live, State};
+        let (live, told) = Live::for_test("A Song", 30.0);
+        let last = || told.try_iter().last().unwrap_or_default();
+        let told_turn = |said: &Value| said["turn"].as_u64().unwrap();
+        let mut app = app();
+        (app.mode, app.picked, app.live) = (LookMode::Pick, "ocean".into(), live);
+        let mut s = Screen::new(app);
+        assert!(s.find("Place in the song").is_none());
+        let small = s.rect("Play the preview").width();
+        s.click("Play the preview");
+        assert_eq!((&s.app.live.state, last()["from"].as_str()), (&State::Starting, Some("drop")));
+        s.app.live.pretend_ready(1, 10.0);
+        s.settle();
+        assert_eq!(s.app.live.state, State::Playing);
+        assert!(s.rect("Pause the preview").width() > 1.3 * small, "it is larger while the song plays");
+
+        s.click("groove");
+        assert_eq!((s.app.moment, last()["at"].as_f64()), (Moment::Groove, Some(4.0)));
+        s.click("groove");
+        assert_eq!(last()["at"].as_f64(), Some(4.0), "again: it is a place to jump to");
+        s.frame(vec![Event::PointerMoved(s.rect("Pause the preview").center())]);
+        s.frame(vec![]);
+        let bar = s.rect("Place in the song");
+        s.click_at(bar.center());
+        assert!((s.app.live.place() - 15.0).abs() < 1.0, "at {}", s.app.live.place());
+        assert_eq!(s.app.live.state, State::Playing);
+        s.click("Pause the preview");
+        assert_eq!(s.app.live.state, State::Paused);
+        s.settle();
+        let quarter = bar.lerp_inside(egui::vec2(0.25, 0.5));
+        let button = |pressed| Event::PointerButton { pos: quarter, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        s.frame(vec![Event::PointerMoved(quarter), button(true), button(false)]);
+        assert!((s.app.live.place() - 7.5).abs() < 1.0, "a quick click, at {}", s.app.live.place());
+        assert_eq!(s.app.live.state, State::Paused);
+        let press = |s: &mut Screen, key: Key, repeat: bool| {
+            s.frame(vec![Event::Key { key, physical_key: None, pressed: true, repeat, modifiers: Modifiers::NONE }]);
+        };
+        let space = |s: &mut Screen| {
+            press(s, Key::Space, false);
+            press(s, Key::Space, true); // held
+        };
+        space(&mut s);
+        assert_eq!(s.app.live.state, State::Playing);
+        assert!(s.clashes.is_empty(), "{:?}", s.clashes);
+
+        // A sheet over it pauses it, and Space belongs to the sheet.
+        s.app.settings_open = true;
+        s.settle();
+        space(&mut s);
+        assert_eq!(s.app.live.state, State::Paused);
+        s.app.settings_open = false;
+        s.settle();
+
+        // Closed, the still picture is back in its place.
+        s.click("Play the preview");
+        assert_eq!(s.app.live.state, State::Playing);
+        s.settle();
+        let large = s.rect("Pause the preview").width();
+        s.frame(vec![Event::PointerMoved(s.rect("Pause the preview").center() + egui::vec2(20.0, 20.0))]);
+        s.frame(vec![]);
+        s.click("Close the preview");
+        s.settle();
+        assert_eq!((&s.app.live.state, s.find("Place in the song"), last()), (&State::Off, None, serde_json::json!({"stop": true})));
+        assert!(s.rect("Play the preview").width() < large / 1.3, "the gallery has its rows back");
+        s.click("Play the preview");
+        s.app.live.pretend_ready(told_turn(&last()), 10.0);
+        s.settle();
+        assert_eq!(s.app.live.state, State::Playing);
+
+        // A render has the graphics card to itself.
+        s.app.run = Some(Run { id: 1, quality: String::new(), output_dir: String::new(), current: None, finished: vec![], rendered: 0, failed: 0, ended: false, job_done: false, stopped: false, error: None, lengths: Default::default(), video_fps: 60.0 });
+        s.settle();
+        assert_eq!((&s.app.live.state, s.app.live.on()), (&State::Paused, false));
+        s.click("Play the preview");
+        space(&mut s);
+        assert_eq!(s.app.live.state, State::Paused);
+        assert!(s.clashes.is_empty(), "{:?}", s.clashes);
+    }
+
+    /// A story plays as a whole. A click on a part jumps there, and a look picked for it comes in while the song goes on.
+    #[test]
+    fn a_story_plays_and_is_changed_meanwhile() {
+        use views::live::{Live, State};
+        let (live, told) = Live::for_test("A Song", 30.0);
+        let last = || told.try_iter().last().unwrap_or_default();
+        let mut app = app();
+        if let Some(info) = app.info.as_mut() {
+            for look in ["saturn", "periapsis", "orbit", "nebula", "aurora_ii", "magnetar"] {
+                info.visuals.push(model::Visual { id: look.into(), title: look.to_uppercase(), kind: "world".into(), rings: vec!["none".into()], ..Default::default() });
+            }
+        }
+        (app.mode, app.live) = (LookMode::Story, live);
+        let mut s = Screen::sized(app, Vec2::new(1280.0, 1200.0));
+        s.settle();
+        assert!(s.says("Odyssey: PERIAPSIS in the drop"), "{:?}", s.words);
+        s.click("Play the preview");
+        let asked = last();
+        assert_eq!((&asked["item"]["look"], &asked["item"]["parts"]["break"], &asked["from"]), (&"saturn".into(), &"aurora_ii".into(), &"drop".into()));
+        s.app.live.pretend_ready(1, 10.0);
+        s.settle();
+        assert!(s.says("Odyssey on A Song"), "{:?}", s.words);
+
+        s.click("Break: AURORA_II");
+        assert_eq!((last()["at"].as_f64(), &s.app.live.state), (Some(20.0), &State::Playing));
+        let told_other = s.app.live.spare_for_test();
+        s.settle();
+        s.click("NEBULA");
+        s.settle();
+        let asked = told_other.try_iter().find(|said| said.get("song").is_some()).expect("the changed story is asked for");
+        assert_eq!((&asked["item"]["parts"]["break"], &asked["playing"]), (&"nebula".into(), &true.into()));
+        assert_eq!(s.app.live.state, State::Playing);
+        assert!(s.clashes.is_empty(), "{:?}", s.clashes);
+    }
+
+    /// The same with the engine's processes and a song: it starts, plays in time, and another look takes over while the song
+    /// goes on. WAVEFORM_TEST_LOOKS=phoenix_rising,heartwood measures other looks (four at most: the gallery shows one row).
+    #[test]
+    #[ignore]
+    fn a_song_plays_and_changes_its_look() {
+        use views::live::State;
+        let _turn = engine::tests::turn();
+        let (engine, rx, dir) = engine::tests::setup("live-window");
+        let looks = std::env::var("WAVEFORM_TEST_LOOKS").unwrap_or("emblem,ocean".into());
+        let looks: Vec<&str> = looks.split(',').collect();
+        let mut app = app();
+        let song = dir.join("songs").join("Two.wav").to_string_lossy().to_string();
+        app.live = views::live::Live::with_song("Two", &song);
+        if let Some(info) = &mut app.info {
+            (info.songs[0].title, info.songs[0].file) = ("Two".into(), song);
+            info.visuals = looks.iter().map(|id| model::Visual { id: id.to_string(), title: id.to_uppercase(), ..Default::default() }).collect();
+            info.default = String::new();
+        }
+        (app.selected, app.mode, app.picked) = (["Two".to_string()].into(), LookMode::Pick, looks[0].into());
+        (app.rx, app.engine) = (rx, Some(engine));
+        let mut s = Screen::new(app);
+        let wait = |s: &mut Screen, what: &str, so: &dyn Fn(&Screen) -> bool| {
+            // The oldest picture shown meanwhile, in seconds of the song.
+            let (since, mut oldest) = (Instant::now(), 0f64);
+            while !so(s) {
+                assert!(since.elapsed() < Duration::from_secs(60) && !matches!(s.app.live.state, State::Failed(_)), "{what}: {:?}", s.app.live.state);
+                while let Ok(msg) = s.app.rx.try_recv() {
+                    s.app.handle(&s.ctx.clone(), msg);
+                }
+                s.frame(vec![]);
+                if s.app.live.state == State::Playing && s.app.live.shown().1 > 30 {
+                    oldest = oldest.max(s.app.live.shown().2);
+                }
+                std::thread::sleep(Duration::from_millis(4));
+            }
+            eprintln!("{what}: {:.2} s, the oldest picture shown {:.0} ms old", since.elapsed().as_secs_f64(), oldest * 1000.0);
+            oldest
+        };
+        let plays = |s: &mut Screen, seconds: f64| {
+            let (from, before) = (s.app.live.place(), s.app.live.shown().1);
+            let oldest = wait(s, &format!("{} plays", s.app.live.shown().0), &|s| s.app.live.place() >= from + seconds);
+            let shown = s.app.live.shown().1 - before;
+            eprintln!("   {:.1} pictures a second", shown as f64 / seconds);
+            assert!(shown as f64 > 15.0 * seconds && oldest < 0.5);
+        };
+        s.click("Play the preview");
+        wait(&mut s, "the first look and the song", &|s| s.app.live.state == State::Playing);
+        plays(&mut s, 2.0);
+        for id in &looks[1..] {
+            s.click(&id.to_uppercase());
+            wait(&mut s, &format!("{id} takes over"), &|s| s.app.live.shown().0 == id.to_uppercase());
+            assert_eq!(s.app.live.state, State::Playing, "the song goes on");
+            plays(&mut s, 2.0);
+        }
+        s.click("calm");
+        plays(&mut s, 1.0);
+        s.app.live.close();
+        s.app.engine.take().unwrap().shut_down();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A story: a click on a part of the song shows it and lets the gallery pick its look, the changed story is kept under

@@ -54,7 +54,7 @@ pub fn stills(root: &Path) -> i32 {
 
 /// What a request sets up. Each part is made again only when what it came from has changed.
 #[derive(Default)]
-struct Lane {
+pub(crate) struct Lane {
     song: Option<(SongKey, Song)>,
     stage: Option<(StageKey, Stage)>,
     /// The scenes to compile before the first request. `None` before that has begun.
@@ -77,20 +77,10 @@ impl Lane {
                 "out": req.get("out").ok_or("missing: 'out'")?,
             })],
         };
-        let asked = req.get("song").and_then(Value::as_str).ok_or("missing: 'song'")?;
-        let whole = |key: &str, default: u32| match req.get(key) {
-            None => Ok(default),
-            Some(v) => v.as_f64().filter(|x| (1. ..=16384.).contains(x)).map(|x| x as u32).ok_or(format!("\"{key}\" must be a number of pixels")),
-        };
-        let size = (whole("width", 960)?, whole("height", 540)?);
         let samples = req.get("samples").and_then(Value::as_u64).unwrap_or(2) as usize;
-
-        self.hear(root, &find(root, &cfg, asked)?, &cfg)?;
-        self.open(root, size, samples)?;
-        let (Some((_, song)), Some((_, stage))) = (&self.song, &mut self.stage) else { unreachable!("both were just set up") };
-        // How hard the song's hits land comes from its own mood. Without one they land as in any song.
-        let (man, mood) = (scenes::manifest(root), song.mood().ok());
-        let asked = Asked { root, cfg: &cfg, req, man: &man, mood };
+        let (song, stage) = self.set_up(root, &cfg, req, size(req)?, samples)?;
+        let man = scenes::manifest(root);
+        let asked = Asked::new(root, &cfg, req, &man, song);
         for item in &items {
             let mut look = item.get("look").and_then(Value::as_str).unwrap_or("default").to_string();
             let at = match item.get("at") {
@@ -105,6 +95,15 @@ impl Lane {
             });
         }
         Ok(())
+    }
+
+    /// The song a request names, heard, and a stage for its pictures.
+    pub(crate) fn set_up(&mut self, root: &Path, cfg: &Value, req: &Value, size: (u32, u32), samples: usize) -> Result<(&Song, &mut Stage), String> {
+        let asked = req.get("song").and_then(Value::as_str).ok_or("missing: 'song'")?;
+        self.hear(root, &find(root, cfg, asked)?, cfg)?;
+        self.open(root, size, samples)?;
+        let (Some((_, song)), Some((_, stage))) = (&self.song, &mut self.stage) else { unreachable!("both were just set up") };
+        Ok((song, stage))
     }
 
     /// Keep the song when it is the same file, with the drops the settings give it now.
@@ -163,6 +162,15 @@ impl Lane {
     }
 }
 
+/// The size of the pictures a request asks for.
+pub(crate) fn size(req: &Value) -> Result<(u32, u32), String> {
+    let whole = |key: &str, default: u32| match req.get(key) {
+        None => Ok(default),
+        Some(v) => v.as_f64().filter(|x| (1. ..=16384.).contains(x)).map(|x| x as u32).ok_or(format!("\"{key}\" must be a number of pixels")),
+    };
+    Ok((whole("width", 960)?, whole("height", 540)?))
+}
+
 fn list(folder: &Path, files: &mut Vec<(PathBuf, u64, Option<SystemTime>)>) {
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         match entry.metadata() {
@@ -184,7 +192,7 @@ fn find(root: &Path, cfg: &Value, asked: &str) -> Result<PathBuf, String> {
 }
 
 /// What every picture of a request shares.
-struct Asked<'a> {
+pub(crate) struct Asked<'a> {
     root: &'a Path,
     cfg: &'a Value,
     req: &'a Value,
@@ -192,12 +200,26 @@ struct Asked<'a> {
     mood: Option<[f64; 2]>,
 }
 
-impl Asked<'_> {
+impl<'a> Asked<'a> {
+    pub(crate) fn new(root: &'a Path, cfg: &'a Value, req: &'a Value, man: &'a BTreeMap<String, Value>, song: &Song) -> Self {
+        // How hard the song's hits land comes from its own mood. Without one they land as in any song.
+        Self { root, cfg, req, man, mood: song.mood().ok() }
+    }
+
     /// Draw one item and write it. `look` becomes the id of the look it names.
     fn picture(&self, item: &Value, look: &mut String, at: &str, song: &Song, stage: &mut Stage) -> Result<String, String> {
+        let (dressed, own) = self.dress(item, look, song)?;
+        let out = item.get("out").and_then(Value::as_str).ok_or("missing: 'out'")?;
+        let act = stage.prepare(self.cfg, song, &dressed, own.as_ref(), FPS)?;
+        let rgb = stage.still(&act, moment(&act, song, at)?)?;
+        save(Path::new(out), &rgb, stage.size)?;
+        Ok(out.to_string())
+    }
+
+    /// The look an item asks for, and the song's own colors. `look` becomes its id.
+    pub(crate) fn dress(&self, item: &Value, look: &mut String, song: &Song) -> Result<(Look, Option<Value>), String> {
         let set = &self.cfg["look"];
         *look = looks::resolve(Some(look), self.cfg, self.man)?.unwrap_or_else(|| set["default"].as_str().unwrap_or("emblem").to_string());
-        let out = item.get("out").and_then(Value::as_str).ok_or("missing: 'out'")?;
         let own = cover::tuning(self.root, item.get("colors").or_else(|| self.cfg.get("colors")?.get(&song.title)))?;
 
         let meta = self.man.get(look).ok_or_else(|| format!("no visual called \"{look}\""))?;
@@ -230,10 +252,7 @@ impl Asked<'_> {
         let seed = self.req.get("seed").and_then(Value::as_f64).unwrap_or(0.37);
         let circle = Some(format!("circle_{ring}"));
         let dressed = Look { main: look.clone(), drop, palette: palette.to_string(), seed, circle, mood: self.mood, drop_circle, parts, ..Look::default() };
-        let act = stage.prepare(self.cfg, song, &dressed, own.as_ref(), FPS)?;
-        let rgb = stage.still(&act, moment(&act, song, at)?)?;
-        save(Path::new(out), &rgb, stage.size)?;
-        Ok(out.to_string())
+        Ok((dressed, own))
     }
 }
 
@@ -313,7 +332,7 @@ pub fn save(out: &Path, rgb: &[u8], (w, h): (u32, u32)) -> Result<(), String> {
     config::write_atomic(out, &bytes).map_err(|e| format!("{}: {e}", out.display()))
 }
 
-enum Next {
+pub(crate) enum Next {
     Line(Vec<u8>),
     /// No whole line has come yet.
     Nothing,
@@ -322,7 +341,7 @@ enum Next {
 
 /// Lines of standard input, read on this thread and only when bytes are there. A thread waiting in a read of the pipe
 /// would hold up Windows' loading of libraries, the graphics driver's among them.
-struct Lines {
+pub(crate) struct Lines {
     pipe: std::mem::ManuallyDrop<File>,
     held: Vec<u8>,
     ended: bool,
@@ -330,7 +349,7 @@ struct Lines {
 
 impl Lines {
     #[cfg(windows)]
-    fn of_stdin() -> Self {
+    pub(crate) fn of_stdin() -> Self {
         use std::os::windows::io::{AsRawHandle, FromRawHandle};
         // SAFETY: standard input stays open for the whole process, and ManuallyDrop never closes it here.
         let pipe = unsafe { File::from_raw_handle(std::io::stdin().as_raw_handle()) };
@@ -350,7 +369,7 @@ impl Lines {
     }
 
     #[cfg(not(windows))]
-    fn of_stdin() -> Self {
+    pub(crate) fn of_stdin() -> Self {
         use std::os::fd::{AsRawFd, FromRawFd};
         // SAFETY: standard input stays open for the whole process, and ManuallyDrop never closes it here.
         let pipe = unsafe { File::from_raw_fd(std::io::stdin().as_raw_fd()) };
@@ -362,7 +381,8 @@ impl Lines {
         true
     }
 
-    fn next(&mut self, wait: bool) -> Next {
+    /// The next line, or `Nothing` while none is there. With `wait`, until there is one.
+    pub(crate) fn next(&mut self, wait: bool) -> Next {
         loop {
             if let Some(end) = self.held.iter().position(|&b| b == b'\n') {
                 return Next::Line(self.held.drain(..=end).collect());

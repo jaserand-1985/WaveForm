@@ -37,9 +37,9 @@ pub fn run(args: impl IntoIterator<Item = String>) -> i32 {
     let here = || std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let root = root.or_else(|| std::env::var_os("WAVEFORM_ROOT").map(PathBuf::from)).unwrap_or_else(here);
     let cmd = positional.first().map(String::as_str).unwrap_or("");
-    // `stills` reads its requests itself, as they come.
+    // `stills` and `play` read their requests themselves, as they come.
     let text = match positional.get(1) {
-        _ if matches!(cmd, "info" | "checks" | "encoders" | "stills" | "") => Ok(String::new()),
+        _ if matches!(cmd, "info" | "checks" | "encoders" | "stills" | "play" | "") => Ok(String::new()),
         Some(path) => fs::read_to_string(path),
         None => {
             let mut bytes = Vec::new();

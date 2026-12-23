@@ -729,6 +729,7 @@ impl App {
         }
         match outcome.and_then(|path| {
             self.flush_saves();
+            self.live.close();
             if let Some(engine) = &self.engine {
                 engine.stop_all();
             }

@@ -3,6 +3,7 @@
 
 pub mod colors;
 pub mod drops;
+pub mod live;
 pub mod looks;
 pub mod lyric_timing;
 pub mod lyrics;

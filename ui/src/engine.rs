@@ -21,6 +21,7 @@ use std::time::Duration;
 use eframe::egui;
 use serde_json::{Value, json};
 
+use crate::live::Show;
 use crate::model::{Event, Info};
 use crate::sets::Set;
 use crate::win::Job;
@@ -213,7 +214,7 @@ fn program() -> Option<PathBuf> {
 }
 
 /// How much of an engine command's stderr is kept: its end, where the reason of a crash is.
-const STDERR_KEPT: usize = 64 * 1024;
+pub const STDERR_KEPT: usize = 64 * 1024;
 
 /// What a child wrote to `pipe` until it closed: its last `keep` bytes.
 ///
@@ -222,7 +223,7 @@ const STDERR_KEPT: usize = 64 * 1024;
 /// wait it ends the whole process: "fatal runtime error: I/O error: operation failed to complete synchronously", the
 /// 0xC0000409 crash of WaveForm 0.1.0.11 and 0.1.0.12 on a user's PC a minute or so into every render (found from the
 /// crash offset in their report). `read` takes std's asynchronous path for these pipes (ReadFileEx), which is safe.
-fn read_tail(pipe: &mut impl Read, keep: usize) -> String {
+pub fn read_tail(pipe: &mut impl Read, keep: usize) -> String {
     let mut bytes = Vec::new();
     let mut chunk = [0u8; 8192];
     loop {
@@ -285,7 +286,8 @@ pub struct StillItem {
 }
 
 impl StillItem {
-    fn asked(&self) -> Value {
+    /// As the engine is asked for it, also for the live preview.
+    pub fn asked(&self) -> Value {
         let mut item = json!({"look": self.set.look, "at": self.at, "out": self.out, "colors": self.colors});
         for (key, value) in [("drop_look", &self.set.drop), ("ring", &self.set.ring), ("drop_ring", &self.set.drop_ring)] {
             if let Some(value) = value {
@@ -349,6 +351,14 @@ impl Engine {
     /// Waits (at most `limit`) until every save asked for so far has been written.
     pub fn wait_for_writes(&self, limit: Duration) -> bool {
         wait_for(&self.writer, limit)
+    }
+
+    /// An engine of its own for the live preview: it draws a look while its song plays (live.rs).
+    pub fn live(&self) -> Result<Show, String> {
+        let writer = self.writer.clone();
+        Show::start(self.location.command("play"), self.ctx.clone(), move || {
+            wait_for(&writer, Duration::from_secs(30));
+        })
     }
 
     fn sender(&self) -> impl Fn(Msg) + Send + 'static {
@@ -1013,7 +1023,7 @@ fn end_server(lane: &Lane, server: &mut Option<StillServer>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     //! These render (draft, two short synthetic songs, into a temp folder) and are ignored by
     //! default: `cargo test -- --ignored`. WAVEFORM_TEST_ROOT picks an installed copy, to prove it carries all it
     //! needs; the default is this project.
@@ -1024,11 +1034,11 @@ mod tests {
     /// One of these tests at a time: they count the engine's processes, which are all children of the one test program.
     static TURN: Mutex<()> = Mutex::new(());
 
-    fn turn() -> std::sync::MutexGuard<'static, ()> {
+    pub fn turn() -> std::sync::MutexGuard<'static, ()> {
         TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn setup(name: &str) -> (Engine, std::sync::mpsc::Receiver<Msg>, PathBuf) {
+    pub fn setup(name: &str) -> (Engine, std::sync::mpsc::Receiver<Msg>, PathBuf) {
         let root = std::env::var_os("WAVEFORM_TEST_ROOT").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".."));
         let location = Location::at(&root).expect("an engine folder");
         let dir = std::env::temp_dir().join(format!("waveform-engine-test-{name}"));
@@ -1243,6 +1253,71 @@ mod tests {
         engine.shut_down();
         std::thread::sleep(Duration::from_millis(500));
         assert_eq!(engine_processes(), [""; 0], "the lane's process ends with the engine");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The live preview's engine: its pictures come ahead of the song, also after a jump and with another look, and a look
+    /// it cannot draw is only that look's end.
+    #[test]
+    #[ignore]
+    fn a_look_plays_to_its_song() {
+        let _turn = turn();
+        let (engine, _rx, dir) = setup("live");
+        engine.shut_down(); // no picture lane beside it
+        let show = engine.live().unwrap();
+        let song = dir.join("songs").join("Two.wav");
+        let look = |look: &str, start: Value| {
+            let mut request = json!({"song": song, "item": {"look": look}, "width": 640, "height": 360});
+            request.as_object_mut().unwrap().extend(start.as_object().unwrap().clone());
+            show.look(request);
+        };
+        let ready = || {
+            let deadline = Instant::now() + Duration::from_secs(90);
+            while show.ready().is_none() {
+                assert!(show.trouble().is_none() && Instant::now() < deadline, "{:?}", show.trouble());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            show.ready().unwrap()
+        };
+        // The pictures shown while the song plays for a second and a half from `at`, and the oldest one's age. A card with
+        // nothing else to do shows about 90; one that makes a video meanwhile, a few.
+        let play = |at: f64| {
+            show.jump(at, true);
+            let (began, mut shown, mut oldest) = (Instant::now(), Vec::new(), 0f64);
+            while began.elapsed() < Duration::from_millis(1500) {
+                let now = at + began.elapsed().as_secs_f64();
+                shown.extend(show.take(now).map(|p| p.t));
+                if shown.len() > 5 {
+                    oldest = oldest.max(now - shown.last().unwrap());
+                }
+                std::thread::sleep(Duration::from_millis(3));
+            }
+            (shown, oldest)
+        };
+
+        look("emblem", json!({"from": "drop"}));
+        let first = ready();
+        assert!((first.seconds - 40.0).abs() < 0.1 && first.at < first.drops[0].0 && first.moments.contains_key("calm"), "{first:?}");
+        let (shown, oldest) = play(first.at);
+        eprintln!("emblem from {:.1} s: {} pictures in 1.5 s, the oldest {:.0} ms old", first.at, shown.len(), oldest * 1000.0);
+        assert!(shown.len() > 5 && shown.windows(2).all(|w| w[1] > w[0]));
+        let (shown, _) = play(30.0);
+        assert!(shown.len() > 5 && (30.0..30.5).contains(&shown[0]), "after a jump: {} pictures from {:?}", shown.len(), shown.first());
+
+        look("no_such_visual", json!({"at": 5.0, "playing": true}));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while show.trouble().is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(show.trouble().is_some_and(|why| why.contains("no_such_visual")), "{:?}", show.trouble());
+        look("ocean", json!({"at": 5.0, "playing": true}));
+        assert_eq!(ready().seconds, first.seconds);
+        let (shown, _) = play(5.0);
+        assert!(shown.len() > 5, "another look: {} pictures", shown.len());
+        assert_eq!(engine_processes().len(), 1);
+        drop(show);
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(engine_processes(), [""; 0], "it ends with the preview");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

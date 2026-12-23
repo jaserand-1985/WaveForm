@@ -26,6 +26,8 @@
 - **It moves with the music.** Kicks, bass and the song's drops drive the picture: a ring and a flash where a drop
   lands, a build-up before it. Every video is measured for flashing, and one that flashes more than 3 times a second
   over a quarter of the picture is marked for you to check.
+- **See and hear it first.** Press Play on the large picture and the look plays live to your song. Jump to a drop, or
+  switch looks while the music goes on, before you make a video.
 - **Made for batches.** Set songs up one by one and add them to the queue: each keeps its own look and settings.
   Render them all, overnight if you like, and keep setting up the next ones while it works.
 - **Upload quality.** 2560 × 1440 at 60 fps with anti-aliasing and motion blur, 4K (3840 × 2160 at 60 fps), or a quick
@@ -151,7 +153,8 @@ each look's own colors, size, brightness and vignette, and to Settings' reaction
    embedded cover art (or a video's first frame) becomes the cover in its video. **Clear…** empties the list again
    (your files stay where they are).
 3. **Choose a look** in the middle: Fits each song, Default, Pick, Sets or Story. Calm, groove and drop show how it looks at each
-   part of the song.
+   part of the song. Click the large picture (or press Space) and the look plays to the song, with its sound; the bar at its
+   foot goes anywhere in it.
 4. **Check the drops** (optional): **Drops**, top right, shows where the song's drops are.
 5. **Add to the queue** and press **Render**. Videos go to `Videos\WaveForm`, each named after its song; change the
    folder in the Render column. **Open folder** takes you there.

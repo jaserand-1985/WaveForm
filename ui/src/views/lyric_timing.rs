@@ -5,7 +5,6 @@
 //! WaveForm never times again. The owner: "a nice intuitive interface so that users can time the lyrics themselves".
 
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align, Align2, Color32, CursorIcon, FontId, Key, Layout, Modifiers, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
@@ -13,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::App;
 use crate::model::Lyrics;
-use crate::player::{Player, Sound};
+use crate::player::{Player, Whole as Audio};
 use crate::theme::{self, CAUTION, CYAN, ERROR, HAIRLINE, HAIRLINE_HOVER, HOVER, PRESSED, QUIET, R_CONTROL, R_PANEL, RAISED, TEXT, VIOLET};
 
 /// Heard before a line.
@@ -35,8 +34,6 @@ const REPLAY_AFTER_S: f64 = 0.35;
 const MUSIC_S: f64 = 6.0;
 const UNDO_STEPS: usize = 100;
 const ROW_H: f32 = 34.0;
-/// In the name of the file a whole song is cut to.
-const WHOLE: &str = "-whole-";
 const MUSIC_ROW_H: f32 = 22.0;
 /// The width of They're right, at the right end of the row over the lines; and of It's right, left of the marks' count.
 const KEEP_W: f32 = 104.0;
@@ -329,18 +326,6 @@ fn length(t: f64) -> String {
 /// Tap through, under way: the lines before each tap, for Back a line.
 struct Tap {
     taps: Vec<(usize, Vec<Line>)>,
-}
-
-#[derive(Default)]
-enum Audio {
-    #[default]
-    None,
-    /// The whole song asked of the engine, as a WAV file, and when.
-    Asked(PathBuf, Instant),
-    /// Read into memory off the window's thread, with its loudness.
-    Reading(Receiver<Result<(Sound, Vec<f32>), String>>),
-    Ready(Player),
-    Failed(String),
 }
 
 #[derive(Default)]
@@ -735,53 +720,17 @@ impl App {
         if e.audio_song.as_deref() == Some(song) && !matches!(e.audio, Audio::None | Audio::Failed(_)) {
             return;
         }
-        e.audio = Audio::None;
         e.level.clear();
         e.audio_song = Some(song.to_string());
-        let Some(engine) = &self.engine else {
-            e.audio = Audio::Failed("the engine is not running".into());
-            return;
+        e.audio = match &self.engine {
+            Some(engine) => Audio::ask(engine, song),
+            None => Audio::Failed("the engine is not running".into()),
         };
-        let key: String = song.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
-        // Each ask its own file: a song chosen again while its first cut is still coming is not written over meanwhile.
-        static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let out = crate::cache::data_dir().join("audio").join(format!("{key}{WHOLE}{}-{n}.wav", std::process::id()));
-        e.audio = Audio::Asked(out.clone(), Instant::now());
-        engine.audio(song, 0.0, 1800.0, &out); // the engine cuts what there is, up to 30 minutes
     }
 
-    /// Returns true when the clip was the editor's.
-    pub fn lyric_audio_arrived(&mut self, asked: &PathBuf, result: &Result<(PathBuf, f64), String>, ctx: &egui::Context) -> bool {
-        let e = &mut self.lyrics.editor;
-        if !matches!(&e.audio, Audio::Asked(out, _) if out == asked) {
-            // A whole song cut for a song no longer shown (another was chosen, the sheet closed): tens of MB, gone.
-            if asked.file_name().is_some_and(|n| n.to_string_lossy().contains(WHOLE)) {
-                if let Ok((path, _)) = result {
-                    let _ = std::fs::remove_file(path);
-                }
-                return true;
-            }
-            return false;
-        }
-        match result {
-            Ok((path, _)) => {
-                let (tx, rx) = channel();
-                let (path, ctx) = (path.clone(), ctx.clone());
-                std::thread::spawn(move || {
-                    let read = Sound::read_wav(&path).map(|s| {
-                        let level = s.level(2400);
-                        (s, level)
-                    });
-                    let _ = std::fs::remove_file(&path);
-                    let _ = tx.send(read);
-                    ctx.request_repaint();
-                });
-                e.audio = Audio::Reading(rx);
-            }
-            Err(message) => e.audio = Audio::Failed(message.clone()),
-        }
-        true
+    /// Returns true when the sound was the editor's.
+    pub fn lyric_audio_arrived(&mut self, asked: &std::path::Path, result: &Result<(PathBuf, f64), String>, ctx: &egui::Context) -> bool {
+        self.lyrics.editor.audio.arrived(asked, result, ctx)
     }
 
     /// The engine has answered with the song's lyrics (the sheet's own requests): a song chosen in the editor's song
@@ -1218,27 +1167,11 @@ impl App {
     /// Called from `logic` too, so it goes on while the window is minimized.
     pub(crate) fn lyric_tick(&mut self, ctx: &egui::Context) {
         let e = &mut self.lyrics.editor;
-        if let Audio::Asked(_, since) = &e.audio {
-            // The engine cuts a song in seconds. Stuck (a drive gone, a broken file): said, with Try again.
-            if since.elapsed() > Duration::from_secs(150) {
-                e.audio = Audio::Failed("the song took too long to cut".into());
-            } else {
-                ctx.request_repaint_after(Duration::from_secs(1));
-            }
-        }
-        if let Audio::Reading(rx) = &e.audio {
-            match rx.try_recv() {
-                Ok(Ok((sound, level))) => {
-                    let mut player = Player::new(sound);
-                    if !e.lines.is_empty() {
-                        player.set_position(play_point(&e.lines, e.selected));
-                    }
-                    e.level = level;
-                    e.audio = Audio::Ready(player);
-                }
-                Ok(Err(message)) => e.audio = Audio::Failed(message),
-                Err(TryRecvError::Disconnected) => e.audio = Audio::Failed("the song could not be read".into()),
-                Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(50)),
+        if let Some(level) = e.audio.tick(ctx) {
+            e.level = level;
+            let point = if e.lines.is_empty() { 0.0 } else { play_point(&e.lines, e.selected) };
+            if let Some(p) = e.player() {
+                p.set_position(point);
             }
         }
         if let Some((at, was_paused)) = e.replay
@@ -1999,6 +1932,7 @@ fn key_button(ui: &mut Ui, rect: Rect, label: &str, key: Option<(&str, bool)>, i
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::player::Sound;
 
     fn line(t: Option<f64>, text: &str) -> Line {
         Line { t0: t, text: text.into(), words: Vec::new(), end: None, check: None, out: false }
@@ -2630,21 +2564,6 @@ mod tests {
         d.click(Drive::row(6));
         d.key(Key::ArrowRight);
         assert_eq!(d.starts()[6], Some(400.1));
-    }
-
-    #[test]
-    fn a_whole_song_cut_for_a_song_gone_is_deleted() {
-        let mut d = Drive::new(&six(), Some("auto"));
-        let dir = std::env::temp_dir().join(format!("waveform-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join(format!("Other{WHOLE}1.wav"));
-        std::fs::write(&file, b"RIFF").unwrap();
-        let ctx = egui::Context::default();
-        assert!(d.app.lyric_audio_arrived(&file, &Ok((file.clone(), 0.0)), &ctx));
-        assert!(!file.exists());
-        let clip = dir.join("drop-clip.wav");
-        assert!(!d.app.lyric_audio_arrived(&clip, &Ok((clip.clone(), 0.0)), &ctx), "the Drops sheet's clips are not the editor's");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn show(d: &mut Drive, what: &str) {

@@ -72,6 +72,38 @@ impl Drop for Encoding {
     }
 }
 
+/// What lies over a video's picture: the dark it comes from and goes into, and the song's title at its start.
+pub struct Curtain {
+    fade_in: f64,
+    fade_out: f64,
+    duration: f64,
+    /// "intro", "always" or "off".
+    title: String,
+}
+
+impl Curtain {
+    pub fn new(cfg: &Value, duration: f64) -> Self {
+        let [fade_in, fade_out] = ["fade_in", "fade_out"].map(|k| cfg["timing"][k].as_f64().unwrap_or(0.));
+        Self { fade_in, fade_out, duration, title: cfg["title"]["show"].as_str().unwrap_or("intro").to_string() }
+    }
+
+    /// Give the stage the title it shows, unless the settings leave titles out.
+    pub fn hang(&self, stage: &mut Stage, cfg: &Value, title: &str) -> Result<(), String> {
+        if self.title == "off" {
+            return Ok(());
+        }
+        let words = |key: &str| cfg["title"][key].as_str().unwrap_or("");
+        let (w, h) = stage.size;
+        stage.draw.set_overlay(&title_card(w, h, title, words("artist"), words("font"))?)
+    }
+
+    /// `t` seconds into the video: how much light is let through, and how much of the title shows. The title gives way to
+    /// `lyrics`, which is how much of a sung line shows.
+    pub fn at(&self, t: f64, lyrics: f64) -> (f64, f64) {
+        (ramp(self.fade_in, t) * ramp(self.fade_out, self.duration - t), title_alpha(t, &self.title) * (1. - lyrics))
+    }
+}
+
 /// 0 to 1 over the first `length` seconds, eased. No length means no fade.
 fn ramp(length: f64, t: f64) -> f64 {
     if length <= 0. {
@@ -113,8 +145,6 @@ impl Film<'_> {
         let number = |v: &Value, name: &str| v.as_f64().ok_or_else(|| format!("the settings give no {name}"));
         let [w, h, fps, samples] = ["width", "height", "fps", "samples"].map(|k| number(&quality[k], k).map(|x| x as u32));
         let (w, h, fps, samples) = (w?, h?, fps?, samples?);
-        let title = &cfg["title"];
-        let mode = title["show"].as_str().unwrap_or("intro");
 
         let mut stage = Stage::new(self.root, w, h, samples as usize)?;
         eprintln!("gpu: {} | {w}x{h} x{samples}", stage.draw.card());
@@ -123,13 +153,10 @@ impl Film<'_> {
             None => cover::song_tuning(self.root, cfg, &song.title),
         };
         let act = stage.prepare(cfg, song, look, own.as_ref(), fps as usize)?;
-        if mode != "off" {
-            let words = |key: &str| title[key].as_str().unwrap_or("");
-            stage.draw.set_overlay(&title_card(w, h, &song.title, words("artist"), words("font"))?)?;
-        }
         let n = act.show.frames.n;
         let duration = act.show.at(0).duration;
-        let [fade_in, fade_out] = ["fade_in", "fade_out"].map(|k| cfg["timing"][k].as_f64().unwrap_or(0.));
+        let curtain = Curtain::new(cfg, duration);
+        curtain.hang(&mut stage, cfg, &song.title)?;
 
         let (crf, qp) = (cfg["video"]["crf"].as_i64().unwrap_or(16), quality["gpu_qp"].as_i64().unwrap_or(16));
         let preset = cfg["video"]["preset"].as_str().unwrap_or("medium");
@@ -141,9 +168,7 @@ impl Film<'_> {
         let mut light = Vec::with_capacity(n);
         for i in 0..n {
             let t = i as f64 / f64::from(fps);
-            let fade = ramp(fade_in, t) * ramp(fade_out, duration - t);
-            // The title gives way to lyrics.
-            let overlay = title_alpha(t, mode) * (1. - stage.draw.lyrics_presence(t));
+            let (fade, overlay) = curtain.at(t, stage.draw.lyrics_presence(t));
             let frame = stage.frame(&act, i, fade, overlay)?;
             light.push(flash::luminance(&frame, w as usize, h as usize));
             if pipe.write_all(&frame).is_err() {

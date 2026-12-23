@@ -47,6 +47,7 @@ parse it. Exit code 0 done, 1 could not start or a song failed, 2 the request wa
 | `render` | a job | events, one per line (below) |
 | `still` | `{"song", "look", "at", "width", "height", "out"}`, or `"items": [{"look", "at", "out"}]` for several pictures of one song in one process | `{"path", "look", "at"}` per picture (`"path": null` and a `message` when one fails) |
 | `stills` | `still` requests, one JSON object a line, as they come, for any song (the app's picture lane) | each answered as `still` answers it, then `{"event":"batch"}`; a request that fails says `{"event":"error","message"}` first. The graphics and every scene compiled stay from one request to the next, and the song's analysis, cover and the pictures made of the cover while the song is the same; each is made again when the song's file, its drops (or a setting that changes its analysis), a shader or the size changes. While nothing is asked it gets ready (the graphics, then the scenes compiled one at a time); it reads stdin only when a line has come. The end of stdin ends it |
+| `play` | first a look: `{"song", "item", "width", "height", "turn", "from"}`, with `item` as in `stills` (its `out` is not used) and `from` a picture's `at` word: the song starts there, 6 s before a drop. Then, twice a second and at each jump, where the song is: `{"turn", "at", "when", "playing"}`, `when` being the time of day (Unix seconds) it was `at`. A look with these three in place of `from` comes in where the song is. `{"stop": true}`: no pictures for now | `{"event":"ready","turn","at","seconds","drops":[[start, end, main]],"climax","moments":{word: second}}` once a look is set up, then `{"event":"frame","turn","t","width","height"}` for each picture, followed by its width x height x 3 bytes of RGB, 0.1 s ahead of the song; `{"event":"error","turn","message"}` when a look cannot be drawn. `turn` counts looks and jumps, so the app knows a picture from before one. It ends with its standard input |
 | `covers` | `{"out_dir", "size"}` | `{"title", "path"}` per song, then `{"event":"end","count"}` |
 | `settings` | settings object | `{"saved", "settings"}`: user.json keeps what differs from config.toml (so a later default still arrives) and what was chosen before until it is changed back to the default, and the drops placed in the app; a quality or default look that no longer exists is let go; a videos folder in the songs folder is refused |
 | `timeline` | `{"song", "points"}` | `{"title", "seconds", "level": [0..1], "hits": [[s, strength]], "found": [{"t", "main"}], "pinned", "source"}` |
@@ -125,10 +126,12 @@ If the app needs something the engine does not say, add it to `stviz/api.py`, it
       Cargo.toml
       src/main.rs        window, fonts, theme, single instance
       src/engine.rs      the child process: spawn, Job Object, a reader thread that turns lines into messages
+      src/live.rs        the live preview's engine (`play`): its pictures wait here for the sound
+      src/player.rs      a whole song in memory, played through waveOut, whose position is the song's clock
       src/model.rs       what the app knows: songs, visuals, settings, the queue, the run in progress
       src/sets.rs        sets and stories: looks, rings and colors under one name; sets.json has the ready-made ones
       src/theme.rs       every colour, size and radius in one place
-      src/views/         songs.rs  looks.rs  run.rs  settings.rs  problems.rs
+      src/views/         songs.rs  looks.rs  live.rs  run.rs  settings.rs  problems.rs
       src/cache.rs       pictures on disk: covers and look stills, keyed and aged
       assets/            the app icon (icon.png, WaveForm.ico; tools\app_icon.py draws them, not the channel emblem), fonts if any are bundled
 
@@ -138,6 +141,10 @@ If the app needs something the engine does not say, add it to `stviz/api.py`, it
   keeps a `stills` process from batch to batch and song to song, and a spare one ready beside it (the first starts
   with the engine, so it is ready by the time the song list is): another song asked for while the one at work is busy
   ends that one (and its batch), and the spare takes over. Stop, 90 s with nothing asked or a failure end them.
+- The live preview (`views/live.rs`) has engines of its own, two at most: the one whose pictures show, and one that sets
+  the next look up or waits with the song heard. The sound is the clock. Each time the window is drawn it takes the picture
+  that belongs to what is heard, and leaves out those that are late. The engines go when a render starts, and after 90 s
+  with nothing playing.
 - No panic may take the window down while a render runs: no `unwrap` on anything that comes from the engine or
   the disk. A line that is not JSON is logged and skipped.
 - The engine is the app's own exe. It works in `<exe folder>`, where `config.toml` and `shaders\` are; when they
@@ -200,6 +207,14 @@ selected songs is always visible.
   each; a click on one shows it large and turns the gallery into that part's looks (first tile: none of its own), and
   *Stories* turns it back. The large picture is that part's look alone at that part's moment, so stories share pictures.
 With no song selected the gallery shows the last pictures it had, dimmed.
+
+*Play.* A round Play on the large picture, and a click anywhere on it or Space: the song plays from 6 s before the drop or the
+part shown (for calm and groove from that moment itself), and the look moves to it. Meanwhile the picture is as large as the
+column allows with one row of the gallery left. On hover and while paused a bar at its foot shows the time, the song's loudness and its drops (diamonds, cyan; the climax of a
+look that waits for one, violet); a click or a drag goes there. Calm, groove and drop, or a story's parts, jump. Another look,
+ring, set or appearance is set up while the first plays on (after 0.4 s a tag says so) and fades in over 0.35 s once its
+pictures are in time. × at the corner or Esc goes back to the still picture, and so does another song. A sheet over it, a
+minimized window or a render pauses it; a render also takes Play away until it is done.
 
 **Render.** A summary in words ("3 songs, high quality, about 1.6 GB, 14 min"), the question about songs that
 already have a video (only when some are selected), one large Render button. While rendering the button is

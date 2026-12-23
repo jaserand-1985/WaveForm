@@ -35,6 +35,29 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Still Python: `tests\api_test.py` (it asks `WaveForm.exe` what the app asks), scripts in `tools\`, CI's `reference` job.
   `tools\drop_score.py` scores the Python drop finder only: before the Rust finder is changed it needs a Rust counterpart.
 
+## Play: a look live to its song (2026-12-22; not released)
+
+- The owner of this copy, with a picture of the original's newer app: "Is this possible? to do real time previews in app?", then
+  "Build it". This is this copy's own version: nothing was read or taken from the original's.
+- `docs/UI_PLAN.md` has it: section 3 (`play`), section 4 and section 5 (*Play*). `engine/src/live.rs` draws; `ui/src/live.rs`
+  keeps its pictures until the sound gets to them; `ui/src/views/live.rs` is what the window does; `ui/src/player.rs` plays, as in
+  the lyric timing editor. It is drawn by the videos' own code (`stage.rs`, and `video.rs` `Curtain` for the fades and the title), so
+  the drops, the rings, the lyrics, a story's changes and the climax come when they come in the video.
+- It starts at one sample a picture, 640, 960 or 1280 wide by the picture's size in the window, and goes up to four samples where
+  the card has time. A card that is too slow gets smaller pictures, then every second, third or fourth one (`SIZES`, `EFFORTS`).
+  A song that stands still gets its picture at four samples.
+- No look in the app reads its own last frame, which is why it can jump anywhere at once. One that did would be drawn wrong here.
+- Measured on an RTX 2060 SUPER in the app: Phoenix Rising, Revolution, Heartwood, Aurora and the story Odyssey at 640 wide, Phoenix
+  Rising and the set Lightning Sea at 960 wide, all at 60 pictures a second with none late, also while one look takes over from
+  another. It plays 2 to 3 s after Play; the first time a look is ever drawn its shader takes longer (Revolution 14 s). Another look
+  takes over in 0.1 to 1.5 s. The gallery's pictures can be made beside it without a stutter.
+- For screenshots: `WAVEFORM_PLAY="65"` plays from second 65 as soon as a look shows, `"65 66.5"` also stops at 66.5, and
+  `WAVEFORM_SILENT` leaves the sound out. `engine.log` says how long each start took and how evenly it played.
+- `cargo test -- --include-ignored` in `ui\` plays with real engines (`a_look_plays_to_its_song`, `a_song_plays_and_changes_its_look`;
+  `WAVEFORM_TEST_LOOKS` names other looks), and `tests\api_test.py` asks for `play`.
+- Whether sound and picture sit together is the owner's to judge by ear. `SEEN_LATER_S` in `views/live.rs` moves the picture against
+  the sound: larger is an earlier picture.
+
 ## Phoenix Rising, a new look under Pick (2026-12-22; not released)
 
 - The owner of this copy: "starting with the volcano then having the phoenix rise out of it at a certain climax of the song/beat.

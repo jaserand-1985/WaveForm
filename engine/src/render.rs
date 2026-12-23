@@ -171,8 +171,8 @@ pub struct Renderer {
     context: Context,
     root: PathBuf,
     size: (u32, u32),
-    /// Sub-frames averaged into each frame, for smooth edges and motion blur.
-    samples: usize,
+    /// Sub-frames averaged into each frame, for smooth edges and motion blur. At least one; each frame can have its own.
+    pub samples: usize,
     spectrum: Texture,
     wave: Texture,
     /// The whole song, for a scene that remembers it (`growth.rs`).

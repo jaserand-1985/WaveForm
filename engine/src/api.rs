@@ -14,6 +14,7 @@ use crate::cover;
 use crate::encode;
 use crate::gpu;
 use crate::listener;
+use crate::live;
 use crate::looks;
 use crate::lyric_sheet;
 use crate::lyrics;
@@ -995,13 +996,13 @@ pub fn dispatch(root: &Path, cmd: &str, req: &Value) -> i32 {
         "timeline" => cmd_timeline(root, req),
         "still" => still::still(root, req),
         "stills" => return still::stills(root),
+        "play" => return live::play(root),
         "render" => run::render(root, req),
         "lyrics" => lyric_sheet::command(root, req),
         "speech" => speech::command(req),
         listener::COMMAND => listener::command(req),
-        _ => {
-            Err("say what to do: info, render, still, stills, covers, settings, timeline, drops, audio, lyrics, speech, colors, encoders or checks".to_string())
-        }
+        _ => Err("say what to do: info, render, still, stills, play, covers, settings, timeline, drops, audio, lyrics, speech, colors, encoders or checks"
+            .to_string()),
     };
     match res {
         Ok(code) => code,
