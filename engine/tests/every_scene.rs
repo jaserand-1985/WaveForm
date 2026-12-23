@@ -8,6 +8,7 @@ use waveform_engine::{
     projection::{EXACT, ExactEvent, Track},
     scenes,
     stage::{Song, Stage},
+    video::Curtain,
 };
 
 const RATE: f64 = 48_000.;
@@ -123,6 +124,62 @@ fn every_look_shows_how_far_the_song_is_2() {
 #[ignore = "needs a graphics card with OpenGL 3.3"]
 fn every_look_shows_how_far_the_song_is_3() {
     looks_show_how_far_the_song_is(2);
+}
+
+/// A ribbon stands before what is behind it at that moment, not before the light of the sub-frames drawn so far: a picture in
+/// which nothing moves is the same with one sub-frame and with four.
+#[test]
+#[ignore = "needs a graphics card with OpenGL 3.3"]
+fn each_sub_frame_has_its_own_ribbons() {
+    const PANES: &str = r#"/* meta {"title": "Panes", "family": "test", "roles": ["pick"], "energy": 1, "demo_palette": "static", "ribbons": 12} */
+vec4 scene(vec2 p, vec2 uv){ return vec4(0.5, 0.35, 0.2, 1.0); }
+#ifdef WF_RIBBON
+#ifdef WF_VERTEX
+void ribbon(int id, vec2 at, out vec2 p){ p = vec2(2.4 * at.x - 1.2, 0.16 * float(id) - 0.8 + 0.3 * at.y); }
+#else
+void ribbon(out vec3 light, out vec3 through){ light = vec3(0.02, 0.05, 0.1); through = vec3(0.8, 0.7, 0.6); }
+#endif
+#endif
+"#;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let with = std::env::temp_dir().join(format!("waveform-ribbons-{}", std::process::id()));
+    for folder in ["shaders", "assets"] {
+        copied(&root.join(folder), &with.join(folder));
+    }
+    std::fs::copy(root.join("palettes.json"), with.join("palettes.json")).unwrap();
+    std::fs::write(with.join("shaders/scenes/panes.glsl"), PANES).unwrap();
+    let (cfg, song) = (config::load(None, root, false).unwrap(), song());
+    let look = Look { main: "panes".into(), palette: "static".into(), seed: 0.37, ..Look::default() };
+    let drawn = |samples: usize| {
+        let mut stage = Stage::new(&with, 320, 180, samples).unwrap();
+        let act = stage.prepare(&cfg, &song, &look, None, 60).unwrap();
+        stage.still(&act, 4 * 60).unwrap()
+    };
+    let (one, four) = (drawn(1), drawn(4));
+    std::fs::remove_dir_all(&with).unwrap();
+    assert!(one.iter().max().unwrap() - one.iter().min().unwrap() > 40, "the panes do not show");
+    // Four are smoother than one along the edges, and only there.
+    let other = one.iter().zip(&four).filter(|(a, b)| a.abs_diff(**b) > 3).count();
+    assert!(other < one.len() / 25, "{other} of {} values are others", one.len());
+}
+
+/// Switched off while a look plays, titles are gone from the next picture on: from the corner and from under the owner's logo.
+#[test]
+#[ignore = "needs a graphics card with OpenGL 3.3"]
+fn a_title_that_is_switched_off_is_gone() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let (mut cfg, song) = (config::load(None, root, false).unwrap(), song());
+    let look = Look { main: "bokeh".into(), palette: "static".into(), seed: 0.37, ..Look::default() };
+    let mut stage = Stage::new(root, 320, 180, 1).unwrap();
+    let act = stage.prepare(&cfg, &song, &look, None, 60).unwrap();
+    let mut drawn = |show: &str| {
+        cfg["title"]["show"] = show.into();
+        Curtain::new(&cfg, 14., None, act.signs()).hang(&mut stage, &cfg, &song.title).unwrap();
+        stage.frame(&act, 4 * 60, 1., 1.).unwrap()
+    };
+    let (none, title, off) = (drawn("off"), drawn("intro"), drawn("off"));
+    assert!(none != title, "the title does not show");
+    assert!(none == off, "the title stays");
 }
 
 /// The circle that the owner's logo sits in goes where the look's own round thing goes. Gargantua's hole is drawn by its `camera()`:

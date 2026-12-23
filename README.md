@@ -61,7 +61,8 @@ label, the diamond is its needle, and what has been played shines in the cover's
 **Phoenix Rising**, under **Pick**, begins as a volcano asleep at night. As the song grows it wakes: a river of lava for every
 pitch, a reddening sky, lightning in the smoke, and an eruption on every drop. The cover is a vision in that smoke, made of smoke
 and fire itself. Before the song's climax a ball of fire grows over the crater, fed by the kicks. On the climax it bursts and a
-phoenix rises out of it. It climbs into the night after a star, and at the end it burns down to its heart while the day comes. Mark
+phoenix rises out of it: an eagle of fire with wings of glass, and every beat shines through them from behind, out into the sky. It
+climbs into the night after a star, and at the end it burns down to its heart while the day comes. Mark
 more than one drop as a **climax** (in Drops) and it goes back into the fire and is born again on each. A moon crosses the sky
 meanwhile, a thin crescent when the song begins and full when it ends.
 
@@ -232,7 +233,8 @@ Everything is saved as you change it.
   colors too (**Cover**, off until you switch it on).
 - **Glass logo:** a picture of your name or your logo (a PNG with a clear background), made of glass. It opens each video
   before the music, stays inside the circle or planet of the looks that have one in the middle, and closes the video with
-  the song's title under it. Each of the three can be switched off, and so can the look's colors on it.
+  the song's title under it (no title when the title card is set to never). Each of the three can be switched off, and so can
+  the look's colors on it.
 - **The picture:** the ring round the cover, the title card (at the start, always, or never) and the artist name on it. A song
   that is sung from its first seconds has it at the end instead.
 - **Lyrics:** on or off, the style, and the speech model that times them. If an older WaveForm left its speech files

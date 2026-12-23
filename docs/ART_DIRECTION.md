@@ -408,7 +408,8 @@ A name or a logo of the owner's in glass (`[logo]` in the settings, `engine/src/
 beginning of each video then fade out for the video music to start. The only time I would want it to stay is if I do have a circle /
 sphere in the middle ... Like an 'eye' or planet". So it is never in a corner and never over a look's own subject. It opens the
 video alone in the dark, before the music; it stays inside the disc, or the look's own round thing (`"eye"`, `docs/SCENES.md` 1b);
-and it closes the video with the song's title under it. It takes each look's colours, and an arm that it may have swings to the beat.
+and it closes the video. The song's title stands under it only while the title card is on: "no lyrics or even song titles need to be
+shown" (2026-12-23), so theirs is on Never. It takes each look's colours, and an arm that it may have swings to the beat.
 
 ## 4c. How hard a hit may hit, and how smooth
 

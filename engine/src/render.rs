@@ -18,7 +18,7 @@ use crate::playback::{CLOCKS, HISTORY, Moment, Pace, Playback, SPECTRUM, WAVE};
 use crate::record;
 use crate::sampling::Stream;
 use crate::scenes;
-use crate::shaders::{self, FULL, STRIPS, Source};
+use crate::shaders::{self, FULL, RIBBON, STRIPS, Source};
 use crate::story::Way;
 
 /// A scene's settings for the passes after it. Its meta "post" overrides any of these.
@@ -115,6 +115,7 @@ pub struct Scene {
     /// Shade, rays, dust, shock, rim, reach, pulse.
     fx: [f64; 7],
     particles: usize,
+    ribbons: Option<Ribbons>,
     pace: Pace,
     eye: Option<Eye>,
     /// The scene reads its own last frame, so it has two pictures and draws into them in turn.
@@ -143,9 +144,21 @@ impl Scene {
         self.meta.get("cover").is_none()
     }
 
-    fn reads(&self, uniform: &str) -> bool {
-        self.program.uniforms.contains_key(uniform)
+    fn programs(&self) -> impl Iterator<Item = &Program> {
+        [Some(&self.program), self.ribbons.as_ref().map(|r| &r.program)].into_iter().flatten()
     }
+
+    fn reads(&self, uniform: &str) -> bool {
+        self.programs().any(|p| p.uniforms.contains_key(uniform))
+    }
+}
+
+/// The ribbons of a scene, which it draws over its full-screen pass and under its particles, each over the ones before it.
+struct Ribbons {
+    program: Program,
+    count: usize,
+    /// One sub-frame. A ribbon is before what is behind it at that moment only, so each is finished here before it is added up.
+    sheet: Target,
 }
 
 /// A circle of its own in a look without the cover's disc: a black hole, a ball. In the scene's head,
@@ -258,6 +271,7 @@ pub struct Renderer {
     down: Program,
     up: Program,
     composite: Program,
+    add: Program,
     pub react: React,
     lyrics: Option<Track>,
     /// How far the Default looks' figure moves up and how large it stays, to make room for lyrics (`lyrics::LAYOUT`).
@@ -290,8 +304,9 @@ impl Renderer {
         }
         let context = Context::open()?;
         let post = |name: &str| context.program(&Source::post(root, name)?).map_err(|e| format!("{name}.glsl: {e}"));
-        let (down, up, composite) = (post("down")?, post("up")?, post("composite")?);
+        let (down, up, composite, add) = (post("down")?, post("up")?, post("composite")?, post("add")?);
         context.start(&down).set("u_a", 0).set("u_b", 1).set("u_r", 2);
+        context.start(&add).set("u_sheet", 0);
         let last = context.start(&composite);
         for (unit, name) in ["u_a", "u_b", "u_bloom", "u_overlay", "u_cover", "u_r", "u_l0", "u_l1", "u_l2", "u_logo", "u_logo_slope", "u_logo_arm", "u_soft"]
             .into_iter()
@@ -329,6 +344,7 @@ impl Renderer {
             down,
             up,
             composite,
+            add,
             react: React::default(),
             lyrics: None,
             layout: (0., 1.),
@@ -346,10 +362,12 @@ impl Renderer {
     pub fn scene(&self, id: &str) -> Result<Scene, String> {
         let meta = scenes::scene_meta(&self.root, id)?;
         let (disc, _, fx) = scenes::disc_spec(&self.root, &meta)?;
-        let program = self.context.scene(&self.root, &meta)?;
-        let running = self.context.start(&program);
-        for (unit, name) in ["u_spec", "u_wave", "u_prev", "u_art", "u_noise", "u_ring", "u_memory", "u_land"].into_iter().enumerate() {
-            running.set(name, unit as i32);
+        let (program, ribbons) = self.context.scene(&self.root, &meta)?;
+        for program in [Some(&program), ribbons.as_ref()].into_iter().flatten() {
+            let running = self.context.start(program);
+            for (unit, name) in ["u_spec", "u_wave", "u_prev", "u_art", "u_noise", "u_ring", "u_memory", "u_land"].into_iter().enumerate() {
+                running.set(name, unit as i32);
+            }
         }
         let ask = |key: &str| meta.get(key).filter(|v| !v.is_null()).cloned();
         let wrong = |key: &str, e: serde_json::Error| format!("{id}: meta '{key}': {e}");
@@ -363,6 +381,9 @@ impl Renderer {
             kick_light: ask("kick_light").and_then(|v| v.as_f64()).unwrap_or(house::KICK_LIGHT),
             fx: ["shade", "rays", "dust", "shock", "rim", "reach", "pulse"].map(|k| fx[k]),
             particles: shaders::particles(&meta),
+            ribbons: ribbons
+                .map(|program| Ok::<_, String>(Ribbons { program, count: shaders::ribbons(&meta), sheet: self.context.target(w, h, Format::Light)? }))
+                .transpose()?,
             pictures: (0..if feedback { 2 } else { 1 }).map(|_| self.context.target(w, h, Format::Light)).collect::<Result<_, _>>()?,
             disc,
             program,
@@ -401,13 +422,15 @@ impl Renderer {
         Ok(())
     }
 
-    /// The title, as large as the frame, with premultiplied alpha. It may be set again every frame.
-    pub fn set_overlay(&mut self, img: &RgbaImage) -> Result<(), String> {
-        if img.dimensions() != self.size {
+    /// The title, as large as the frame, with premultiplied alpha, or none. It may be set again every frame.
+    pub fn set_overlay(&mut self, img: Option<&RgbaImage>) -> Result<(), String> {
+        if img.is_some_and(|img| img.dimensions() != self.size) {
             return Err("the title must match the frame size".into());
         }
-        let old = self.overlay.take();
-        self.overlay = Some(self.picture(img.width(), img.height(), img.as_raw(), old)?);
+        if let Some(old) = self.overlay.take() {
+            self.context.free(old);
+        }
+        self.overlay = img.map(|img| self.picture(img.width(), img.height(), img.as_raw(), None)).transpose()?;
         Ok(())
     }
 
@@ -613,62 +636,71 @@ impl Renderer {
         gpu.bind_cube(4, self.noise);
         gpu.bind(5, ring.unwrap_or(self.black));
 
-        let (fit, _, light) = self.framing;
-        let [shade, rays, dust, shock, rim, reach, _] = disc.fx;
-        let run = gpu.start(&scene.program);
-        run.set("u_res", [f64::from(self.size.0), f64::from(self.size.1)])
-            .set("u_dt", now.step)
-            .set("u_dur", now.duration)
-            .set("u_seed", shot.seed)
-            .set("u_has_art", f64::from(u8::from(self.art[0].is_some())))
-            .set("u_big", now.big)
-            .set("u_kick_push", now.push)
-            .set("u_badge_light", if ring.is_some() { i32::from(self.badge_light) } else { 0 })
-            .set("u_cover_fit", fit)
-            .set("u_cover_light", if scene.has("backdrop") { light } else { 1. })
-            .set("u_disc", disc.place)
-            .set("u_disc0", disc.rest)
-            .set("u_marked", shot.logo.filter(|_| self.logo.is_some()).map_or(0., |l| l.home * l.shows))
-            .set("u_fx", [shade, rays, dust, shock])
-            .set("u_fx2", [rim, reach, 0.])
-            .set("u_pal", &shot.palette[..])
-            .set("u_hits", &now.rings[..])
-            .set("u_soft", now.soft)
-            .set("u_kick", f64::from(now.kick) * kick_light);
-        for (name, value) in now.plain {
-            run.set(name, value);
-        }
-        if scene.reads("u_discharge") {
-            run.set("u_discharge", &show.discharge(now.index)?[..]);
-        }
-        if scene.reads("u_memory") || scene.reads("u_grown") {
-            let growth = show.growth();
+        // What a scene asks for, worked out once: it may have two programs.
+        let discharge = scene.reads("u_discharge").then(|| show.discharge(now.index)).transpose()?;
+        let growth = (scene.reads("u_memory") || scene.reads("u_grown")).then(|| show.growth());
+        if let Some(growth) = growth {
             gpu.bind(6, self.memory); // first: writing binds it to the unit in use
             gpu.write(self.memory, growth::COLS as u32, growth::ROWS as u32, Format::Grey, &growth.rings);
-            run.set("u_grown", growth.at(now.index, show.frames.fps));
         }
-        if scene.reads("u_land") || scene.reads("u_spin") {
-            let (record, fps) = (show.record(), show.frames.fps);
+        let record = (scene.reads("u_land") || scene.reads("u_spin")).then(|| show.record());
+        if let Some(record) = record {
             gpu.bind(7, self.land); // first, as above
             if self.landed.replace(record.id) != record.id {
                 gpu.write(self.land, record::COLS as u32, record::ROWS as u32, Format::Rgba, &record.land);
                 gpu.mipmap(self.land);
             }
-            let at = record.at(now.index, fps);
-            run.set("u_spin", at.spin).set("u_shot", at.shot).set("u_lean", at.lean);
         }
-        if scene.reads("u_rise") {
-            let (climax, fps) = (show.climax(), show.frames.fps);
-            run.set("u_rise", climax.at(now.index, fps)).set("u_again", climax.again(now.index, fps)).set("u_next", climax.next_ball(now.index, fps));
-            run.set("u_soar", climax.soar(now.index, fps)).set("u_woken", climax.woken(now.index, fps));
-        }
-        if scene.reads("u_drop_age") {
-            run.set("u_drop_age", f64::from(now.drop_age));
-        }
-        if scene.reads("u_strokes") {
-            run.set("u_strokes", &show.wingbeat().at(now.time)[..]);
-        }
+        let climax = scene.reads("u_rise").then(|| show.climax());
+        let strokes = scene.reads("u_strokes").then(|| show.wingbeat().at(now.time));
         let clock = (scene.reads("u_clock") || scene.reads("u_clock_ago")).then(|| show.clock(now.index, scene.pace));
+
+        let (fit, _, light) = self.framing;
+        let [shade, rays, dust, shock, rim, reach, _] = disc.fx;
+        let fps = show.frames.fps;
+        for program in scene.programs() {
+            let run = gpu.start(program);
+            run.set("u_res", [f64::from(self.size.0), f64::from(self.size.1)])
+                .set("u_dt", now.step)
+                .set("u_dur", now.duration)
+                .set("u_seed", shot.seed)
+                .set("u_has_art", f64::from(u8::from(self.art[0].is_some())))
+                .set("u_big", now.big)
+                .set("u_kick_push", now.push)
+                .set("u_badge_light", if ring.is_some() { i32::from(self.badge_light) } else { 0 })
+                .set("u_cover_fit", fit)
+                .set("u_cover_light", if scene.has("backdrop") { light } else { 1. })
+                .set("u_disc", disc.place)
+                .set("u_disc0", disc.rest)
+                .set("u_marked", shot.logo.filter(|_| self.logo.is_some()).map_or(0., |l| l.home * l.shows))
+                .set("u_fx", [shade, rays, dust, shock])
+                .set("u_fx2", [rim, reach, 0.])
+                .set("u_pal", &shot.palette[..])
+                .set("u_hits", &now.rings[..])
+                .set("u_soft", now.soft)
+                .set("u_kick", f64::from(now.kick) * kick_light)
+                .set("u_drop_age", f64::from(now.drop_age));
+            for (name, value) in now.plain {
+                run.set(name, value);
+            }
+            if let Some(discharge) = &discharge {
+                run.set("u_discharge", &discharge[..]);
+            }
+            if let Some(growth) = growth {
+                run.set("u_grown", growth.at(now.index, fps));
+            }
+            if let Some(record) = record {
+                let at = record.at(now.index, fps);
+                run.set("u_spin", at.spin).set("u_shot", at.shot).set("u_lean", at.lean);
+            }
+            if let Some(climax) = climax {
+                run.set("u_rise", climax.at(now.index, fps)).set("u_again", climax.again(now.index, fps)).set("u_next", climax.next_ball(now.index, fps));
+                run.set("u_soar", climax.soar(now.index, fps)).set("u_woken", climax.woken(now.index, fps));
+            }
+            if let Some(strokes) = &strokes {
+                run.set("u_strokes", &strokes[..]);
+            }
+        }
 
         gpu.blend(Blend::Add);
         gpu.sized_points(scene.particles > 0);
@@ -677,17 +709,39 @@ impl Renderer {
         for s in 0..samples {
             let off = ((s as f64 + 0.5) / samples as f64 - 0.5) * SHUTTER;
             let jitter = if samples > 1 { [halton(s + 1, 2) - 0.5, halton(s + 1, 3) - 0.5] } else { [0.; 2] };
-            run.set("u_time", now.time + off * now.step)
-                .set("u_flow", now.flow.0 + off * now.flow.1)
-                .set("u_jitter", jitter)
-                .set("u_weight", share / samples as f64);
-            if let Some(clock) = &clock {
-                let ago: [f32; CLOCKS] = clock.behind.map(|v| (v + off * clock.step) as f32);
-                run.set("u_clock", clock.now + off * clock.step).set("u_clock_ago", &ago[..]);
+            let weight = share / samples as f64;
+            let begin = |program: &Program| {
+                let run = gpu.start(program);
+                run.set("u_time", now.time + off * now.step)
+                    .set("u_flow", now.flow.0 + off * now.flow.1)
+                    .set("u_jitter", jitter)
+                    .set("u_weight", if scene.ribbons.is_some() { 1. } else { weight });
+                if let Some(clock) = &clock {
+                    let ago: [f32; CLOCKS] = clock.behind.map(|v| (v + off * clock.step) as f32);
+                    run.set("u_clock", clock.now + off * clock.step).set("u_clock_ago", &ago[..]);
+                }
+            };
+            if let Some(ribbons) = &scene.ribbons {
+                gpu.clear(&ribbons.sheet);
             }
+            begin(&scene.program);
             self.in_pieces(0, FULL, |r| gpu.triangles(r));
+            if let Some(ribbons) = &scene.ribbons {
+                begin(&ribbons.program);
+                gpu.blend(Blend::Glass);
+                gpu.triangles(0..RIBBON * ribbons.count);
+                gpu.blend(Blend::Add);
+                gpu.start(&scene.program);
+            }
             if scene.particles > 0 {
                 self.in_pieces(FULL, scene.particles, |r| gpu.points(r));
+            }
+            if let Some(ribbons) = &scene.ribbons {
+                gpu.aim(picture);
+                gpu.bind(0, ribbons.sheet.texture);
+                gpu.start(&self.add).set("u_weight", weight);
+                gpu.triangles(0..FULL);
+                gpu.bind(0, self.spectrum);
             }
         }
         gpu.sized_points(false);

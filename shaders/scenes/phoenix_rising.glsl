@@ -1,7 +1,7 @@
 /* meta
 {"title": "Phoenix Rising", "family": "nature", "roles": ["pick"], "energy": 3, "mood": [0.74, 0.40],
  "demo_palette": "ember", "affinity": ["phoenix", "volcano", "lava"],
- "disc": [0.0, 0.46, 0.20], "cover": "world", "climax": true, "rings": ["none"], "particles": 2000000,
+ "disc": [0.0, 0.46, 0.20], "cover": "world", "climax": true, "rings": ["none"], "particles": 2000000, "ribbons": 835,
  "clock": [0.45, 0.0, 1.35], "hit_soft": 0.3, "ring_soft": 0.6, "soft_rise": 0.0,
  "ring_fx": {"shade": 0.0, "rays": 0.0, "dust": 0.0, "shock": 0.0, "rim": 0.0, "pulse": 0.6},
  "post": {"bloom": 0.66, "threshold": 0.72, "vignette": 0.42, "ca": 0.18, "grain": 0.45, "punch": 0.35, "punch_impact": 0.60, "flash": 0.10}}
@@ -25,9 +25,10 @@
 //   the notes      run along the threads of fire round it, and its flames stand as high as their pitch is loud.
 //   the last half  second it draws together, as the music does.
 // and from the climax on with the bird:
-//   the kicks      beat its wings: a kick throws them down, and they are up again as the next one lands.
+//   the kicks      beat its wings: a kick throws them down, and they are up again as the next one lands. Each sends a wave of light
+//                  out behind the feathers, and they are glass: it shines through them, and goes on past their ends as beams.
 //   the notes      each flight feather is a pitch: a note runs out along its feather and leaves its end as flame.
-//   loudness       is how far the wings are open.
+//   loudness       is how far the wings and the beak are open, and how its crest stands.
 //   after the drop it climbs into the night, away from the land and through the clouds, a push for every beat of its wings,
 //                  after a star that burns larger the further it comes, and the land lights the clouds from under.
 //   a climax that  the owner marks after the first has it come down over the crater again. Where the music stops it folds itself
@@ -38,10 +39,14 @@
 //                  the song. Nothing covers it: cloud and smoke part before it, and the wings beat under it.
 //   the seed       says which side of the mountain is ours, how the rivers wind, what sky it is and what bird.
 //
-// The mountain, its rivers, the plain and the smoke are Volcano's, the bird is Phoenix's (volcano.glsl and phoenix.glsl say how
-// they are made); each of those stays as it is. New here: the ball, the way from the ball to the bird, and a view that moves
-// (aim): it creeps nearer while the ball grows, is thrown back by the burst, and comes home for the end.
-// One set of particles serves for both: what was fountain, threads and sparks before the climax is feathers after it.
+// The mountain, its rivers, the plain and the smoke are Volcano's, and the bird beats its wings as Phoenix's does (volcano.glsl and
+// phoenix.glsl say how they are made); each of those stays as it is. New here: the ball, the way from the ball to the bird, a view
+// that moves (aim), which creeps nearer while the ball grows, is thrown back by the burst and comes home for the end, and the bird
+// itself: a ribbon (docs/SCENES.md, 1d) for every feather. plume() says what there is, the ribbon() at the end what it looks like.
+// The first one, of particles alone, looked "more like a Phoenix Rooster" to the owner (2026-12-23). They wanted its wide wings and
+// the bird of the cover, which "looks meaner": so an eagle's head, its beak open in a cry, a low brow over a burning eye, claws, and
+// rows of feathers. And they liked "the translucence of the wings more than the solid look".
+// One set of particles serves for both: what was fountain, threads and sparks before the climax is sparks and ashes of the bird after it.
 
 uniform vec4 u_strokes[12];            // a beat for every kick, newest first: seconds since it began, how long it lasts, its weight (engine/src/wingbeat.rs)
 uniform float u_drop_age;              // seconds since the last drop began, a soft one too. 99 before the first
@@ -276,13 +281,13 @@ Wing pose(vec4 f, float a){                                 // a: seconds since 
     vec3 u = vec3(unfold(a), unfold(a - 0.08), unfold(a - 0.17));
     float shut = folding(since() - a);                      // and round itself again before it goes back into the fire: the hand first
     if(shut > 0.0) u *= 1.0 - vec3(ease((shut - 0.18) / 0.70), ease((shut - 0.09) / 0.68), ease(shut / 0.66));
-    float a1 = mix(-0.75, mix(0.72, 1.08, o) - 0.80 * f.x + soar, u.x);
-    float a2 = mix(-1.70, mix(0.02, 0.56, o) - 0.86 * f.y + soar, u.y);
-    float a3 = mix(-2.40, mix(-0.50, 0.44, o) - 0.90 * f.z + soar, u.z);
-    w.p0 = vec2(0.09, 0.10);
-    w.p1 = w.p0 + 0.29 * dirOf(a1);
-    w.p2 = w.p1 + 0.37 * dirOf(a2);
-    w.p3 = w.p2 + 0.29 * dirOf(a3);
+    float a1 = mix(-0.75, mix(0.12, 0.50, o) - 0.42 * f.x + soar, u.x);
+    float a2 = mix(-1.70, mix(0.10, 0.56, o) - 0.58 * f.y + soar, u.y);
+    float a3 = mix(-2.40, mix(-0.30, 0.30, o) - 0.86 * f.z + soar, u.z);
+    w.p0 = vec2(0.080, 0.110);
+    w.p1 = w.p0 + 0.28 * dirOf(a1);
+    w.p2 = w.p1 + 0.40 * dirOf(a2);
+    w.p3 = w.p2 + 0.26 * dirOf(a3);
     w.beat = f;
     w.arm = a2;
     w.hand = a3;
@@ -299,26 +304,68 @@ vec2 bone(Wing w, float s){
 }
 // Which way a feather points that grows at s, and how long it is without what it plays.
 float fanOf(Wing w, float s){
-    float o = wide(), a = mix(-1.80 + 0.35 * w.arm, w.hand - 0.05, pow(s, 1.55));
+    float o = wide(), a = mix(-1.46 + 0.35 * w.arm, w.hand - 0.05, pow(s, 1.55));
     return mix(a, w.hand - 0.30 - 0.9 * (1.0 - s), 0.45 * (1.0 - o) * smoothstep(0.0, 0.5, s));     // half shut when it is quiet
 }
 float lengthOf(Wing w, float s){
-    return mix(mix(0.36, 0.47, breed().w), 0.70, smoothstep(0.15, 0.90, s)) * (1.0 - 0.14 * smoothstep(0.90, 1.0, s)) * mix(0.66, 1.0, wide()) * (1.0 + 0.12 * opening()) * mix(0.45, 1.0, sat(w.open_));
+    return mix(mix(0.25, 0.31, breed().w), 0.70, smoothstep(0.0, 0.85, s)) * (1.0 - 0.14 * smoothstep(0.90, 1.0, s)) * mix(0.66, 1.0, wide()) * (1.0 + 0.12 * opening()) * mix(0.45, 1.0, sat(w.open_));
 }
+// ---------------------------------------------------------------------------------- what its feathers are
+const int QUILL = 0, COVERT_ = 1, SCALE = 2, WISP = 3, DOWN = 4, LOCK = 5, TOE = 6, FACE = 7, TRAIN = 8, BULK = 9, BEAM = 10;
+const float ROOM_ = 1.30;                       // a ribbon is wider than its feather, for the flames at its edges
+const float HEADS = 0.083;                       // the head's own measure: its skull is about 1 in radius
+const vec3 TRUNK[8] = vec3[8](vec3(0.042, 0.388, 0.080), vec3(0.016, 0.320, 0.088), vec3(-0.005, 0.247, 0.099), vec3(-0.004, 0.165, 0.118),      // the middle of it and half its width, from the head down
+                              vec3(0.0, 0.080, 0.128), vec3(0.0, 0.005, 0.112), vec3(0.0, -0.062, 0.079), vec3(0.0, -0.125, 0.044));
+vec3 trunk(float u){
+    float x = clamp(7.0 * u, 0.0, 6.9999);
+    int i = int(x);
+    float f = x - float(i);
+    vec3 b = TRUNK[i], c = TRUNK[i + 1], a = i > 0 ? TRUNK[i - 1] : 2.0 * b - c, d = i < 6 ? TRUNK[i + 2] : 2.0 * c - b;
+    return 0.5 * (2.0 * b + (c - a) * f + (2.0 * a - 5.0 * b + 4.0 * c - d) * f * f + (3.0 * (b - c) + d - a) * f * f * f);
+}
+// How wide a feather is at t of its length, as a share of its widest. lead: the side of it that cuts the air; taper: how late it narrows.
+float outline(int kind, float t, float lead, float taper){
+    if(kind == QUILL) return mix(0.42, 1.0, smoothstep(0.0, 0.30, t)) * pow(max(1.0 - pow(t, taper), 0.0), mix(0.95, 0.60, smoothstep(1.8, 4.5, taper))) * (lead > 0.0 ? 0.72 : 1.0);
+    if(kind == COVERT_) return mix(0.55, 1.0, smoothstep(0.0, 0.40, t)) * pow(max(1.0 - pow(t, 3.4), 0.0), 0.62);
+    if(kind == SCALE) return mix(0.60, 1.0, smoothstep(0.0, 0.40, t)) * pow(max(1.0 - pow(t, 3.6), 0.0), 0.55);
+    if(kind == DOWN) return mix(0.55, 1.0, smoothstep(0.0, 0.34, t)) * pow(max(1.0 - pow(t, 1.9), 0.0), 0.95);
+    if(kind == WISP) return mix(0.45, 1.0, smoothstep(0.0, 0.22, t)) * pow(max(1.0 - t, 0.0), 0.72);
+    if(kind == LOCK || kind == TRAIN) return mix(0.70, 1.0, smoothstep(0.0, 0.25, t)) * pow(max(1.0 - t, 0.0), 0.70);
+    if(kind == TOE) return t < 0.56 ? 0.92 + 0.13 * cos(26.0 * t) : 0.88 * pow(max((1.0 - t) / 0.44, 0.0), 0.72);
+    return 1.0;
+}
+const float BEGINS = 0.24;
+float reach(float t){ return mix(BEGINS, 4.6, t); }           // a beam, in lengths of its feather
+float pitchOf(float s){ return 0.05 + 0.87 * s; }           // what a feather plays that grows at s of the wing
+float note(float f, float age){                             // what is being played: attacks, over a little of the level
+    float now = specAt(f, age / 4.267), was = specAt(f, (age + 0.07) / 4.267);
+    return 0.35 * now * now * now + 1.4 * sat(now - was);
+}
+// How angry it is: a drop, the drums. Its crest and the feathers of its neck stand up, its claws open, and it cries out.
+float raised(){ return sat(0.30 * u_energy + 0.70 * opening() + 0.25 * beatAt(0.0)) * (1.0 - ease(folding(0.0) / 0.5)); }
+float cry(){ return mix(0.12, 1.0, smoothstep(0.10, 0.85, 0.45 * u_energy + 0.60 * opening() + 0.20 * beatAt(0.0))) * (1.0 - ease(folding(0.0) / 0.5)); }
+// The light behind its feathers, r from its heart. Each beat sends a wave of it out: through the feathers, and past their ends.
+float beating(float r){
+    float s = 0.0;
+    for(int i = 0; i < 4; i++){
+        float t = u_strokes[i].x + within(), x = r - 0.05 - 4.0 * t;
+        s += (0.30 + 0.70 * u_strokes[i].z) * (x > 0.0 ? bell(x / 0.10) : exp(x / 0.34)) * exp(-1.7 * t);
+    }
+    return min(s, 1.4) * (0.40 + 0.60 * u_big);
+}
+float behind(float r){ return (0.06 + 0.12 * u_energy + 0.08 * opening()) * exp(-r / 0.95) + beating(r); }
+
 // When a piece this far from the heart, 0 .. 1, is where it belongs: 0 still in the fire .. 1.
 float formed(float c, float a){ return ease((a - 0.02 - 0.34 * c) / 0.36); }
 
 #ifdef WF_VERTEX
 // ------------------------------------------------------------------------------------------------ what there is
 // After the climax:                             before it:
-const int FLIGHT = 48 * 8192;                    // flight feathers, 24 a wing            the fountain
-const int COVERT = FLIGHT + 176 * 2048;          // shorter ones over their roots         threads of fire round the ball,
+const int FLIGHT = 48 * 8192;                    // sparks of the flight feathers         the fountain
+const int COVERT = FLIGHT + 176 * 2048;          // the shorter ones over them            threads of fire round the ball,
 const int SILK   = COVERT + 768 * 512;           // flame that leaves the feathers' ends  512 points each
 const int SOFT   = SILK + 98304;                 // soft fire                             sparks that are drawn to the ball,
-const int BREAST = SOFT + 160 * 1024;            // its breast                            eight points each
-const int HEAD   = BREAST + 160 * 512;           // neck, head and beak
-const int CREST  = HEAD + 7 * 2048;
-const int TAIL   = CREST + 7 * 16384;
+const int TAIL   = SOFT + 374784;                // sparks of its tail, body and head
 const int EMBER  = TAIL + 98304;                 // embers from its wings
 const int STORM  = EMBER + 144384;               // the burst's sparks                    a handful of sparks for every kick
 const int BOMBS  = STORM + 90 * 900;             // pieces of the ball                    what a drop throws far
@@ -458,11 +505,6 @@ void speck(int id, inout vec2 p, inout float radius, inout vec3 light){
 }
 
 // ---------------------------------------------------------------------------------- the ball's
-float note(float f, float age){                      // what is being played: attacks, over a little of the level
-    float now = specAt(f, age / 4.267), was = specAt(f, (age + 0.07) / 4.267);
-    return 0.35 * now * now * now + 1.4 * sat(now - was);
-}
-
 // A thread of fire that runs round the ball, and here and there stands off it as an arch. In the ball's own radius.
 void thread(int id, inout vec2 p, inout float radius, inout vec3 light){
     int line = id / 512;
@@ -509,7 +551,7 @@ void called(int id, inout vec2 p, inout float radius, inout vec3 light){
     light = on * flame(0.15 + 0.55 * y, 0.6 * k.y) * smoothstep(0.0, 0.25, y) * (0.10 + 0.90 * y * y) * (0.07 + 0.52 * big) * (1.0 - 0.09 * float(id % 8));
 }
 
-// ---------------------------------------------------------------------------------- the bird's
+// ---------------------------------------------------------------------------------- the bird's air
 // Air that rises and rolls: how it pushes what stands at p at time t.
 vec2 air(vec2 p, float t){
     return churn(vec3(3.1 * p.x, 3.1 * p.y - 2.1 * t, 0.7 * t)).xy + 0.5 * churn(vec3(7.3 * p.x + 5.0, 7.3 * p.y - 4.6 * t, 1.3 * t + 9.0)).xy;
@@ -558,7 +600,6 @@ vec3 burn(float c, vec3 seed, float ago, inout vec2 at){
     return vec3(here, glow, cool);
 }
 
-float pitchOf(float s){ return 0.05 + 0.87 * s; }
 float nearBody(float s){ return mix(0.30, 1.0, smoothstep(0.0, 0.32, s)); }    // both wings, the breast and the tail meet here
 
 // A flight feather of the right wing: where on the bone it grows, which way, how long.
@@ -567,7 +608,7 @@ void quill(Wing w, float s, out vec2 root, out vec2 d, out float len, out float 
     float fan = pow(s, 1.55), o = wide();
     d = dirOf(fanOf(w, s));
     len = lengthOf(w, s) * (0.84 + 0.34 * specSoft(pitchOf(s), 0.02, 3.0));
-    curve = -0.10 - 0.16 * fan * (1.0 - o) + 0.75 * (w.beat.z - w.beat.w) * fan;
+    curve = -0.03 + 0.31 * fan * o - 0.10 * fan * (1.0 - o) + 0.75 * (w.beat.z - w.beat.w) * fan;
 }
 
 // A point of a feather: t along it, b across it (-1 .. 1).
@@ -588,60 +629,288 @@ void put(vec3 q, float size, vec3 l, out vec2 p, out float radius, out vec3 ligh
     light = l;
 }
 
-void flight(int id, out vec2 p, out float radius, out vec3 light){
-    int feather = id / 8192, j = id % 8192, side = feather & 1, i = feather / 2;
-    float s = (float(i) + 0.7) / 24.0, t, b, spine = 0.0, strand = 1.0;
-    vec3 h = hash33(vec3(id, 3, 7));
-    Wing w = pose(stroke(0.0), since());
-    vec2 root, d;
-    float len, curve;
-    quill(w, s, root, d, len, curve);
-    if(j < 512){ t = (float(j) + h.x) / 512.0; b = 0.0; spine = 1.0; }
-    else {
-        int k = (j - 512) / 60, m = (j - 512) % 60;
-        vec2 own = hash22(vec2(k, feather));
-        t = 0.02 + 0.97 * (float(k / 2) + 0.5 + 1.6 * (own.x - 0.5)) / 64.0;
-        b = (float(m) + h.x) / 60.0 * ((k & 1) == 0 ? 1.0 : -1.0);
-        strand = 0.35 + 1.3 * own.y * own.y;
-    }
-    t = sat(t);
-    vec2 q = vane(root, d, len, curve, 0.044 + 0.012 * (1.0 - s), t, b);
-    float c = 0.10 + 0.52 * s + 0.38 * t;
-    float loose = sq(t) * (0.35 + 0.65 * abs(b));                                    // the ends are flame already
-    q += (0.016 + 0.040 * loose) * loose * air(q + 0.3 * vec2(side), u_time) * (0.6 + 0.8 * u_energy);
-    vec3 fire = burn(c, h, 0.0, q);
-    float f = pitchOf(s), n = note(f, 0.42 * t);
-    float crowd = mix(1.0, 0.25 + 0.75 * smoothstep(0.0, 0.45, t), smoothstep(0.55, 0.95, s));       // the hand's feathers share a root
-    float heat = 0.58 - 0.38 * t - 0.14 * abs(b) + 0.30 * n + 0.08 * spine + 0.22 * fire.y - 0.45 * fire.z;
-    float gain = mix(0.040, 0.030, t) * strand * (1.0 - 0.55 * abs(b)) + 0.30 * n * (0.35 + 0.65 * (1.0 - abs(b))) + 0.035 * fire.y;
-    gain *= (0.55 + 0.45 * u_energy + 0.45 * opening()) * mix(1.0, 1.5, spine) * crowd * nearBody(s);
-    put(wings(side, q, -0.10 - 0.16 * t + 0.10 * s + 0.20 * s * w.beat.z), 0.0013, flame(heat, 0.75 * s) * gain * fire.x, p, radius, light);
+// The head nods with the beat and looks round; in a drop it is thrown back. As the bird folds itself up it bows, and draws it in.
+// k: how much of that a place goes with, 0 the breast .. 1 the head.
+vec2 nod(vec2 q, vec4 f, float k){
+    float bow = ease(folding(0.0) / 0.62);
+    float a = 0.05 * sin(0.5 * u_clock) + 0.10 * f.y - 0.05 + 0.12 * opening() - 1.05 * bow;
+    vec2 c = vec2(0.0, 0.16);
+    q = (c + rot(-a * k) * (q - c)) * (1.0 - 0.58 * sq(bow));
+    return vec2(q.x * facing(), q.y);
 }
 
-void covert(int id, out vec2 p, out float radius, out vec3 light){
-    int feather = id / 2048, j = id % 2048, side = feather & 1, i = feather / 2;       // 88 a wing: 24, 28, 36
-    float row = i < 24 ? 0.0 : i < 52 ? 1.0 : 2.0, many = i < 24 ? 24.0 : i < 52 ? 28.0 : 36.0;
-    float s = (float(i < 24 ? i : i < 52 ? i - 24 : i - 52) + 0.5) / many, t, b, spine = 0.0;
-    vec3 h = hash33(vec3(id, 4, 7));
-    Wing w = pose(stroke(0.0), since());
-    vec2 root, d;
-    float len, curve;
-    quill(w, s, root, d, len, curve);
-    len *= row == 0.0 ? 0.46 : row == 1.0 ? 0.25 : 0.12;
-    if(j < 128){ t = (float(j) + h.x) / 128.0; b = 0.0; spine = 1.0; }
-    else {
-        int k = (j - 128) / 48, m = (j - 128) % 48;
-        t = 0.05 + 0.95 * (float(k / 2) + 0.5) / 20.0;
-        b = (float(m) + h.x) / 48.0 * ((k & 1) == 0 ? 1.0 : -1.0);
+// ---------------------------------------------------------------------------------- the bird's feathers
+// Each is a ribbon, and the sparks the bird is made of lie on the same ones. From the hindmost to the foremost:
+const int R_BEAM   = 48;                         // the light that goes through the flight feathers, behind all of them
+const int R_TAIL   = R_BEAM + 60;                // locks of fire
+const int R_FLIGHT = R_TAIL + 48;                // flight feathers, 24 a wing, the outermost first
+const int R_GREAT  = R_FLIGHT + 48;              // the rows over their roots, each over the one before
+const int R_MEDIAN = R_GREAT + 52;
+const int R_LESSER = R_MEDIAN + 168;             // three of them
+const int R_FUR    = R_LESSER + 104;             // the mane along the wing's leading edge, and flames that stand up from it
+const int R_FOOT   = R_FUR + 10;                 // two feet: a shank and four toes each
+const int R_THIGH  = R_FOOT + 20;
+const int R_BULK   = R_THIGH + 1;                // the body under its feathers
+const int R_BODY   = R_BULK + 190;               // belly, breast and neck, from below
+const int R_CREST  = R_BODY + 16;                // flames that stream from the back of its head
+const int R_SKULL  = R_CREST + 60;
+const int R_FACE   = R_SKULL + 1;                // beak, eye and brow
+const int R_TUFT   = R_FACE + 9;                 // and what lies over its edges
+
+struct Plume {
+    vec2 root, d;                                // where it grows, and which way
+    float len, wide, bend;                       // how long it is, half its width, how it bends
+    int kind;
+    float warm, pitch;                           // its own warmth, and the pitch it plays, or -1
+    float under, taper;                          // how far along it the row above it ends, and how late it narrows
+    int turns;                                   // what it goes with: 1 the right wing, -1 the left one, 0 the neck, 2 the head, 3 only the bird
+    vec2 z, c;                                   // how far before the bird's middle its root and its end are, and how far from the heart they belong
+    vec4 way;                                    // how the line of a flame or a toe turns
+};
+
+// The head's own measure: it looks along x, and up as it cries out.
+float lift(){ return 0.04 + 0.38 * cry(); }
+vec2 skull(vec2 h){ return vec2(0.048, 0.418) + HEADS * (rot(-lift()) * h); }
+
+// The tail is a train of fire that swings from side to side and pours into the crater, or hangs in the air when that is far away.
+// u: how far down it, i: from its left side to its right, -1 .. 1. Some locks of it are loose: they hang past the crater.
+float deep(){ return clamp((u_disc.y - craterY()) / placed(), 0.46, 0.84); }
+vec2 train(float u, float i, float own){
+    float held = 1.0 - smoothstep(0.02, 0.30, u_soar.x), loose = own > 0.70 ? 1.0 : 0.0, T = 1.1 * u_clock, D = deep() - 0.090, pour = held * (1.0 - loose);
+    float swing = facing() * 0.100 * (sin(3.9 * u - T + 0.6) - sin(0.6 - T) * (1.0 - min(u, 1.0))) * smoothstep(0.0, 0.62, u) * (1.0 - 0.96 * smoothstep(0.55, 1.0, u) * pour);
+    float W = 0.030 + 0.125 * smoothstep(0.0, 0.36, u) * mix(1.0, 0.12, smoothstep(0.45, 1.0, u) * pour) * (0.80 + 0.20 * wide() + 0.15 * opening()) + 0.10 * loose * smoothstep(0.1, 1.0, u);
+    float x = swing + i * W + 0.024 * sin(8.0 * u + 7.0 * own - 1.7 * T) * smoothstep(0.05, 0.5, u) * (1.0 - 0.7 * pour * smoothstep(0.7, 1.0, u));
+    return vec2(x, -0.105 - D * u + 0.030 * i * i * smoothstep(0.0, 0.5, u));
+}
+
+Plume plume(int id){
+    Plume f;
+    f.root = vec2(9.0); f.d = vec2(1.0, 0.0); f.len = 0.0; f.wide = 0.0; f.bend = 0.0; f.kind = DOWN; f.warm = 0.3; f.pitch = -1.0; f.under = 0.3; f.taper = 3.0; f.turns = 3;
+    f.z = vec2(0.0); f.c = vec2(0.1, 0.2); f.way = vec4(0.0);
+    bool beam = id < R_BEAM;
+    if(beam) id += R_TAIL;                                  // its feather
+    vec3 h = hash33(vec3(id - R_BEAM, 71, 7)), g = hash33(vec3(id - R_BEAM, 71, 8));
+    vec4 beat = stroke(0.0);
+    float rage = raised();
+    if(id < R_TAIL){                                        // hindmost the deep red ones, that reach to the sides, foremost golden ones
+        int k = id - R_BEAM;
+        float front = float(k) / float(R_TAIL - R_BEAM - 1), i = 2.0 * fract(0.618034 * float(k) + 0.21) - 1.0;
+        f.kind = TRAIN;
+        bool loose = h.x > 0.70;
+        f.way = vec4(i * mix(1.0, 0.72, front), loose ? mix(1.48, 0.95, h.z) : mix(1.36, 0.92, abs(i)) * mix(0.84, 1.03, h.y), h.x, sign(i) * (loose ? 0.05 + 0.10 * g.x : 0.10 * g.x * g.x * abs(i)));       // its place, how far down it reaches, its own number, how it turns out at its end
+        f.len = deep() * f.way.y;
+        f.wide = mix(0.030, 0.014, front) * (0.70 + 0.6 * h.z) * (loose ? 0.72 : 1.0);
+        f.warm = mix(0.30, 0.55, front) + 0.30 * (g.y - 0.5);
+        f.pitch = 0.04 + 0.16 * abs(i);
+        f.under = loose || u_soar.x > 0.16 ? -f.way.y : f.way.y;       // more than 0: it goes into the crater, and how far down it
+        f.z = vec2(-0.05, -0.16 + 0.10 * front);
+        f.c = vec2(0.16, 0.22 + 0.80 * f.way.y);
+    } else if(id < R_FUR){                                   // the wings
+        int k = id - R_TAIL, side = k & 1;
+        k /= 2;
+        f.turns = side == 0 ? 1 : -1;
+        Wing w = pose(beat, since());
+        int row = id < R_FLIGHT ? 0 : id < R_GREAT ? 1 : id < R_MEDIAN ? 2 : id < R_LESSER ? 3 : 4;
+        float s, len, curve, up = 0.0;                       // up: how far before the bone it grows
+        vec2 root, d;
+        if(row == 0) s = (float(23 - k) + 0.7) / 24.0;
+        else if(row == 1) s = (float(23 - (k - 24)) + 0.25) / 24.0;
+        else if(row == 2) s = (float(25 - (k - 48)) + 0.5) / 26.0;
+        else if(row == 3){ row += (k - 74) / 28; s = (float(27 - (k - 74) % 28) + 0.5 + 0.4 * (h.x - 0.5)) / 28.0; }
+        else { row = 6; s = (float(51 - (k - 158)) + 0.5 + 0.7 * (h.x - 0.5)) / 52.0; }
+        quill(w, s, root, d, len, curve);
+        vec2 along = normalize(bone(w, s + 0.02) - bone(w, s - 0.02)), out_ = vec2(-along.y, along.x);
+        float slim = mix(1.0, 0.45, smoothstep(0.55, 1.0, s)), thick = 0.036 * slim * smoothstep(-0.05, 0.12, s);
+        f.pitch = pitchOf(s);
+        f.bend = curve;
+        if(row == 0){
+            float far = smoothstep(0.38, 0.74, s);
+            f.kind = QUILL; f.len = len * (0.94 + 0.12 * h.x); f.wide = mix(0.0400, 0.0300, far); f.under = 0.40; f.taper = mix(5.0, 1.9, far);
+            d = rot(0.10 * (h.y - 0.5)) * d;
+            f.warm = 0.27 + 0.10 * (h.z - 0.5);
+            if(beam){ f.kind = BEAM; f.warm = fract(0.618034 * float(k)); }
+        } else if(row == 1){
+            f.kind = COVERT_; f.len = len * mix(0.49, 0.42, s) * (0.92 + 0.16 * h.x); f.wide = mix(0.033, 0.025, s); up = 0.25; f.under = 0.55; f.warm = 0.23 + 0.10 * (h.y - 0.5);
+        } else if(row == 2){
+            f.kind = COVERT_; f.len = len * 0.285 * (0.92 + 0.16 * h.x); f.wide = 0.026 * mix(1.0, 0.6, smoothstep(0.55, 1.0, s)); up = 0.45; f.under = 0.62; f.warm = 0.15 + 0.08 * (h.y - 0.5);
+        } else if(row < 6){
+            float r = float(row - 3);
+            f.kind = SCALE; f.len = mix(0.42, 0.66, smoothstep(0.15, 0.9, s)) * (0.200 - 0.050 * r) * mix(1.0, 0.6, smoothstep(0.55, 1.0, s)) * (0.88 + 0.24 * h.y); f.wide = (0.0195 - 0.0030 * r) * slim;
+            up = 0.60 + 0.16 * r; f.under = 0.62; f.warm = 0.15 + 0.13 * r + 0.10 * (h.y - 0.5);
+        } else {                                             // the mane: most of it lies along the wing, a few flames stand up from it
+            int n = k - 158;
+            bool lick = n % 7 == 3;
+            f.kind = WISP; f.under = 0.0;
+            float reach = lick ? 0.10 + 0.10 * h.z : 0.115 + 0.075 * h.z;
+            up = lick ? 1.05 : 0.45 + 0.75 * h.y;
+            vec2 from = root + up * thick * out_, to = bone(w, min(s + reach, 1.10)) + (lick ? 0.045 + 0.050 * g.x + 0.030 * rage : (0.35 + 0.85 * g.x) * thick) * out_;
+            d = normalize(mix(along, out_, lick ? 0.10 : 0.06 * (g.y - 0.3)));
+            vec2 e = to - from;
+            f.len = max(dot(e, d), 0.03);
+            f.bend = clamp(dot(e, vec2(-d.y, d.x)) / f.len, -0.6, 0.6);
+            f.wide = (lick ? 0.0085 : 0.0110) * mix(1.0, 0.62, smoothstep(0.3, 1.0, s)) * (0.8 + 0.4 * g.z);
+            f.warm = (lick ? 0.68 : 0.74 - 0.10 * s) + 0.18 * (h.z - 0.5);
+            if(!lick && g.y > 0.72) f.warm -= 0.22;
+        }
+        f.root = root + up * thick * out_;
+        f.d = d;
+        f.z = vec2(0.10 * s + 0.20 * s * beat.z - 0.05, 0.10 * s + 0.20 * s * beat.z - 0.05 - 0.16 * f.len) + 0.012 * float(row);
+        f.c = 0.10 + 0.52 * s + 0.38 * vec2(0.0, f.len / max(len, 1e-3));
+        if(beam) f.c.x = f.c.y;
+    } else if(id < R_FOOT){                                  // held out, as a hawk's are that strikes
+        int k = id - R_FUR, part = k % 5;
+        float side = k < 5 ? -1.0 : 1.0, open_ = 0.85 + 0.30 * rage - 0.25 * beat.y;
+        vec2 hip = vec2(0.046 * side, -0.090), ankle = vec2(0.096 * side + 0.012 * sin(0.7 * u_clock + side), -0.218 + 0.020 * beat.w);
+        f.kind = TOE;
+        if(part == 0){
+            f.root = hip; f.d = normalize(ankle - hip); f.len = length(ankle - hip) * 1.04; f.wide = 0.0150; f.warm = -1.0;       // the shank
+        } else {
+            float x = (float(part) - 2.5) / 1.5;             // -1, -0.33, 0.33, 1
+            f.root = ankle + vec2(0.007 * x, 0.004); f.d = dirOf(-0.5 * PI + 0.16 * side + 1.25 * open_ * x);
+            f.len = 0.128 * (1.0 - 0.10 * abs(x)); f.wide = 0.0142; f.warm = 0.0;
+            f.way = vec4(-1.75 * x - 0.10 * side, 0.0, 0.0, 0.0);
+        }
+        f.z = vec2(0.09, 0.13); f.c = vec2(0.24, 0.34);
+    } else if(id < R_THIGH){
+        int k = id - R_FOOT, i = k / 2;
+        float side = (k & 1) == 0 ? -1.0 : 1.0, x = 2.0 * h.x - 1.0, y = float(i) / 9.0;
+        f.root = vec2(side * 0.052 + 0.030 * x, mix(-0.130, -0.045, y));
+        f.d = dirOf(-0.5 * PI + 0.24 * side + 0.30 * x);
+        f.len = 0.100 + 0.04 * h.y; f.wide = 0.0165; f.warm = mix(0.26, 0.40, y) + 0.16 * (h.z - 0.5);
+        f.z = vec2(0.06, 0.08); f.c = vec2(0.20, 0.30);
+    } else if(id < R_BULK){
+        f.kind = BULK; f.turns = 0; f.len = 0.66; f.wide = 0.11; f.root = vec2(0.0); f.z = vec2(0.02); f.c = vec2(0.12, 0.10);
+    } else if(id < R_BODY){
+        int k = id - R_BULK, row = k / 10, i = k % 10;
+        float u = 0.965 - 0.955 * (float(row) + 0.5 + 0.3 * (g.x - 0.5)) / 19.0;
+        vec3 T = trunk(u);
+        float many = min(floor(T.z / 0.0135) + float(row & 1), 10.0);
+        if(float(i) >= many) return f;
+        float at = (i & 1) == 0 ? float(i / 2) : many - 1.0 - float(i / 2), v = (2.0 * at + 1.0 + 0.7 * (h.x - 0.5)) / many - 1.0;      // from both sides to the middle, which lies on top
+        float neck = smoothstep(0.52, 0.18, u), nape = neck * smoothstep(0.15, -0.9, v), throat_ = neck * smoothstep(-0.2, 0.55, v), front = neck * smoothstep(0.72, 0.95, v);
+        f.root = T.xy + vec2(T.z * sin(1.36 * v), 0.010 * (1.0 - v * v));
+        f.d = dirOf(-0.5 * PI + v * (0.42 + 0.20 * neck) - nape * (0.35 + 0.75 * rage) + 0.16 * (g.z - 0.5) + 0.06 * sin(0.9 * u_clock + 9.0 * h.y));
+        f.len = mix(0.128, 0.092, neck) * (0.72 + 0.60 * h.y) * (1.0 + 0.55 * nape * (0.4 + rage)) * mix(1.0, 0.8, throat_);
+        f.wide = mix(0.0185, 0.0120, neck) * (0.80 + 0.45 * h.z);
+        f.bend = -0.25 * v;
+        float chest = smoothstep(0.80, 0.42, u) * (1.0 - 0.55 * sq(v));
+        f.warm = mix(0.24, 0.64, chest) + 0.30 * (g.y - 0.5) * smoothstep(0.95, 0.5, u) + 0.06 * nape - 0.46 * throat_ + 0.52 * front;
+        f.warm = clamp(f.warm, 0.18, 0.88);
+        f.under = 0.42;
+        f.turns = 0;
+        float round_ = sqrt(max(1.0 - v * v, 0.0));
+        f.z = vec2(0.02 + 0.07 * round_, 0.05 + 0.07 * round_);
+        f.c = vec2(0.02 + 0.40 * length(f.root - vec2(0.0, 0.03)));
+        f.c.y += 0.40 * f.len;
+    } else if(id < R_CREST){                                 // swept back, and curled up at their ends
+        int k = id - R_BODY;
+        float x = fract(0.618034 * float(k) + 0.1), T = u_time * 0.6 + 0.9 * u_clock;
+        f.kind = LOCK; f.turns = 2;
+        f.root = skull(mix(vec2(-0.05, 0.74), vec2(-0.92, -0.35), x));
+        f.d = dirOf(lift() + mix(2.92, 3.74, x) + 0.16 * (h.x - 0.5) - 0.10 * rage + 0.05 * sin(1.7 * T + 6.0 * h.y));
+        f.len = HEADS * mix(3.0, 1.8, x) * (0.65 + 0.75 * h.y) * (0.92 + 0.35 * rage);
+        f.wide = 0.0115 * (0.7 + 0.6 * h.z);
+        f.warm = 0.74 + 0.18 * (g.x - 0.5);
+        f.way = vec4(-0.08 - 0.26 * h.z, 0.12 + 0.16 * x, 1.9 * h.x - 2.6 * T, -0.35 * g.y);
+        f.pitch = 0.62 + 0.30 * x;
+        f.z = vec2(0.04, 0.0); f.c = vec2(0.34, 0.50);
+    } else if(id < R_SKULL){
+        int k = id - R_CREST, row = k / 10, i = k % 10;       // from the back of its head to the beak
+        if(i >= 10 - row) return f;
+        float r = mix(1.74, 0.42, (float(row) + 0.35 * h.x) / 5.2), x = (float(i) + 0.5 + 0.6 * (h.y - 0.5)) / float(10 - row), th = mix(1.86, 4.42, x);
+        vec2 at = vec2(0.74, 0.14) + r * vec2(cos(th), 0.90 * sin(th));
+        at.y = min(at.y, 0.80 - 0.10 * sq(at.x + 0.1));
+        f.turns = 2;
+        f.root = skull(at);
+        f.d = dirOf(lift() + mix(PI - 0.06, 4.05, smoothstep(0.18, 0.95, x)) + 0.24 * (h.z - 0.5));
+        f.len = HEADS * mix(1.15, 0.66, float(row) / 5.0) * (0.80 + 0.5 * g.x);
+        f.wide = HEADS * 0.150 * (0.80 + 0.45 * g.y);
+        f.bend = mix(-0.18, 0.10, x);
+        f.warm = mix(0.84, 0.36, smoothstep(0.35, 0.95, x)) + 0.22 * (g.z - 0.5);
+        f.under = 0.35;
+        f.z = vec2(0.055); f.c = vec2(0.30, 0.33);
+    } else if(id < R_FACE){
+        f.kind = FACE; f.turns = 2; f.len = 1.0; f.wide = 1.0; f.z = vec2(0.075); f.c = vec2(0.30, 0.37);
+    } else {
+        int k = id - R_FACE;
+        bool brow = k < 5;
+        f.turns = 2;
+        vec2 at = brow ? mix(vec2(-0.12, 0.74), vec2(-0.62, 0.80), float(4 - k) / 4.0) : mix(vec2(0.62, -0.62), vec2(0.20, -0.66), float(k - 5) / 3.0);
+        f.root = skull(at);
+        f.d = dirOf(lift() + (brow ? 2.98 + 0.12 * (h.x - 0.5) : 4.10 + 0.35 * (h.x - 0.5)));
+        f.len = HEADS * (brow ? 0.85 : 0.60) * (0.85 + 0.4 * h.y);
+        f.wide = HEADS * 0.12;
+        f.bend = brow ? -0.22 : 0.20;
+        f.warm = brow ? 0.84 : 0.34;
+        f.z = vec2(0.08); f.c = vec2(0.31, 0.34);
     }
-    vec2 q = vane(root, d, len, curve, row == 0.0 ? 0.040 : row == 1.0 ? 0.030 : 0.019, t, b);
-    q += 0.010 * sq(t) * air(q, u_time);
-    vec3 fire = burn(0.05 + 0.50 * s + 0.12 * t, h, 0.0, q);
-    float n = note(pitchOf(s), 0.12 * t);
-    float heat = 0.64 - 0.26 * t - 0.18 * abs(b) + 0.25 * n + 0.22 * fire.y - 0.45 * fire.z;
-    float gain = 0.030 * (1.0 - 0.5 * abs(b)) * (0.4 + 0.9 * t) + 0.12 * n + 0.04 * fire.y;
-    gain *= (0.55 + 0.45 * u_energy + 0.45 * opening()) * mix(1.0, 0.45, smoothstep(0.55, 0.95, s)) * mix(0.55, 1.0, smoothstep(0.0, 0.3, s));
-    put(wings(side, q, -0.05 * t + 0.10 * s + 0.20 * s * w.beat.z), 0.0013, flame(heat, 0.6 * s) * gain * fire.x, p, radius, light);
+    return f;
+}
+
+// The line of a feather, and which way it runs there.
+vec2 spine(Plume f, float t, out vec2 d){
+    if(f.kind == BULK){
+        d = normalize(trunk(min(t + 0.02, 1.0)).xy - trunk(max(t - 0.02, 0.0)).xy);
+        return trunk(t).xy;
+    }
+    if(f.kind == BEAM){                                      // on from its end, straight
+        vec2 n = vec2(-f.d.y, f.d.x);
+        d = normalize(f.d + 2.0 * f.bend * n);
+        return f.root + f.len * (f.d + f.bend * n + (reach(t) - 1.0) * d);
+    }
+    if(f.kind == TRAIN){
+        vec2 q[2];
+        for(int k = 0; k < 2; k++){
+            float x = t + 0.02 * float(k), out_ = max(x - 0.55, 0.0) / 0.45;
+            q[k] = train(x * f.way.y, f.way.x, f.way.z) + vec2(f.way.w, 0.45 * abs(f.way.w)) * out_ * out_;
+        }
+        d = normalize(q[1] - q[0]);
+        return q[0];
+    }
+    if(f.kind != LOCK && f.kind != TOE){
+        vec2 n = vec2(-f.d.y, f.d.x);
+        d = normalize(f.d + 2.0 * f.bend * t * n);
+        return f.root + f.len * (t * f.d + f.bend * t * t * n);
+    }
+    vec2 q = f.root;
+    d = f.d;
+    for(int k = 0; k < 8; k++){
+        float m = (float(k) + 0.5) / 8.0 * t;
+        d = rot(-(f.way.x * (f.kind == TOE ? smoothstep(0.10, 1.0, m) : m) + f.way.y * (sin(5.2 * m + f.way.z) - sin(f.way.z)) * smoothstep(0.0, 0.5, m) + f.way.w * m * m * m)) * f.d;
+        q += f.len * t / 8.0 * d;
+    }
+    return q;
+}
+float widthOf(Plume f, float t){ return f.kind == BULK ? trunk(t).z : f.kind == BEAM ? 0.034 * reach(t) : f.wide; }
+// It goes with what it is on.
+vec2 carried(Plume f, vec2 q){
+    if(f.turns == 1) return q;
+    if(f.turns == -1) return vec2(-q.x, q.y);
+    if(f.turns == 3) return q;
+    return nod(q, stroke(0.0), f.turns == 2 ? 1.0 : smoothstep(0.14, 0.42, q.y));
+}
+// The sparks that it is made of. They fly together into its feathers as it is born, and are its ashes when it burns down. While it
+// flies they only show where a note runs along a feather.
+void kindle(int ribbon_, float t, int id, out vec2 p, out float radius, out vec3 light){
+    p = vec2(9.0); radius = 0.0; light = vec3(0.0);
+    float age = since(), half_ = smoothstep(1.4, 2.2, age) * (1.0 - smoothstep(0.0, 0.02, burnt()));       // for the notes half of them will do
+    if((id & 1) == 1 && half_ >= 1.0) return;
+    Plume f = plume(ribbon_);
+    vec3 h = hash33(vec3(id, 3, 7));
+    float c = mix(f.c.x, f.c.y, t), young = exp(-2.4 * max(age - 0.45, 0.0)), front = mix(1.24, 0.03, burnt()), dying = smoothstep(-0.16, 0.0, c - front);
+    float n = f.pitch < 0.0 ? 0.0 : note(f.pitch, 0.42 * t) * (f.kind == TRAIN ? smoothstep(0.1, 0.6, t) : nearBody((f.pitch - 0.05) / 0.87) * (f.kind == QUILL ? smoothstep(0.90, 0.66, t) : 0.5));
+    float shows = max(max(young, dying), 0.9 * n);
+    if(f.len <= 0.0 || f.kind == FACE || shows < 0.02) return;
+    vec2 d;
+    vec2 q = spine(f, t, d), across = vec2(-d.y, d.x);
+    float b = h.y < 0.62 ? (h.y < 0.31 ? -1.0 : 1.0) * (0.97 - 0.10 * h.z * h.z) : 2.0 * h.z - 1.0;       // most of them along its edges
+    q = carried(f, q + across * b * outline(f.kind, t, b, f.taper) * widthOf(f, t));
+    vec3 fire = burn(c, h, 0.0, q);
+    float heat = 0.32 + 0.35 * f.warm + 0.20 * n + 0.25 * fire.y - 0.45 * fire.z;
+    float gain = (0.020 + 0.035 * h.x * h.x) * max(young, dying) + 0.05 * n * (0.3 + h.x) + 0.035 * fire.y;
+    gain *= (id & 1) == 1 ? 1.0 - half_ : 1.0 + half_;
+    if(f.kind == TRAIN) gain *= 0.15 + 0.85 * smoothstep(0.0, 0.5, t);
+    put(vec3(q, mix(f.z.x, f.z.y, t) + 0.01), 0.0012, flame(heat, 0.7) * gain * fire.x, p, radius, light);
 }
 
 // Where flame that left a feather `born` seconds ago is after `ago` in the air: it left it where the wing stood then.
@@ -658,19 +927,21 @@ vec2 blown(float s, float t, float b, float born, float ago, float own){
 }
 
 void silk(int id, out vec2 p, out float radius, out vec3 light){
+    p = vec2(9.0); radius = 0.0; light = vec3(0.0);
+    if((id & 3) != 0) return;
     int line = id / 512, side = line & 1;
     vec3 h = hash33(vec3(line, 5, 7)), g = hash33(vec3(id, 5, 8));
     float s = (float(line / 2) + 0.5) / 384.0, life = (0.40 + 0.55 * h.z) * mix(0.55, 1.0, wide()) * (1.0 + 0.45 * opening());
     float x = (float(id % 512) + g.x) / 512.0, ago = x * life;
     float t = 0.62 + 0.40 * h.x, b = 1.6 * (h.y - 0.5);
     vec2 q = blown(s, t, b, ago, ago, h.x), next = blown(s, t, b, ago + life / 512.0, ago + life / 512.0, h.x);
-    float apart = length(next - q), thin = min(0.0011 / max(apart, 1e-5), 1.0);        // where the wing was fast its trail is stretched
+    float apart = length(next - q), thin = min(0.0014 / max(apart, 1e-5), 1.0);        // where the wing was fast its trail is stretched
     vec3 fire = burn(0.30 + 0.62 * s, h, ago, q);
     float n = note(pitchOf(s), 0.40 + ago);
     float lick = smoothstep(0.30, 0.75, 0.5 + 0.5 * churn(vec3(11.0 * s, 5.0 * ago - 6.0 * u_time, h.y * 40.0)).x);
     float heat = 0.46 - 0.46 * x + 0.20 * n + 0.2 * fire.y;
-    float gain = (0.026 + 0.17 * n) * thin * lick * sq(1.0 - x) * (0.45 + 0.55 * u_energy + 0.6 * opening()) * mix(0.15, 1.0, smoothstep(0.04, 0.26, s));      // hardly any before its breast
-    put(wings(side, q, -0.22 + 0.10 * s), 0.0013 + 0.0014 * x, flame(heat, 0.8 * s) * gain * fire.x, p, radius, light);
+    float gain = (0.011 + 0.045 * n) * thin * lick * smoothstep(0.0, 0.10, x) * sq(1.0 - x) * (0.45 + 0.55 * u_energy + 0.6 * opening()) * mix(0.15, 1.0, smoothstep(0.04, 0.26, s));      // hardly any before its breast
+    put(wings(side, q, -0.22 + 0.10 * s), 0.0042 + 0.0110 * x, flame(heat, 0.8 * s) * gain * fire.x, p, radius, light);
 }
 
 void soft(int id, out vec2 p, out float radius, out vec3 light){
@@ -684,154 +955,6 @@ void soft(int id, out vec2 p, out float radius, out vec3 light){
     float heat = 0.60 - 0.60 * x + 0.3 * n + 0.3 * fire.y;
     float gain = (0.006 + 0.030 * n) * nearBody(s) * smoothstep(0.0, 0.12, x) * sq(1.0 - x) * (0.4 + 0.6 * u_energy + 0.7 * opening());
     put(wings(id & 1, q, -0.2 + 0.25 * (g.z - 0.5)), 0.0050 + 0.012 * x, flame(heat, 0.7 * s) * gain * fire.x, p, radius, light);
-}
-
-vec2 nod(vec2 q, vec4 f);
-
-// Its breast: feathers like scales, row over row, from the middle of its neck to the tail. Each row hides the roots of the next.
-// Its fire is inside: gold at the heart, and the edges of the feathers take its light.
-const float GIRTH[9] = float[9](0.050, 0.074, 0.101, 0.126, 0.144, 0.150, 0.138, 0.106, 0.052);      // half as wide as it is
-float girth(float u){
-    float x = clamp(8.0 * u, 0.0, 7.9999);
-    int i = int(x);
-    return mix(GIRTH[i], GIRTH[i + 1], x - float(i));
-}
-void breast(int id, out vec2 p, out float radius, out vec3 light){
-    const float ROWS = 16.0;
-    int feather = id / 1024, j = id % 1024, row = feather / 10, i = feather % 10;
-    vec3 h = hash33(vec3(id, 8, 7)), g = hash33(vec3(feather, 8, 9));
-    float u = (float(row) + 0.15 + 0.25 * (g.x - 0.5)) / ROWS, many = floor(girth((float(row) + 0.15) / ROWS) / 0.0160) + float(row & 1);
-    if(float(i) >= many){ p = vec2(9.0); radius = 0.0; light = vec3(0.0); return; }
-    float v = (2.0 * float(i) + 1.0) / many - 1.0, t, b, spine = 0.0;
-    float swell = 1.0 + 0.035 * u_bass + 0.02 * u_kick * u_big;
-    vec2 root = vec2(girth(u) * sin(1.35 * v) - 0.013 * smoothstep(0.30, 0.0, u), 0.305 - 0.54 * u);          // round: those at its sides are seen aslant
-    vec2 d = normalize(vec2(0.80 * v * (1.0 - 0.6 * u) * smoothstep(0.0, 0.35, u) + 0.28 * v + 0.10 * sin(1.1 * u_clock + 9.0 * g.y), -1.0));
-    float len = mix(0.052, 0.092, smoothstep(0.0, 0.7, u)) * (0.85 + 0.30 * g.z);
-    if(j < 96){ t = (float(j) + h.x) / 96.0; b = 0.0; spine = 1.0; }
-    else {
-        int k = (j - 96) / 32, m = (j - 96) % 32;
-        t = 0.06 + 0.94 * (float(k / 2) + 0.5) / 14.5;
-        b = (float(m) + h.x) / 32.0 * ((k & 1) == 0 ? 1.0 : -1.0);
-    }
-    vec2 q = vane(root, d, len, -0.30 * v, (0.021 + 0.004 * g.y) * mix(0.72, 1.0, smoothstep(0.0, 0.35, u)) * (1.0 - 0.30 * v * v), sat(t), b);
-    q = vec2(0.0, -0.02) + (q - vec2(0.0, -0.02)) * swell + 0.012 * sq(t) * air(2.2 * q, u_time);
-    vec2 off = q - vec2(0.0, 0.03);
-    float inside = exp(-dot(off, off) / 0.0105), edge = max(sq(sq(b)), smoothstep(0.74, 1.0, t)), beat = sat(drum() - 0.35), side = 1.0 - 0.45 * v * v;
-    vec3 fire = burn(0.02 + 0.36 * length(off), h, 0.0, q);
-    float heat = 0.20 + 0.20 * inside + 0.22 * edge + 0.08 * spine + 0.16 * beat * inside + 0.10 * (g.z - 0.5) + 0.2 * fire.y;
-    float gain = (0.017 + 0.052 * edge + 0.016 * spine + (0.030 + 0.09 * beat * u_big) * inside) * smoothstep(0.10, 0.62, t) * side * (0.65 + 0.35 * u_energy + 0.35 * opening());
-    q = nod(q, stroke(0.0));
-    put(vec3(q, 0.02 + 0.085 * sqrt(max(1.0 - v * v, 0.0)) * (1.0 - 0.5 * u) * smoothstep(-0.2, 0.4, u)), 0.0012, flame(heat, mix(0.15, 0.55, smoothstep(0.0, 0.4, u))) * gain * fire.x, p, radius, light);
-}
-
-vec2 along(vec2 c[9], float t){
-    float x = clamp(8.0 * t, 0.0, 7.9999);
-    int i = int(x);
-    float f = x - float(i);
-    vec2 b = c[i], d = c[i + 1], a = i > 0 ? c[i - 1] : 2.0 * b - d, e = i < 7 ? c[i + 2] : 2.0 * d - b;
-    return 0.5 * (2.0 * b + (d - a) * f + (2.0 * a - 5.0 * b + 4.0 * d - e) * f * f + (3.0 * (b - d) + e - a) * f * f * f);
-}
-// The head nods with the beat and looks round; in a drop it is thrown back. As the bird folds itself up it bows, and draws it in.
-vec2 nod(vec2 q, vec4 f){
-    float k = smoothstep(0.14, 0.42, q.y), bow = ease(folding(0.0) / 0.62);
-    float a = 0.05 * sin(0.5 * u_clock) + 0.10 * f.y - 0.05 + 0.10 * opening() - 1.05 * bow;
-    vec2 c = vec2(0.0, 0.16);
-    q = (c + rot(-a * k) * (q - c)) * (1.0 - 0.58 * sq(bow));
-    return vec2(q.x * facing(), q.y);
-}
-
-void head(int id, out vec2 p, out float radius, out vec3 light){
-    const vec2 nape[9] = vec2[9](vec2(-0.125, 0.13), vec2(-0.085, 0.235), vec2(-0.066, 0.315), vec2(-0.056, 0.385), vec2(-0.036, 0.440),
-                                 vec2(0.002, 0.468), vec2(0.044, 0.462), vec2(0.086, 0.442), vec2(0.118, 0.398));
-    const vec2 throat[9] = vec2[9](vec2(0.125, 0.13), vec2(0.082, 0.225), vec2(0.040, 0.300), vec2(0.016, 0.360), vec2(0.018, 0.395),
-                                   vec2(0.038, 0.408), vec2(0.062, 0.412), vec2(0.090, 0.416), vec2(0.118, 0.398));
-    int line = id / 512;
-    vec3 h = hash33(vec3(id, 9, 7)), g = hash33(vec3(line, 9, 8));
-    float a = (float(line) + 0.5) / 160.0, t = (float(id % 512) + h.x) / 512.0;
-    a = 0.5 - 0.5 * cos(PI * a);
-    vec2 q = mix(along(nape, t), along(throat, t), a);
-    float beak = smoothstep(0.735, 0.765, t), rim = sq(2.0 * a - 1.0);
-    float tuft = fract(t * 15.0 + 2.0 * abs(a - 0.5) + 0.35 * g.x);                       // small feathers, row on row
-    q.x -= (1.0 - beak) * 0.007 * tuft * (1.0 - a);
-    vec2 e = q - vec2(0.036, 0.437);
-    e = rot(-0.25) * e;
-    float eye = length(e * vec2(1.0, 1.5));
-    vec4 f = stroke(0.0);
-    bool iris = id % 64 == 0;
-    q = nod(iris ? vec2(0.037, 0.4372) + 0.0035 * (h.yz - 0.5) : q, f);
-    vec3 fire = burn(iris ? 0.16 : 0.09 + 0.10 * t, h, 0.0, q);
-    float gain = 0.010 + 0.022 * rim * rim + 0.020 * tuft * (1.0 - beak) + 0.012 * beak;
-    gain *= smoothstep(0.0, 0.25, t) * smoothstep(0.010, 0.016, eye);
-    float face = max(beak, smoothstep(0.60, 0.72, t)), heat = mix(0.27 + 0.20 * tuft + 0.34 * rim * rim, 0.40 + 0.22 * tuft + 0.30 * rim * rim, face) + 0.30 * beak;
-    if(iris){ gain = 0.12; heat = 1.2; }
-    put(vec3(q, 0.05), 0.0012, flame(heat, 0.30 * (1.0 - face)) * gain * (0.7 + 0.3 * u_energy + 0.3 * opening()) * fire.x, p, radius, light);
-}
-
-void crest(int id, out vec2 p, out float radius, out vec3 light){
-    int feather = id / 2048, j = id % 2048;
-    vec3 h = hash33(vec3(id, 10, 7));
-    float i = float(feather) / 6.0, t, b;
-    if(j < 512){ t = (float(j) + h.x) / 512.0; b = 0.0; }
-    else {
-        int k = (j - 512) / 48, m = (j - 512) % 48;
-        t = 0.30 + 0.70 * (float(k / 2) + 0.5) / 16.0;
-        b = (float(m) + h.x) / 48.0 * ((k & 1) == 0 ? 1.0 : -1.0);
-    }
-    vec4 f = stroke(0.02 + 0.10 * t);
-    vec2 root = mix(vec2(0.012, 0.466), vec2(-0.050, 0.395), i);
-    vec4 own = breed();
-    vec2 d = dirOf(mix(mix(1.55, 2.25, own.y), mix(2.55, 3.05, own.y), i) + 0.10 * sin(1.1 * u_clock + 2.0 * i + 2.5 * t));
-    float len = mix(0.20, 0.13, abs(2.0 * i - 0.7)) * mix(0.80, 1.35, own.w) * (0.85 + 0.35 * u_high + 0.25 * opening());
-    vec2 q = vane(root, d, len, mix(0.10, 0.55, own.z) - 0.25 * f.w, 0.012 + 0.010 * smoothstep(0.6, 0.9, t), t, b);
-    q += 0.020 * sq(t) * air(1.5 * q, u_time);
-    q = nod(q, f);
-    vec3 fire = burn(0.18 + 0.14 * t, h, 0.0, q);
-    float n = note(0.55 + 0.4 * i, 0.15 * t);
-    float gain = 0.055 * (1.0 - 0.45 * abs(b)) * (0.6 + 0.8 * smoothstep(0.6, 0.95, t)) + 0.20 * n;
-    put(vec3(q, 0.03), 0.0012, flame(0.70 - 0.35 * t + 0.3 * n, 0.4) * gain * fire.x, p, radius, light);
-}
-
-// A tail plume, -3 .. 3: the middle one is the longest.
-vec2 streamer(float i, float t, vec4 f, out vec2 d){
-    float side = i == 0.0 ? 0.0 : sign(i), o = wide();
-    vec4 own = breed();
-    float a = -0.5 * PI + i * mix(0.13, 0.24, o) * mix(0.70, 1.20, own.x), len = (i == 0.0 ? 0.80 : 0.86 - mix(0.05, 0.13, own.y) * abs(i)) * mix(0.80, 1.0, o) * 0.86;
-    vec2 q = vec2(0.030 * i, -0.17);
-    d = dirOf(a);
-    for(int k = 0; k < 6; k++){
-        float m = (float(k) + 0.5) / 6.0 * t;
-        float bend = side * (0.55 + 0.30 * abs(i)) * m * m * mix(0.5, 2.1, own.z) + (0.22 + 0.10 * abs(i)) * sin(5.0 * m - 1.5 * u_clock + 1.9 * i) * m + 0.35 * side * f.w * m;
-        d = dirOf(a + bend);
-        q += len * t / 6.0 * d;
-    }
-    return q;
-}
-void tail(int id, out vec2 p, out float radius, out vec3 light){
-    int feather = id / 16384, j = id % 16384;
-    float i = float(feather) - 3.0, t, b, strand = 1.0, longer = 1.0;
-    vec3 h = hash33(vec3(id, 11, 7));
-    if(j < 1024){ t = (float(j) + h.x) / 1024.0; b = 0.0; }
-    else {
-        int k = (j - 1024) / 60, m = (j - 1024) % 60;
-        vec2 own = hash22(vec2(k, feather + 90));
-        t = 0.02 + 0.97 * (float(k / 2) + 0.5 + 2.0 * (own.x - 0.5)) / 128.0;
-        b = (float(m) + h.x) / 60.0 * ((k & 1) == 0 ? 1.0 : -1.0);
-        strand = 0.30 + 1.4 * own.y * own.y;
-        longer = 0.65 + 0.6 * fract(own.x * 7.0 + own.y);
-    }
-    t = sat(t);
-    vec4 f = stroke(0.05 + 0.20 * t);
-    vec2 d, q = streamer(i, t, f, d), n2 = vec2(-d.y, d.x);
-    float eye = bell((t - 0.90) / 0.06);
-    float w = 0.014 + 0.030 * sin(PI * pow(t, 0.8)) + 0.020 * eye;
-    q += w * longer * (b * n2 + 2.2 * abs(b) * d);
-    q += 0.050 * sq(t) * (0.3 + 0.7 * abs(b)) * air(1.3 * q, u_time);
-    vec3 fire = burn(0.14 + 0.80 * t, h, 0.0, q);
-    float n = note(0.04 + 0.05 * abs(i), 0.55 * t);
-    float heat = 0.66 - 0.42 * t - 0.2 * abs(b) + 0.25 * n + 0.4 * eye * (1.0 - abs(b)) + 0.2 * fire.y - 0.4 * fire.z;
-    float gain = (0.028 + 0.020 * (1.0 - t)) * strand * (1.0 - 0.6 * abs(b)) + 0.10 * n + 0.05 * eye + 0.04 * fire.y;
-    gain *= mix(0.30, 1.0, smoothstep(0.02, 0.24, t)) * (b == 0.0 ? 1.6 : 1.0) * (0.55 + 0.45 * u_energy + 0.4 * opening());
-    put(vec3(q, -0.05 - 0.10 * abs(i)), 0.0013, flame(heat, 0.25 * abs(i)) * gain * fire.x, p, radius, light);
 }
 
 // Embers: most leave the wings and are carried up, a few come up from below, far away or close to the lens. Four points
@@ -914,19 +1037,69 @@ void particle(int id, out vec2 p, out float radius, out vec3 light){
         else if(id >= EMBER && id < EMBER + HANDFUL) handful(id - EMBER, p, radius, light);
         return;
     }
-    if(id < FLIGHT) flight(id, p, radius, light);
-    else if(id < COVERT) covert(id - FLIGHT, p, radius, light);
+    if(id < FLIGHT) kindle(R_TAIL + id / 8192, (float(id % 8192) + 0.5) / 8192.0, id, p, radius, light);
+    else if(id < COVERT) kindle(R_FLIGHT + (id - FLIGHT) / 1012, (float((id - FLIGHT) % 1012) + 0.5) / 1012.0, id, p, radius, light);
     else if(id < SILK) silk(id - COVERT, p, radius, light);
     else if(id < SOFT) soft(id - SILK, p, radius, light);
-    else if(id < BREAST) breast(id - SOFT, p, radius, light);
-    else if(id < HEAD) head(id - BREAST, p, radius, light);
-    else if(id < CREST) crest(id - HEAD, p, radius, light);
-    else if(id < TAIL) tail(id - CREST, p, radius, light);
+    else if(id < SOFT + 60 * 3072) kindle(R_BEAM + (id - SOFT) / 3072, (float((id - SOFT) % 3072) + 0.5) / 3072.0, id, p, radius, light);
+    else if(id < TAIL){
+        id -= SOFT + 60 * 3072;
+        kindle(R_LESSER + id / 463, (float(id % 463) + 0.5) / 463.0, id, p, radius, light);
+    }
     else if(id < EMBER) ember(id - TAIL, p, radius, light);
     else storm(id - EMBER, p, radius, light);
     p = u_disc.xy + placed() * p;
     radius *= placed();
 }
+
+#ifdef WF_RIBBON
+#ifdef WF_VERTEX
+out vec2 v_at, v_q;                              // along it and across, and its place in the bird's measure
+flat out int v_kind;
+flat out vec4 v_what;                            // its number 0 .. 1, its length and half its width, its warmth
+flat out vec4 v_how;                             // its pitch, where the row above it ends, how far from the heart its root and its end belong
+flat out vec3 v_here;                            // how much of it is there, how it still glows from its birth, how late it narrows
+
+void ribbon(int id, vec2 at, out vec2 p){
+    p = vec2(9.0);
+    v_at = at; v_q = p; v_kind = 0; v_what = vec4(0.0); v_how = vec4(0.0); v_here = vec3(0.0);
+    aim();
+    float shut = folding(0.0), age = since();
+    if(!hatched() || shut > FOLDED) return;
+    Plume f = plume(id);
+    if(f.len <= 0.0) return;
+    if(f.kind == BEAM && (age < 0.7 || shut > 0.5 || u_energy + opening() < 0.02)) return;
+    float out_ = f.kind == FACE || f.kind == BULK ? 1.0 : ease((age - 0.10 - 0.30 * f.c.x) / 0.42), here = smoothstep(0.10 + 0.28 * f.c.x, 0.42 + 0.34 * f.c.x, age);
+    if(here <= 0.0) return;
+    f.len *= mix(0.25, 1.0, out_);
+    if(f.kind == TRAIN) f.way.y *= mix(0.25, 1.0, out_);
+    vec2 q;
+    if(f.kind == FACE){
+        v_at = mix(vec2(-0.75, -1.95), vec2(2.75, 1.75), vec2(at.x, 0.5 + 0.5 * at.y));        // the head's own measure
+        q = skull(v_at);
+    } else {
+        vec2 d;
+        q = spine(f, at.x, d);
+        q += vec2(-d.y, d.x) * at.y * widthOf(f, at.x) * ROOM_;
+        v_at = vec2(at.x, at.y * ROOM_);
+    }
+    q = carried(f, q);
+    v_q = q;
+    if(shut > 0.0){                                          // back into the fire, round and round, the outermost first (burn)
+        float c = mix(f.c.x, f.c.y, at.x), in_ = ease((shut - 0.22 - 0.40 * (1.0 - c)) / 0.64), R = 0.90 * ball().z / placed();
+        q = rot(-2.4 * in_ * in_) * q * mix(1.0, min(R / max(length(q), 1e-3), 1.0), in_);
+        here *= 1.0 - sq(sq(in_));
+    }
+    v_kind = f.kind;
+    v_what = vec4(hash21(vec2(id - R_BEAM, 77)), f.len, f.wide, f.warm);
+    v_how = vec4(f.pitch, f.under, f.c);
+    v_here = vec3(here, 1.1 * exp(-2.6 * max(age - 0.35, 0.0)), f.taper);
+    if(f.kind == BEAM) v_here.x *= smoothstep(0.7, 1.6, age) * (1.0 - ease(shut / 0.4)) * wide() * (0.5 + 0.5 * u_energy + 0.4 * opening());
+    float k;
+    p = u_disc.xy + placed() * lens(vec3(q, mix(f.z.x, f.z.y, at.x)), k);
+}
+#endif
+#endif
 
 #else
 Wing WING;                             // the right wing in this sub-frame
@@ -1502,4 +1675,220 @@ vec4 scene(vec2 p, vec2 uv){
     if(shut > 0.0) col = withBall(col, p, rd, t);
     return vec4(max(col, 0.0), 0.0);
 }
+#ifdef WF_RIBBON
+// ------------------------------------------------------------------------------------------------ the bird's feathers
+// Its head, breast, claws and tail are fire. Its wings are panes of glass that lie over each other as a bird's feathers do: light goes
+// through them from behind, the redder the more of them it goes through, and they burn at their edges and their ends.
+in vec2 v_at, v_q;
+flat in int v_kind;
+flat in vec4 v_what, v_how;
+flat in vec3 v_here;
+
+// Their fire, h its heat: 0 the last glow in a coal, 0.25 a dark red, 0.5 red, 0.7 the first colour, 0.86 the second, 1 nearly white.
+vec3 fire(float h){
+    vec3 a = dye(C_MID), g = dye(C_HI), w = dye(C_HOT), deep = mix(dye(C_LOW), a * a, mix(0.5, 1.0, across())) + 0.0015;
+    vec3 lo, hi;
+    float f;
+    if(h < 0.22){ lo = deep * 0.004; hi = deep * 0.060; f = max(h, 0.0) / 0.22; }
+    else if(h < 0.48){ lo = deep * 0.060; hi = mix(deep, a * sqrt(a), 0.75) * 0.42; f = (h - 0.22) / 0.26; }
+    else if(h < 0.68){ lo = mix(deep, a * sqrt(a), 0.75) * 0.42; hi = a * 1.25; f = (h - 0.48) / 0.20; }
+    else if(h < 0.86){ lo = a * 1.25; hi = mix(a, g, 0.85) * 1.9; f = (h - 0.68) / 0.18; }
+    else if(h < 1.0){ lo = mix(a, g, 0.85) * 1.9; hi = w * sqrt(g) * 3.0; f = (h - 0.86) / 0.14; }
+    else { lo = w * sqrt(g) * 3.0; hi = w * 4.6; f = min((h - 1.0) / 0.20, 1.0); }
+    return exp2(mix(log2(lo + 1e-5), log2(hi + 1e-5), f));
+}
+
+float outlineOf(vec2 p, vec2 a, vec2 b, inout float s){     // iq's polygon, an edge at a time: its distance squared, and the sign
+    vec2 e = b - a, w = p - a, d = w - e * sat(dot(w, e) / dot(e, e));
+    bvec3 c = bvec3(p.y >= a.y, p.y < b.y, e.x * w.y > e.y * w.x);
+    if(all(c) || all(not(c))) s = -s;
+    return dot(d, d);
+}
+const vec2 BEAK[45] = vec2[45](vec2(0.000, 0.000), vec2(0.102, 0.041), vec2(0.204, 0.082), vec2(0.306, 0.117), vec2(0.409, 0.145), vec2(0.513, 0.168), vec2(0.612, 0.184), vec2(0.708, 0.195), vec2(0.801, 0.199), vec2(0.882, 0.194), vec2(0.949, 0.179), vec2(1.004, 0.155), vec2(1.053, 0.122), vec2(1.095, 0.078), vec2(1.131, 0.025), vec2(1.161, -0.036), vec2(1.185, -0.106), vec2(1.205, -0.184), vec2(1.224, -0.261), vec2(1.259, -0.182), vec2(1.294, -0.102), vec2(1.319, -0.027), vec2(1.330, 0.042), vec2(1.331, 0.106), vec2(1.323, 0.171), vec2(1.305, 0.239), vec2(1.276, 0.307), vec2(1.238, 0.369), vec2(1.188, 0.422), vec2(1.130, 0.468), vec2(1.062, 0.508), vec2(0.984, 0.543), vec2(0.898, 0.571), vec2(0.810, 0.594), vec2(0.721, 0.612), vec2(0.631, 0.625), vec2(0.540, 0.630), vec2(0.450, 0.626), vec2(0.360, 0.614), vec2(0.270, 0.603), vec2(0.221, 0.504), vec2(0.173, 0.406), vec2(0.126, 0.306), vec2(0.083, 0.205), vec2(0.041, 0.102));
+const vec2 JAW[30] = vec2[30](vec2(0.000, 0.011), vec2(0.105, 0.006), vec2(0.210, 0.001), vec2(0.315, 0.000), vec2(0.422, 0.007), vec2(0.530, 0.017), vec2(0.630, 0.027), vec2(0.723, 0.036), vec2(0.808, 0.044), vec2(0.882, 0.045), vec2(0.938, 0.035), vec2(0.982, 0.017), vec2(1.026, 0.000), vec2(0.976, -0.034), vec2(0.926, -0.068), vec2(0.864, -0.099), vec2(0.784, -0.126), vec2(0.692, -0.150), vec2(0.594, -0.171), vec2(0.490, -0.191), vec2(0.379, -0.207), vec2(0.270, -0.221), vec2(0.162, -0.230), vec2(0.056, -0.236), vec2(-0.045, -0.234), vec2(-0.136, -0.221), vec2(-0.221, -0.201), vec2(-0.306, -0.180), vec2(-0.215, -0.123), vec2(-0.091, -0.046));
+const vec2 BROW[30] = vec2[30](vec2(1.020, 0.330), vec2(0.966, 0.406), vec2(0.912, 0.482), vec2(0.840, 0.550), vec2(0.741, 0.607), vec2(0.624, 0.656), vec2(0.500, 0.700), vec2(0.373, 0.737), vec2(0.239, 0.769), vec2(0.100, 0.800), vec2(-0.043, 0.831), vec2(-0.190, 0.862), vec2(-0.340, 0.900), vec2(-0.492, 0.949), vec2(-0.646, 1.004), vec2(-0.800, 1.060), vec2(-0.704, 0.955), vec2(-0.607, 0.850), vec2(-0.500, 0.760), vec2(-0.374, 0.694), vec2(-0.237, 0.644), vec2(-0.100, 0.600), vec2(0.034, 0.560), vec2(0.168, 0.525), vec2(0.300, 0.490), vec2(0.430, 0.449), vec2(0.557, 0.408), vec2(0.680, 0.375), vec2(0.796, 0.355), vec2(0.908, 0.342));
+float beakAt(vec2 p){ float d = 9.0, s = 1.0; for(int i = 0; i < BEAK.length(); i++) d = min(d, outlineOf(p, BEAK[i], BEAK[(i + 1) % BEAK.length()], s)); return s * sqrt(d); }
+float jawAt(vec2 p){ float d = 9.0, s = 1.0; for(int i = 0; i < JAW.length(); i++) d = min(d, outlineOf(p, JAW[i], JAW[(i + 1) % JAW.length()], s)); return s * sqrt(d); }
+float browAt(vec2 p){ float d = 9.0, s = 1.0; for(int i = 0; i < BROW.length(); i++) d = min(d, outlineOf(p, BROW[i], BROW[(i + 1) % BROW.length()], s)); return s * sqrt(d); }
+
+void lay(inout vec3 light, inout vec3 through, vec3 l, float a){ light = mix(light, l, a); through *= 1.0 - a; }
+
+// Its face, h in the head's own measure. Hooked beak, wide open; an eye like a coal in the dark under a heavy brow.
+void face(vec2 h, out vec3 light, out vec3 through){
+    light = vec3(0.0); through = vec3(1.0);
+    float px = 2.0 / (u_res.y * placed() * HEADS), open_ = cry(), heat = 0.06 * beatAt(0.0) + 0.05 * opening();
+    const vec2 HINGE = vec2(0.66, -0.24);
+    vec2 up = rot(0.08 * open_) * (h - HINGE), low = rot(-0.88 * open_ - 0.03) * (h - HINGE);     // each half in its own measure, turned about the hinge
+    float beak = beakAt(up), jaw = jawAt(low);
+    #define COVER(d) smoothstep(0.9, -0.9, (d) / px)
+    #define EDGE(d, w) exp(min(d, 0.0) / (w))
+    // the mouth: the dark between the two, and the furnace down its throat
+    vec2 m = h - HINGE;
+    float between = smoothstep(-0.02, 0.05, -up.y + 0.30 * up.x) * smoothstep(-0.05, 0.02, low.y);
+    float mouth = between * smoothstep(-0.02, 0.02, length(m - 1.28 * dirOf(0.13 - 0.40 * open_)) - 0.80 * open_) * smoothstep(-0.10, -0.04, m.x) * smoothstep(1.02, 0.98, length(m));
+    float throat_ = exp(-length(m - vec2(0.12, -0.02)) / 0.24);
+    lay(light, through, fire(0.13 + (0.72 + 1.6 * heat) * throat_ * (0.75 + 0.5 * n3(vec3(m * 3.0, 1.7 * u_time)))), mouth);
+    // the tongue
+    vec2 g = rot(-0.16 * open_ - 0.10) * (m - vec2(0.05, -0.03));
+    float tongue = sdSeg(g, vec2(0.10, -0.02), vec2(0.62, 0.03 + 0.05 * sin(3.0 * u_time))) - mix(0.064, 0.015, sat(g.x / 0.62));
+    lay(light, through, fire(0.40 + 0.34 * EDGE(tongue, 0.03) * step(0.0, g.y) + 0.25 * throat_ + heat), COVER(tongue) * between);
+    // the lower half, darker than the upper
+    float edge = EDGE(jaw, 0.026), along = sat(low.x / 1.03);
+    lay(light, through, fire(0.46 + 0.10 * along + 0.42 * edge * (0.55 + 0.45 * step(-0.12, low.y)) + 0.16 * exp(-sq((low.y + 0.06) / 0.06)) * along + heat), COVER(jaw));
+    // the upper half: lit along its ridge, dark toward the cutting edge, its hook the hottest
+    edge = EDGE(beak, 0.026); along = sat(up.x / 1.28);
+    float ridge_ = exp(-sq((-beak - 0.10) / 0.055)) * smoothstep(0.25, 0.60, up.y + 0.25 * along), shade = smoothstep(0.02, 0.60, up.y - 0.10 * along);
+    float nostril = length((rot(0.5) * (up - vec2(0.45, 0.45))) * vec2(1.0, 2.1)) - 0.062;
+    float b = 0.52 + 0.17 * shade + 0.18 * ridge_ + 0.12 * smoothstep(0.75, 1.0, along) + 0.38 * edge + heat;
+    b += 0.10 * exp(-abs(up.x - 0.36 - 0.07 * sin(5.0 * up.y)) / 0.018) * step(0.1, up.y);                    // where the horn begins
+    b = mix(b, 0.08, COVER(nostril));
+    lay(light, through, fire(b), COVER(beak));
+    // the dark round the eye
+    vec2 e = h - vec2(0.50, 0.33), ee = rot(0.24) * e;
+    float socket = exp(-sq(length(ee * vec2(0.72, 1.45)) / 0.46)), streak = exp(-sq((ee.y + 0.07) / 0.15)) * smoothstep(-1.15, -0.2, ee.x) * smoothstep(0.60, 0.15, ee.x);
+    lay(light, through, fire(0.16), sat(1.5 * max(socket, 0.8 * streak)) * (1.0 - COVER(beak)));
+    // the eye: cut off straight by the brow
+    float lid = length(ee - vec2(0.0, -0.10)) - 0.235, under_ = length(ee - vec2(0.0, 0.16)) - 0.235, eye = max(max(lid, under_), ee.y - 0.075);
+    light += fire(0.62) * exp(-max(eye, 0.0) / 0.070) * (0.35 + 1.2 * heat);
+    lay(light, through, mix(vec3(1.0), dye(C_HOT), 0.5) * (3.0 + 9.0 * heat), COVER(eye));
+    // the brow, which throws its shadow on it
+    float brow = browAt(h), fibre = n3(vec3(h.x * 2.0, h.y * 16.0 + 3.0 * h.x, 4.0));
+    edge = EDGE(brow, 0.030);
+    float top_ = h.y - 0.60 + 0.32 * h.x;
+    lay(light, through, fire(0.52 + 0.24 * smoothstep(-0.10, 0.12, top_) + 0.24 * (fibre - 0.4) + 0.26 * edge * step(0.0, top_) + heat), COVER(brow) * smoothstep(-0.80, -0.35, h.x));
+}
+
+// It burns down from its ends to its heart, as paper does: a thin line of glow eats its way in, and before that it goes dark.
+// c: how far from the heart this is. x how much of it is left, y the glow, z how dark it is.
+vec3 burning(float c, vec2 at){
+    float front = mix(1.24, -0.02, burnt()), on = smoothstep(1.2, 0.95, front);
+    float left = front - c - mix(0.06, 0.20, smoothstep(0.05, 0.6, c)) * (n3(vec3(at * 11.0, 5.0)) + 0.4 * n3(vec3(at * 37.0, 9.0)) - 0.7);
+    float glow = bell(max(left, 0.0) / 0.014) * on;
+    return vec3(smoothstep(-0.004, 0.006, left), glow, bell(max(left, 0.0) / 0.075) * on * (1.0 - glow));
+}
+
+void ribbon(out vec3 light, out vec3 through){
+    light = vec3(0.0); through = vec3(1.0);
+    float here = v_here.x;
+    if(here <= 0.0) return;
+    vec3 l, g;
+    if(v_kind == FACE){
+        face(v_at, l, g);
+        l = mix(l, fire(1.0 + 0.2 * v_here.y) * (1.0 - dot(g, vec3(1.0 / 3.0))), sat(0.95 * v_here.y));      // white hot as it is born
+        vec3 ash = burning(mix(v_how.z, v_how.w, sat((v_at.x + 0.75) / 3.0)), v_q);
+        here *= ash.x;
+        l = mix(l * (1.0 - 0.85 * ash.z), fire(0.84) * (1.0 - dot(g, vec3(1.0 / 3.0))), ash.y);
+        light = l * here; through = mix(vec3(1.0), g, here);
+        return;
+    }
+    if(v_kind == BEAM){
+        aim();
+        // The light that goes through its feathers goes on in the air, as it does behind a window of coloured glass: each feather throws
+        // its own beam. A note runs out along its feather and leaves the end of it as light, and the wave of each beat passes through all.
+        float y = reach(v_at.x), side = v_at.y / ROOM_, own = v_what.x;
+        vec2 p = gl_FragCoord.xy / (0.5 * u_res.y) - vec2(u_res.x / u_res.y, 1.0);
+        float land = HZ + FOC * (cone(abs(p.x) * CAM / FOC) - EYE) / CAM;
+        float pane = sq(cos(0.5 * PI * clamp(side, -1.0, 1.0))) * (0.45 + 0.95 * sq(n3(vec3(3.4 * side + 41.0 * own, 0.35 * y - 0.25 * u_time, 0.3 * u_time)))), far = exp(-max(y - 0.85, 0.0) / (0.62 + 0.55 * own)) * smoothstep(BEGINS, BEGINS + 0.45, y) * smoothstep(1.0, 0.7, v_at.x);
+        float heard = specSoft(v_how.x, 0.42 * y / 4.267, 3.0), left = burning(v_how.z, v_q).x, wave_ = beating(length(v_q - vec2(0.0, 0.03))), light_ = 0.42 * heard * heard * heard + 0.25 * wave_;
+        // Behind the feathers themselves it is a lamp: what they show of it is the colour of the glass, the deeper the more of them it goes through.
+        light_ += ((0.42 + 0.30 * u_energy) * smoothstep(1.12, 0.60, y) + (0.70 * wave_ + 0.60 * heard * heard * heard) * smoothstep(1.30, 0.70, y)) * smoothstep(0.02, 0.22, v_how.x);
+        light = mix(dye(C_MID), dye(C_HI), 0.55 * v_what.w) * pane * far * left * here * light_ * mix(0.4, 1.0, smoothstep(-0.02, 0.02, p.y - land)) * (1.0 - 0.92 * sat(1.4 * clearing(p)));
+        return;
+    }
+    float t = v_at.x, b = v_at.y, seed = v_what.x, len = v_what.y, wide_ = v_what.z, warm = v_what.w, T = u_time;
+    float s = t * len, x = b * wide_, px = 2.0 / (u_res.y * placed()), r = length(v_q - vec2(0.0, 0.03));
+    bool free = v_kind == WISP || v_kind == LOCK || v_kind == TRAIN;                      // a flame, not a feather
+    float out_ = sat((v_how.x - 0.05) / 0.87);                                           // on the wing: 0 the body .. 1 the tip
+    // strokes that run along it, as barbs do and as fire does; and tongues, which lean to its end
+    float flow = (free ? 2.6 : v_kind == QUILL ? 0.9 : 0.35) * T, lean = s - 1.3 * abs(x);
+    float broad = n3(vec3(2.3 * b + 41.0 * seed, (free ? 5.0 : 6.5) * s - flow, 90.0 * seed)), fine = n3(vec3(7.0 * b + 71.0 * seed, 11.0 * s - 1.7 * flow, 43.0 * seed)), hair = n3(vec3(19.0 * b + 13.0 * seed, 16.0 * s - 1.7 * flow, 7.0 * seed));
+    float strokes_ = 1.15 * (broad - 0.5) + 0.65 * (fine - 0.5) + 0.40 * (hair - 0.5);
+    float lick = n3(vec3(23.0 * seed + 0.8 * sign(b), 19.0 * lean - 1.6 * T, 0.5 * T + 61.0 * seed)), nib = n3(vec3(51.0 * seed + 0.8 * sign(b), 47.0 * lean - 3.1 * T, 0.7 * T));
+    float torn = v_kind == QUILL ? mix(0.30, 0.16, out_) + 0.55 * smoothstep(0.35, 1.0, t) * (1.0 - 0.55 * out_) : v_kind == DOWN ? 0.25 + 0.55 * smoothstep(0.3, 1.0, t) : free ? 0.60 : v_kind == TOE || v_kind == BULK ? 0.0 : 0.16 + 0.22 * smoothstep(0.35, 1.0, t);
+    float ends = v_kind == QUILL ? 1.0 - 0.30 * (1.0 - 0.75 * out_) * n3(vec3(2.6 * b + 17.0 * seed, 0.35 * T, 5.0 * seed)) : 1.0;       // it ends in two or three tongues
+    float edge_ = outline(v_kind, min(t / ends, 1.0), b, v_here.z) * (1.0 + torn * (1.35 * lick + 0.65 * nib - 1.05));
+    float d = min((edge_ - abs(b)) * wide_, 0.7 * (ends - t) * len);
+    if(v_kind == BULK) d = min((1.02 - abs(b)) * 0.10, min(t * len + 0.02, 0.6 * (1.0 - t) * len));
+    here *= smoothstep(-0.7, 0.9, d / px);
+    if(here <= 0.0) return;
+    vec3 ash = burning(mix(v_how.z, v_how.w, t), v_q);
+    here *= ash.x;
+    if(here <= 0.0) return;
+    float glow_ = v_here.y;
+
+    float rim = exp(-d / 0.0017), halo_ = exp(-d / 0.0070), n = v_how.x < 0.0 ? 0.0 : note(v_how.x, 0.42 * t), lamp = behind(r), h, clear_ = 0.11, own = 1.0, line = 0.0;       // own: how much of its light is its own; line: its edges and its shaft, which hold the light
+    float lap = smoothstep(0.15, -0.85, b);                  // the side that the next one lies on
+    if(free){
+        // a lock of flame: hot along one side, with threads in it, cooling to its end
+        float side = seed < 0.5 ? -b : b, vein = sq(sq(ridge(n3(vec3(2.4 * b + 29.0 * seed, 3.2 * s - 0.55 * flow, 7.0 * seed)))));
+        h = warm + 0.80 * strokes_ + 0.20 * vein + 0.12 * side - 0.34 * t * t + 0.20 * lamp + 0.30 * n;
+        if(v_kind == TRAIN){
+            float u = t * abs(v_how.y);
+            h += v_how.y > 0.0 ? 0.30 * smoothstep(0.55, 1.0, u) + 0.30 * smoothstep(0.70, 1.0, t) * smoothstep(1.1, 0.9, v_how.y) : 0.12 * smoothstep(0.62, 1.0, t);
+            here *= smoothstep(0.0, 0.10, t) * (v_how.y > 0.0 ? smoothstep(1.03, 0.96, u) : 1.0);
+        }
+        if(v_kind == WISP) here *= smoothstep(0.0, 0.16, t);
+        here *= smoothstep(1.0, 0.62, t + 0.30 * (lick - 0.5)) * smoothstep(0.0, 0.30, d / wide_ + 0.12);
+        clear_ = 0.01 + mix(0.05, 0.60, t);
+    } else if(v_kind == TOE){
+        // horn: dark, with the fire's light on its edges
+        bool talon = t > 0.56 && warm >= 0.0;
+        float scutes = smoothstep(0.35, 0.0, abs(fract(s * 95.0) - 0.5)) * (talon ? 0.0 : 1.0);
+        h = 0.20 + 0.10 * scutes + (talon ? 0.70 : 0.42) * exp(-d / 0.0026) * (b > 0.0 ? 1.0 : 0.65) + 0.30 * exp(-sq((b - 0.30) / 0.22)) * (talon ? 1.0 : 0.4) + 0.10 * lamp;
+        clear_ = 0.0;
+    } else if(v_kind == BULK){
+        h = 0.16 + 0.22 * strokes_ + 0.30 * lamp + 0.40 * exp(-r / 0.09) * (0.4 + 0.6 * lamp);
+        here *= smoothstep(0.0, 0.012, d);
+        clear_ *= 0.5; own = 0.94;
+    } else {
+        own = 0.924; line = max(rim, 0.8 * halo_);
+        float shaft = exp(-sq(x / 0.0013)) * (1.0 - t), pane = (0.75 + 0.9 * strokes_) * (1.0 - 0.35 * lap), end_ = smoothstep(0.55, 1.0, t + 0.30 * (lick - 0.5));
+        // the fire under the row above comes out from below its ends in tongues
+        float tongue = 0.08 + 0.62 * sq(n3(vec3(2.1 * b + 53.0 * seed, 0.7 * T, 11.0 * seed))) + 0.25 * (fine - 0.5), u = (t - v_how.y) / (1.0 - v_how.y), root_ = 1.0 - smoothstep(0.0, max(tongue, 0.06), u);
+        h = warm + 0.46 * strokes_ + (v_kind == QUILL ? 0.44 : v_kind == DOWN ? 0.24 : 0.34) * lamp * pane + 0.36 * n * (1.0 - 0.4 * abs(b)) - 0.08 * lap;
+        if(v_kind == QUILL){
+            h = mix(h, 0.74 + 0.20 * lamp + 0.30 * strokes_ - 0.20 * sat(u / max(tongue, 0.06)), 0.90 * root_);
+            h += rim * (b > 0.0 ? 0.42 : 0.20) + 0.10 * halo_ + 0.12 * shaft + (0.40 * end_ + 0.04) * (1.0 - smoothstep(0.35, 0.75, out_));
+            here *= mix(1.0, smoothstep(1.0, 0.80, t), smoothstep(0.4, 0.8, out_));
+        } else if(v_kind == DOWN){
+            here *= smoothstep(0.0, 0.20, t + 0.10 * strokes_);
+            h += 0.30 * strokes_ + 0.16 * end_ * smoothstep(0.2, 0.6, warm) + 0.16 * rim - 0.10 * lap - 0.16 * (1.0 - smoothstep(0.0, 0.5, t));
+        } else {
+            h = mix(h, 0.50 + 0.22 * lamp + 0.45 * strokes_, 0.45 * root_ * (v_kind == COVERT_ ? 1.0 : 0.3));
+            h += rim * 0.34 * smoothstep(0.30, 0.85, t) + 0.05 * halo_ + 0.06 * shaft;
+        }
+        clear_ *= mix(1.0, 0.45, lap) * (v_kind == DOWN ? 0.60 : v_kind == QUILL ? 1.0 : 0.85) * clamp(0.80 + 1.6 * strokes_, 0.10, 1.3);      // its barbs show in the light that comes through
+    }
+    h = min(h, (free ? 0.96 : 1.00) + 0.10 * rim) + 0.55 * glow_;
+    h = mix(mix(h, min(h, 0.14), 0.85 * ash.z), 0.80 + 0.10 * strokes_, ash.y);
+    l = fire(h) * mix(own, 1.0, line) * (0.85 + 0.15 * u_energy);
+    g = clear_ * mix(vec3(1.0), sat(1.25 * dye(mix(C_MID, C_HI, 0.35))), 0.75);        // the glass is the color of the fire
+    if(v_kind == QUILL || v_kind == COVERT_ || v_kind == SCALE){
+        // The wings. What is behind them shines through: the sky, the shafts of light, each beat. By the body they are the fire that it is
+        // made of, and turn to glass on their way out. Small ones lie close: each is less bright, or there would be nothing but edges.
+        float mid_ = v_kind == SCALE ? 9.0 : abs(x), lit = min(lamp, 1.2), aa = 0.5 * px, small = v_kind == SCALE ? 1.0 : 1.0 - smoothstep(0.10, 0.24, len);
+        float solid = smoothstep(0.26, 0.03, out_ + 0.16 * (broad - 0.5));
+        float played = note(v_how.x, max(0.42 * (t + 0.22 * b * b - 0.12 * strokes_), 0.0)) * exp(-sq(b / 0.62));      // a note is a light inside it
+        float bright = exp(-d / (0.0011 + aa)), core = exp(-mid_ / (0.0007 + aa)) * (1.0 - t);
+        float bevel = smoothstep(0.0010, 0.0032, d) * smoothstep(0.0130, 0.0045, d);              // a ground edge is dark inside its bright line
+        float tip = smoothstep(0.42, 1.0, t + 0.30 * (lick - 0.5) + 0.20 * (fine - 0.5)), coal = tip * exp(-d / mix(0.0030, 0.0105, tip));       // where it burns
+        float glint = exp(-sq((b - 0.25 - 0.5 * sin(0.21 * u_clock + 5.0 * seed + 3.0 * t)) / 0.075)) * smoothstep(0.0, 0.3, t) * smoothstep(1.0, 0.6, t);
+        // One heat for all of it, so that what is dim is red and only what is bright is white.
+        h = 0.09 + 0.12 * strokes_ + 0.05 * b + (0.12 + 0.26 * strokes_) * lit + (0.30 + 0.16 * lit) * glint + 0.62 * played;
+        h = max(h, core * (0.52 + 0.14 * lit));
+        h = mix(h, max(h, 0.56 + (0.36 - 0.12 * small) * smoothstep(0.0, 0.9, t) + 0.12 * lit + 0.25 * played), bright);
+        h = mix(h, max(h, 1.02 - 0.17 * small + 0.10 * lit), coal) + (0.30 - 0.12 * small) * tip * (1.0 - coal) * (0.6 + 0.8 * strokes_);
+        h = min(h, 1.04 + 0.08 * lit) + 0.55 * glow_;
+        h = mix(mix(h, min(h, 0.14), 0.85 * ash.z), 0.80 + 0.10 * strokes_, ash.y);
+        vec3 pane = mix(vec3(1.0), sat(1.25 * dye(mix(C_MID, C_HI, 0.35))), 0.48) * 0.95;
+        pane *= mix(1.0, 0.45, bevel) * clamp(0.98 + 0.6 * strokes_, 0.5, 1.1) * (1.0 - 0.85 * smoothstep(0.45, 0.85, h));
+        l = mix(fire(h), l, solid); g = mix(pane, g, solid);
+    }
+    // before the moon they are clear
+    float moon_ = clearing(gl_FragCoord.xy / (0.5 * u_res.y) - vec2(u_res.x / u_res.y, 1.0));
+    here *= 1.0 - 0.92 * sat(1.4 * moon_);
+    light = l * here;
+    through = mix(vec3(1.0), g, here);
+}
+#endif
 #endif

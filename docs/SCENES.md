@@ -283,10 +283,11 @@ as flat ovals. 756,000 points are the spray, the wake, the bubbles and the life 
 - Smoke walked along a ray that looks up is smeared into streaks. Here each pixel keeps its place and only the depth is walked.
 - `born()` numbers a beat from the frame's own time, not the sub-frame's (`within()`), or one spark is drawn as four.
 
-**Phoenix Rising** (`phoenix_rising.glsl`, **Look → Pick**) is Volcano until the song's climax and Phoenix after it, in one place and
-under one camera, with a ball of fire between the two. Both of those stay as they are; their parts are copied here. 2,000,000
-points serve twice: before the climax they are the fountain, the threads of fire round the ball and the sparks it draws in, after it
-the feathers.
+**Phoenix Rising** (`phoenix_rising.glsl`, **Look → Pick**) is Volcano until the song's climax and a phoenix after it, in one place and
+under one camera, with a ball of fire between the two. Volcano and Phoenix stay as they are; the mountain's parts are copied here, and
+the way Phoenix beats its wings. The bird itself is 835 ribbons (section 1d). 2,000,000 points serve twice: before the climax they are
+the fountain, the threads of fire round the ball and the sparks it draws in, after it the bird's sparks and ashes and the flame that
+leaves its wings.
 
 `engine/src/climax.rs` finds the climax once a song: the last big drop with 12 s or more after it, else the last soft one, else, in a
 song without drops, the place where it steps up to its strongest, on a kick. A scene that wants it declares
@@ -317,6 +318,17 @@ stops before that drop (the bass gone for 0.6 s or more), else 2 s before it. A 
   `across()` says when that is so, and the fire's deep end is then its own colour, squared.
 - **Lightning is a line of 22 pieces**, kinked at three sizes (`jagged`). The distance to a curve that is shifted sideways breaks up
   into crumbs wherever it runs steep.
+- **A ribbon for every feather.** `plume()` says where each grows, which way and how long. From the hindmost: the light behind the
+  wings, the tail's locks of fire, 24 flight feathers a wing and five rows over their roots, the mane along the arm, feet, body, crest
+  and head. Beak, jaw and brow are outlines in the head's own measure (`face`), so they stay sharp at any size.
+- **An eagle, not a rooster.** A comb that stands up, a thin neck, curling tail feathers and hanging wings make a rooster of a bird of
+  fire. A hooked beak open in a cry, a low brow that cuts the eye off straight, flames swept back, a short strong neck, a broad chest,
+  claws held out and wings raised on a real arm make it a bird of prey.
+- **Wings are glass when the light is behind them** (`BEAM`, the first 48 ribbons): every feather it goes through leaves it redder
+  (`through`), and past their ends it goes on as beams. Glass that only shines by itself looks like a red sheet. Their edges and ends
+  burn, and next to the body they are solid fire. Small feathers lie close, so their edges are dimmer, or there is nothing but edges.
+- **One number says how hot a place is** (`fire`): what is dim is red, and only what is bright is white. A dim light of a high heat looks
+  like mustard.
 - **The bird is born from the ball**: `formed(c, a)` says when a piece that belongs `c` from the heart is in its place. Until then it
   flies in the fire and is hardly seen (`to * to * to` in `burn`), or it is a white fog.
 - **Fire is bright where it is hot.** Pale colours at a middling brightness look like beige paper. `blast()` and `orb()` go to white only
@@ -363,6 +375,46 @@ What it took:
 - The arm lies in three boxes (`LO`, `HI`), and a sight line that misses them costs nothing. One box round all of it took a
   quarter of a frame in the low flight.
 - The cover hangs in front of the camera at a distance of its own (`AWAY`), which keeps it off the land all the way up.
+
+## 1d. Optional ribbons
+
+For shapes that lie over each other, such as feathers, petals or panes of glass, the engine draws ribbons: strips of 40 steps, over the
+full-screen pass and under the light particles, each over the ones before it. Set `"ribbons"` to their number (up to 4,000). The scene
+file is compiled once more for them, with `WF_RIBBON` defined, and gives both stages:
+
+```glsl
+// With "ribbons": 24 in the scene metadata
+#ifdef WF_RIBBON
+#ifdef WF_VERTEX
+flat out float v_pitch;
+out vec2 v_at;
+void ribbon(int id, vec2 at, out vec2 p){           // at.x: 0 to 1 along it; at.y: -1 or 1, one edge or the other
+    v_at = at;
+    v_pitch = float(id) / 24.0;
+    p = u_disc.xy + rot(TAU * v_pitch + 0.1 * u_clock) * vec2(u_disc.z + 0.5 * at.x, 0.13 * sin(PI * at.x) * at.y);
+}
+#else
+flat in float v_pitch;
+in vec2 v_at;
+void ribbon(out vec3 light, out vec3 through){
+    float edge = smoothstep(0.75, 1.0, abs(v_at.y));
+    light = C_MID * (0.04 + 0.4 * edge + 1.5 * specSoft(v_pitch, 0.6 * v_at.x, 2.0));
+    through = mix(vec3(1.0), C_HI, 0.5) * (1.0 - edge);
+}
+#endif
+#endif
+```
+
+- `light` is what a ribbon gives off, linear as everywhere. `through` is how much of each colour it lets through from behind: 1 is clear
+  air, 0 is solid, and a colour is glass of that colour. What is lit behind a ribbon shines through it by itself.
+- Ribbon 0 is hindmost. There is no depth buffer: number them from the back to the front. One that is not there goes far off the
+  picture, `p = vec2(9.0)`.
+- A ribbon has no soft edge of its own. Let `light` go to 0 and `through` to 1 before `at.y` is -1 or 1, or give it a rim that may be sharp.
+- Each sub-frame is finished by itself, its ribbons and particles included, and then added up. A ribbon that moves is smeared, and
+  holds back only what was behind it at that moment.
+- They cost little: 835 of them took 3 ms a frame at 1440p with 4 samples on an RTX 2060 SUPER. The same light shafts looked up for
+  every pixel in the full-screen pass took 17.
+- A uniform that only the ribbons read is worked out for the scene all the same.
 
 ## 2. Art direction (the rules that make it look expensive)
 

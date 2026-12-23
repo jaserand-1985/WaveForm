@@ -115,11 +115,11 @@ fn main() -> Result<(), String> {
         }
         if let Some(title) = &case.title {
             let rgba = fs::read(title).map_err(|e| e.to_string())?;
-            draw.set_overlay(&RgbaImage::from_raw(w, h, rgba).ok_or("the title's size")?)?;
+            draw.set_overlay(Some(&RgbaImage::from_raw(w, h, rgba).ok_or("the title's size")?))?;
         }
         let palette = scenes::hex_to_linear(&colors).try_into().map_err(|_| "a look has five colors")?;
         if let Some(card) = &case.card {
-            draw.set_overlay(&title_card(w, h, &card.title, &card.artist, "", false)?)?;
+            draw.set_overlay(Some(&title_card(w, h, &card.title, &card.artist, "", false)?))?;
         }
         if let Some(sung) = &case.lyrics {
             let world = main.meta.get("disc_art").and_then(Value::as_str) != Some("emblem");

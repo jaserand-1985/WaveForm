@@ -35,6 +35,31 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Still Python: `tests\api_test.py` (it asks `WaveForm.exe` what the app asks), scripts in `tools\`, CI's `reference` job.
   `tools\drop_score.py` scores the Python drop finder only: before the Rust finder is changed it needs a Rust counterpart.
 
+## A new phoenix, of ribbons, and no titles (2026-12-23; not released)
+
+- The bird of Phoenix Rising looked "more like a Phoenix Rooster" to the owner of this copy, beside the one on their song's cover: "I
+  like the big wing span of yours but the flaming bird looks meaner", so "add best features of both". Its feathers need not be solid:
+  "the layers and shape of them can add a lot and still allow you to 'project' light / beats through them". They saw three versions as
+  stills (burning feathers, stained glass, clear glass), liked "the translucence of the wings more than the solid look", and took the
+  mix that was drawn next: wings of glass that burn at their edges, all the rest solid fire. The mountain, the ball, the moon and the
+  flight are as they were. How it is made: `docs/SCENES.md`, section 1c.
+- **Ribbons** are new in the engine for it (`docs/SCENES.md`, section 1d). Points of light only add up, so nothing made of them can lie
+  over anything else, and rows of feathers have to. A scene with `"ribbons": N` in its meta gets N strips drawn over its full-screen pass,
+  each over the ones before it, with how much of each colour goes through (`shaders.rs`, `gpu.rs` `Blend::Glass`, `render.rs`,
+  `shaders/post/add.glsl`). A look without them is drawn as before: 41 looks held against the engine before it, the same to the bit.
+- `look -- qa` on the owner's song, all of it: flash 0, red 0, dark 0, fog 0, jump 1.2, drop/x 1.82. At 1440p with 4 samples on an RTX
+  2060 SUPER a frame with the bird takes 116 ms, where the old bird took 105 beside it. Seen at full size and in consecutive frames:
+  both births, the beats, the flight, the folding, the ending; in nine palettes, and mirrored.
+- In Play it holds 60 pictures a second at 640, 960 and 1280 wide, none late: the birth and both drops, asked of the engine as the app asks.
+- **No titles.** "Remember no lyrics or even song titles need to be shown": their Title card is on Never. That takes the title away from
+  under the logo at the end as well. In Play it stayed there when it was switched off while a look was up; fixed (`Curtain::hang`).
+- Checks: `light_shines_through_a_ribbon_on_what_is_behind_it`, `each_sub_frame_has_its_own_ribbons`, `a_title_that_is_switched_off_is_gone`.
+- Their song was rendered with it in High, as they asked: 13,877 frames at 1440p in 23 minutes on an RTX 2060 SUPER, a whole-song draft
+  before it. No flash at all; no letters in the title's corner or under the logo; no still frame outside the fades; the sound 3.150 s
+  after the video's start, where the opening says it is. The two bursts are again the largest steps, on the frame of the drop. Held
+  against the frames before and after them, the places that change most for a single frame are the wings' ends on a beat and the
+  lightning: nothing pops. The video before it is kept beside it. They have not given their verdict yet.
+
 ## The owner's logo in glass, and a clock in every look (2026-12-22; not released)
 
 - The owner of this copy gave their own logo (a still and an animation of it) and said where it goes: "it only appear at the beginning
@@ -93,8 +118,9 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 
 - The owner of this copy: "starting with the volcano then having the phoenix rise out of it at a certain climax of the song/beat.
   Like a ball of fire building up at the top then exploding into the phoenix." One look, `phoenix_rising.glsl`: Volcano until the
-  climax, Phoenix after it, and between them a ball of fire that the kicks feed. What drives what stands at the top of the file, how
-  it is built in `docs/SCENES.md`, section 1c. Volcano and Phoenix are as they were. Role `"pick"` until the owner approves it.
+  climax, a phoenix after it (at first the one of Phoenix; its own since 2026-12-23), and between them a ball of fire that the kicks
+  feed. What drives what stands at the top of the file, how it is built in `docs/SCENES.md`, section 1c. Volcano and Phoenix are as they
+  were. Role `"pick"` until the owner approves it.
 - New in the engine: `engine/src/climax.rs` finds the climax once a song (the last big drop with 12 s or more after it; in a song
   without drops, where it steps up to its strongest) and works out how the ball grows and where the cover hangs. `render.rs` hands
   it to a look that declares `u_rise`, and moves the cover for one with `"climax": true` in its meta; only this one does.
@@ -125,8 +151,8 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   (`lyrics::clears`).
 - One whole song was rendered with it in High, as they asked: 13,688 frames at 1440p in 21 minutes on an RTX 2060 SUPER, no flash at
   all. A scan of the video found no still or black frame outside its fades; its two largest steps are the two bursts, on the frame of
-  the drop both times (80.017 and 168.017 s for 80.01 and 168.02), and nothing else comes to a third of them. They have not given
-  their verdict yet.
+  the drop both times (80.017 and 168.017 s for 80.01 and 168.02), and nothing else comes to a third of them. They liked it, but for "the
+  circle in the middle blocking the middle of the bird" (gone since: the logo's section) and then the bird itself (the section above it).
 - `look -- qa` on that song, all of it: flash 0, red 0, dark 0, fog 0, jump 1.0 outside the drops, drop/x 1.58. At 1440p with 4 samples
   a frame takes 70 to 77 ms on the mountain and in the flight, 113 in the burst and 103 to 109 with the bird over the mountain, where
   Volcano took 55 and Phoenix 53 beside it: a fifth more than before it learned all this.

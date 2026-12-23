@@ -99,16 +99,16 @@ impl Curtain {
         Self { fade_in, fade_out, duration, title: cfg["title"]["show"].as_str().unwrap_or("intro").to_string(), late, signs }
     }
 
-    /// Give the stage the title it shows, unless the settings leave titles out.
+    /// Give the stage the title it shows, or none where the settings leave titles out: at the start and under the logo.
     pub fn hang(&self, stage: &mut Stage, cfg: &Value, title: &str) -> Result<(), String> {
         if self.title == "off" {
-            return Ok(());
+            return stage.draw.set_overlay(None);
         }
         let words = |key: &str| cfg["title"][key].as_str().unwrap_or("");
         let (w, h) = stage.size;
         // The logo has just said who made it. At the end the title is under the logo.
         let artist = if self.signs.opening { "" } else { words("artist") };
-        stage.draw.set_overlay(&title_card(w, h, title, artist, words("font"), self.signs.credits)?)
+        stage.draw.set_overlay(Some(&title_card(w, h, title, artist, words("font"), self.signs.credits)?))
     }
 
     /// `t` seconds into the video: how much light is let through, and how much of the title shows. The title gives way to

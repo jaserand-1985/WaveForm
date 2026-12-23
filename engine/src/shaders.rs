@@ -10,6 +10,9 @@ use serde_json::Value;
 pub const STRIPS: usize = 4;
 /// Vertices of one full-screen pass: two triangles a band. A scene's particles follow them.
 pub const FULL: usize = 6 * STRIPS;
+/// The steps a ribbon is drawn in, from its one end to the other, and the vertices those are: two triangles a step.
+const STEPS: usize = 40;
+pub const RIBBON: usize = 6 * STEPS;
 
 const VERSION: &str = "#version 330 core\n";
 
@@ -60,6 +63,34 @@ void main(){
     )
 }
 
+/// The vertex stage of a scene's ribbons: `at` is how far along one a vertex is, 0 to 1, and which edge of it that is, -1 or 1.
+fn ribbon_vertex() -> String {
+    format!(
+        "
+void main(){{
+    int wfB = gl_VertexID / 6, wfK = gl_VertexID - wfB * 6, wfI = wfB / {STEPS};
+    vec2 at = vec2((float(wfB - wfI * {STEPS}) + (wfK == 2 || wfK == 3 || wfK == 5 ? 1.0 : 0.0)) / {:.1}, wfK == 1 || wfK >= 4 ? 1.0 : -1.0), p;
+    ribbon(wfI, at, p);
+    if(any(isnan(p)) || any(isinf(p))) p = vec2(9.0);
+    gl_Position = vec4((p * u_res.y - 2.0 * u_jitter) / u_res, 0.0, 1.0);
+}}",
+        STEPS as f64
+    )
+}
+
+/// The fragment stage of a scene's ribbons: the light each gives off, and how much of each color it lets through from behind.
+const RIBBON_FOOT: &str = "
+layout(location = 0, index = 0) out vec4 o_light;
+layout(location = 0, index = 1) out vec4 o_through;
+void main(){
+    vec3 light = vec3(0.0), through = vec3(1.0);
+    ribbon(light, through);
+    if(any(isnan(light)) || any(isinf(light)) || any(isnan(through))){ light = vec3(0.0); through = vec3(1.0); }
+    o_light = vec4(clamp(light, 0.0, 64.0), 0.0);
+    through = clamp(through, 0.0, 1.0);
+    o_through = vec4(through, dot(through, vec3(1.0 / 3.0)));
+}";
+
 /// Follows a scene's own source: calls its `scene()` and guards the result.
 const FOOT: &str = "
 #ifdef WF_PARTICLES
@@ -88,7 +119,7 @@ pub struct Source {
 }
 
 impl Source {
-    /// One of the passes after the scenes: "down", "up" or "composite".
+    /// One of the passes that are no scene: "down", "up", "composite" or "add".
     pub fn post(root: &Path, name: &str) -> Result<Self, String> {
         Ok(Self { vertex: screen_vertex(), fragment: read(root, "post", name)? })
     }
@@ -106,11 +137,32 @@ impl Source {
         };
         Ok(Self { vertex, fragment: format!("{head}#line 1\n{body}{FOOT}") })
     }
+
+    /// A scene's ribbons, if it has some: its file once more, with WF_RIBBON defined.
+    pub fn ribbons(root: &Path, meta: &Value) -> Result<Option<Self>, String> {
+        if ribbons(meta) == 0 {
+            return Ok(None);
+        }
+        let id = meta.get("id").and_then(Value::as_str).ok_or("a scene's meta has no id")?;
+        let body = read(root, "scenes", id)?;
+        let head = format!("{VERSION}{}\n#define WF_RIBBON\n", read(root, "lib", "common")?);
+        let vertex = format!("{head}#define WF_VERTEX\n#line 1\n{body}{}", ribbon_vertex());
+        Ok(Some(Self { vertex, fragment: format!("{head}#line 1\n{body}{RIBBON_FOOT}") }))
+    }
 }
 
 /// How many light particles a scene draws after its full-screen pass.
 pub fn particles(meta: &Value) -> usize {
-    meta.get("particles").and_then(Value::as_u64).unwrap_or(0) as usize
+    count(meta, "particles")
+}
+
+/// How many ribbons a scene draws between the two, the first one hindmost.
+pub fn ribbons(meta: &Value) -> usize {
+    count(meta, "ribbons")
+}
+
+fn count(meta: &Value, key: &str) -> usize {
+    meta.get(key).and_then(Value::as_u64).unwrap_or(0) as usize
 }
 
 fn read(root: &Path, folder: &str, name: &str) -> Result<String, String> {

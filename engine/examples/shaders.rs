@@ -17,7 +17,7 @@ fn main() -> Result<(), String> {
     let root = PathBuf::from(std::env::args_os().nth(1).ok_or("expected the project folder")?);
     let context = Context::open()?;
     eprintln!("{} | {}", context.renderer, context.version);
-    for name in ["down", "up", "composite"] {
+    for name in ["down", "up", "composite", "add"] {
         let source = Source::post(&root, name)?;
         show(name, &source, &context.program(&source)?);
     }
@@ -26,7 +26,11 @@ fn main() -> Result<(), String> {
     scenes.sort();
     for id in scenes {
         let meta = scene_meta(&root, &id)?;
-        show(&id, &Source::scene(&root, &meta)?, &context.scene(&root, &meta)?);
+        let (scene, ribbons) = context.scene(&root, &meta)?;
+        show(&id, &Source::scene(&root, &meta)?, &scene);
+        if let (Some(source), Some(program)) = (Source::ribbons(&root, &meta)?, &ribbons) {
+            show(&format!("{id}, its ribbons"), &source, program);
+        }
     }
     Ok(())
 }

@@ -82,10 +82,11 @@ impl Context {
         }
     }
 
-    /// Compile a scene. `meta` is `scenes::scene_meta`'s.
-    pub fn scene(&self, root: &Path, meta: &Value) -> Result<Program, String> {
+    /// Compile a scene, and its ribbons if it has some. `meta` is `scenes::scene_meta`'s.
+    pub fn scene(&self, root: &Path, meta: &Value) -> Result<(Program, Option<Program>), String> {
         let id = meta.get("id").and_then(Value::as_str).unwrap_or("?");
-        self.program(&Source::scene(root, meta)?).map_err(|e| format!("scene '{id}' failed to compile (line numbers are for {id}.glsl):\n{e}"))
+        let made = |source: Source| self.program(&source).map_err(|e| format!("scene '{id}' failed to compile (line numbers are for {id}.glsl):\n{e}"));
+        Ok((made(Source::scene(root, meta)?)?, Source::ribbons(root, meta)?.map(made).transpose()?))
     }
 }
 
@@ -127,6 +128,8 @@ pub enum Blend {
     Add,
     /// The new color covers the old by its alpha.
     Over,
+    /// Light through colored glass: the shader's first color adds to what its second color lets through of what is there.
+    Glass,
 }
 
 // SAFETY for every block below: the context is current on this thread for as long as `self` lives, the objects were made
@@ -259,6 +262,7 @@ impl Context {
                 Blend::Off => return self.gl.disable(glow::BLEND),
                 Blend::Add => self.gl.blend_func(glow::ONE, glow::ONE),
                 Blend::Over => self.gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA),
+                Blend::Glass => self.gl.blend_func_separate(glow::ONE, glow::SRC1_COLOR, glow::ZERO, glow::SRC1_ALPHA),
             }
             self.gl.enable(glow::BLEND);
         }
@@ -375,7 +379,7 @@ pub struct Uniform {
 /// Check that the graphics card can start the renderer: open a context and compile the passes every video needs.
 pub fn probe(root: &Path) -> Result<(), String> {
     let context = Context::open()?;
-    for name in ["down", "up", "composite"] {
+    for name in ["down", "up", "composite", "add"] {
         context.program(&Source::post(root, name)?).map_err(|e| format!("{name}.glsl: {e}"))?;
     }
     Ok(())
@@ -533,7 +537,7 @@ mod wgl {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shaders::{FULL, STRIPS};
+    use crate::shaders::{FULL, RIBBON, STRIPS};
 
     /// Run with `cargo test -- --ignored`.
     #[test]
@@ -558,6 +562,56 @@ mod tests {
                 let (x, y) = (i as u32 % w, i as u32 / w);
                 assert_eq!(p, [(x % 128) as u8, (y % 128) as u8, 10], "{w}x{h}, pixel {i}");
             }
+        }
+    }
+
+    /// Four ribbons over a grey picture: a solid red one, a pane of glass half over it, one that is not there and one that
+    /// went wrong. Every step of a pane is drawn once, or its seams would hold back the light twice.
+    #[test]
+    #[ignore = "needs a graphics card with OpenGL 3.3"]
+    fn light_shines_through_a_ribbon_on_what_is_behind_it() {
+        const PANES: &str = "
+vec4 scene(vec2 p, vec2 uv){ return vec4(0.6); }
+#ifdef WF_RIBBON
+#ifdef WF_VERTEX
+flat out int v_id;
+void ribbon(int id, vec2 at, out vec2 p){
+    v_id = id;
+    p = vec2((id == 0 ? -4.0 : id == 1 ? -2.0 : 2.0) + (id == 3 ? 2.0 : 4.0) * at.x, 2.0 * at.y);
+    if(id == 2) p = vec2(9.0);
+}
+#else
+flat in int v_id;
+void ribbon(out vec3 light, out vec3 through){
+    light = v_id == 0 ? vec3(0.4, 0.0, 0.0) : v_id == 1 ? vec3(0.0, 0.2, 0.0) : vec3(1.0);
+    through = v_id == 1 ? vec3(0.5, 1.0, 0.0) : vec3(0.0);
+    if(v_id == 3) light /= vec3(0.0 * u_res.x);
+}
+#endif
+#endif
+";
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("shaders/lib/common.glsl");
+        let root = std::env::temp_dir().join(format!("waveform-panes-{}", std::process::id()));
+        for folder in ["shaders/lib", "shaders/scenes"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        std::fs::copy(from, root.join("shaders/lib/common.glsl")).unwrap();
+        std::fs::write(root.join("shaders/scenes/panes.glsl"), PANES).unwrap();
+        let context = Context::open().unwrap();
+        let made = context.scene(&root, &serde_json::json!({"id": "panes", "ribbons": 4}));
+        std::fs::remove_dir_all(&root).unwrap();
+        let (scene, ribbons) = made.unwrap();
+        let (w, h) = (256, 64);
+        let target = context.target(w, h, Format::Rgba).unwrap();
+        for (program, blend, vertices) in [(&scene, Blend::Add, FULL), (&ribbons.unwrap(), Blend::Glass, 4 * RIBBON)] {
+            context.blend(blend);
+            context.start(program).set("u_res", [f64::from(w), f64::from(h)]).set("u_weight", 1.);
+            context.triangles(0..vertices);
+        }
+        for (i, p) in context.read(&target).unwrap().chunks(3).enumerate() {
+            let quarter = i as u32 % w / (w / 4);
+            let right: [u8; 3] = [[102, 0, 0], [51, 51, 0], [77, 204, 0], [153, 153, 153]][quarter as usize];
+            assert!(p.iter().zip(right).all(|(a, b)| a.abs_diff(b) <= 1), "quarter {quarter}, pixel {i}: {p:?}, not {right:?}");
         }
     }
 }

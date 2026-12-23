@@ -156,13 +156,9 @@ pub fn checked_scene(root: &Path, stem: &str, pals: &Map<String, Value>) -> (Opt
     if !pals.contains_key(demo) {
         bad.push(format!("{stem}: demo_palette '{demo}' is not in palettes.json"));
     }
-    if let Some(p) = obj.get("particles") {
-        let ok = match p {
-            Value::Number(n) => n.as_i64().map(|v| (0..=2_000_000).contains(&v)).unwrap_or(false),
-            _ => false,
-        };
-        if !ok {
-            bad.push(format!("{stem}: particles must be a whole number from 0 to 2000000"));
+    for (key, most) in [("particles", 2_000_000), ("ribbons", 4_000)] {
+        if obj.get(key).is_some_and(|v| !v.as_i64().is_some_and(|v| (0..=most).contains(&v))) {
+            bad.push(format!("{stem}: {key} must be a whole number from 0 to {most}"));
         }
     }
     if let Some(mood) = obj.get("mood") {
