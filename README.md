@@ -66,6 +66,12 @@ climbs into the night after a star, and at the end it burns down to its heart wh
 more than one drop as a **climax** (in Drops) and it goes back into the fire and is born again on each. A moon crosses the sky
 meanwhile, a thin crescent when the song begins and full when it ends.
 
+**Inscribed**, under **Pick**, is a torn coat tied to a staff, flying before the sun. The words that Captain Moroni wrote on
+his (Alma 46:12) are painted on it letter by letter, each begun on a beat, and the last one is dry just before the song
+ends. At first it is night and the letters are the only fire there is. A drop raises the staff: the wind takes the cloth,
+the clouds open, the sun shines through the weave and every word catches fire. Kicks send folds down the cloth and rings of
+light through it.
+
 **Cathedral**, under **Pick**, makes the song's cover the great window of a dark nave standing in still water. Notes
 light the window's petals and run down the vault toward you, and candles burn as tall as their pitch is loud. The light
 drains away while a drop builds; when it lands the walls turn to stained glass and panes of it float in the air.

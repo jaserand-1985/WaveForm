@@ -376,6 +376,39 @@ What it took:
   quarter of a frame in the low flight.
 - The cover hangs in front of the camera at a distance of its own (`AWAY`), which keeps it off the land all the way up.
 
+**Inscribed** (`inscribed.glsl`, **Look → Pick**) is one thing and nothing beside it: a torn cloth on a staff, with words on it that
+are written all song long. The cloth is 512 ribbons (four parts of 128 rows, section 1d), 136 more are its loose threads and 30 the light
+that goes on through its holes; the sky and the staff are the full-screen pass; 3,900 points are sparks and dust.
+
+`engine/src/quill.rs` works out once a song when each letter is begun (on the beat nearest to its even place), and the weather. A scene
+that wants these declares them itself. Each value comes with its pace a second after it:
+
+| Uniform | What it says |
+|---|---|
+| `vec4 u_quill` | Letters the painting is ahead of an even pace; how near the eye is, 0 the whole cloth, 1 near the brush, 1.6 at the song's start |
+| `vec4 u_weather` | How light it is, 0 night to 1 day and a little more in the last drops; how hard the wind blows, 1 as in a drop |
+| `vec4 u_banner` | How far up the staff is raised, 0 to 1; how much the words are on fire, 1 as a big drop begins |
+
+- **The cloth keeps its length.** A place on it is found by walking from the staff in 8 cm steps, each step in the direction the wind
+  gives that part (`lean_`). Shifted sideways by a wave instead, a cloth stretches like rubber. Between its three rips each strip flies by itself.
+- **Light comes through it.** What lights it is behind it, so it is brightest where it stands straight to the sun and where the sun itself is
+  behind it (`back`, `glow_`), and thin places are lighter than thick ones (`worn`). Light on its near side alone makes paper of it.
+- **Its far side is the lit one.** In a strong wind a torn end folds over and shows us that side (`faces`). Without the sun's light on it the
+  fold was a black gap in the cloth for a few frames, dozens of times in a song. No still had shown it: the whole-song draft did.
+- **A weave has two ranges.** From afar it is a grid that fades out before it can shimmer; near by each thread goes over one and under the
+  next (`weave`). What a pixel covers says which.
+- **Torn, not cut.** `whole()` is how far inside its outline a place is: edges, rips, tears and holes in one distance. Past it single threads
+  stand out, along the cloth and across it.
+- **The letters are strokes of a broad brush** (`capital`), thick down and thin across, a little different each time. One number says how hot
+  each is (`heat`), and what it shines with comes from that (`glowing`).
+- **By day a glowing letter needs a dark edge**: against a bright cloth, light on light cannot be read. The cloth beside a hot letter is
+  burnt a little (`writing().w`). By night nothing of that is needed.
+- **A light that has to land on a beat starts before it.** The clouds take a moment to open, so they begin 0.07 s before a big drop.
+- **A wave, not a blink.** A kick's light starts at the sun and runs over the cloth (`beats`). Each place swings by a tenth or more, the
+  whole picture by a third of that, so many kicks a second do not make it flash.
+- The eye goes along the lines without a jump: `along()` goes on from the end of a line to the start of the next, and the eye follows the
+  mean of the last two letters' way.
+
 ## 1d. Optional ribbons
 
 For shapes that lie over each other, such as feathers, petals or panes of glass, the engine draws ribbons: strips of 40 steps, over the
@@ -415,6 +448,11 @@ void ribbon(out vec3 light, out vec3 through){
 - They cost little: 835 of them took 3 ms a frame at 1440p with 4 samples on an RTX 2060 SUPER. The same light shafts looked up for
   every pixel in the full-screen pass took 17.
 - A uniform that only the ribbons read is worked out for the scene all the same.
+- **When they hide most of the picture**, the full-screen pass is drawn for nothing there. With `"hides": true` in the metadata the file is
+  compiled a third time, with `WF_HIDE` defined beside `WF_RIBBON`, and gives `bool hides()` for the ribbons' fragment stage: true where
+  nothing behind that ribbon will be seen. Those places are marked first, and the full-screen pass is not run on them, so leave out of
+  that vertex stage whatever `hides()` does not need. `through` still lets light through there, but what is behind is black; what should
+  still glimmer through is added to `light` (Inscribed's `clearly()`). It took Inscribed from 195 to 124 ms a frame at 4K.
 
 ## 2. Art direction (the rules that make it look expensive)
 

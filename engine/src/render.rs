@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::cover::Middle;
-use crate::gpu::{Blend, Context, Format, Program, Running, Target, Texture};
+use crate::gpu::{Blend, Context, Format, Hide, Program, Running, Target, Texture};
 use crate::growth;
 use crate::logo::{self, Logo};
 use crate::lyric_track::{Now, Track};
@@ -145,7 +145,8 @@ impl Scene {
     }
 
     fn programs(&self) -> impl Iterator<Item = &Program> {
-        [Some(&self.program), self.ribbons.as_ref().map(|r| &r.program)].into_iter().flatten()
+        let ribbons = self.ribbons.as_ref();
+        [Some(&self.program), ribbons.map(|r| &r.program), ribbons.and_then(|r| r.hiding.as_ref())].into_iter().flatten()
     }
 
     fn reads(&self, uniform: &str) -> bool {
@@ -156,6 +157,8 @@ impl Scene {
 /// The ribbons of a scene, which it draws over its full-screen pass and under its particles, each over the ones before it.
 struct Ribbons {
     program: Program,
+    /// Marks where they hide the full-screen pass, so that it is not drawn there.
+    hiding: Option<Program>,
     count: usize,
     /// One sub-frame. A ribbon is before what is behind it at that moment only, so each is finished here before it is added up.
     sheet: Target,
@@ -362,8 +365,8 @@ impl Renderer {
     pub fn scene(&self, id: &str) -> Result<Scene, String> {
         let meta = scenes::scene_meta(&self.root, id)?;
         let (disc, _, fx) = scenes::disc_spec(&self.root, &meta)?;
-        let (program, ribbons) = self.context.scene(&self.root, &meta)?;
-        for program in [Some(&program), ribbons.as_ref()].into_iter().flatten() {
+        let (program, ribbons, hiding) = self.context.scene(&self.root, &meta)?;
+        for program in [Some(&program), ribbons.as_ref(), hiding.as_ref()].into_iter().flatten() {
             let running = self.context.start(program);
             for (unit, name) in ["u_spec", "u_wave", "u_prev", "u_art", "u_noise", "u_ring", "u_memory", "u_land"].into_iter().enumerate() {
                 running.set(name, unit as i32);
@@ -382,7 +385,10 @@ impl Renderer {
             fx: ["shade", "rays", "dust", "shock", "rim", "reach", "pulse"].map(|k| fx[k]),
             particles: shaders::particles(&meta),
             ribbons: ribbons
-                .map(|program| Ok::<_, String>(Ribbons { program, count: shaders::ribbons(&meta), sheet: self.context.target(w, h, Format::Light)? }))
+                .map(|program| {
+                    let sheet = if hiding.is_some() { self.context.deep_target(w, h, Format::Light) } else { self.context.target(w, h, Format::Light) };
+                    Ok::<_, String>(Ribbons { program, hiding, count: shaders::ribbons(&meta), sheet: sheet? })
+                })
                 .transpose()?,
             pictures: (0..if feedback { 2 } else { 1 }).map(|_| self.context.target(w, h, Format::Light)).collect::<Result<_, _>>()?,
             disc,
@@ -653,6 +659,7 @@ impl Renderer {
         }
         let climax = scene.reads("u_rise").then(|| show.climax());
         let strokes = scene.reads("u_strokes").then(|| show.wingbeat().at(now.time));
+        let page = ["u_quill", "u_weather", "u_banner"].iter().any(|name| scene.reads(name)).then(|| show.quill().at(now.index, show.frames.fps));
         let clock = (scene.reads("u_clock") || scene.reads("u_clock_ago")).then(|| show.clock(now.index, scene.pace));
 
         let (fit, _, light) = self.framing;
@@ -700,6 +707,9 @@ impl Renderer {
             if let Some(strokes) = &strokes {
                 run.set("u_strokes", &strokes[..]);
             }
+            if let Some(page) = &page {
+                run.set("u_quill", page.quill).set("u_weather", page.weather).set("u_banner", page.banner);
+            }
         }
 
         gpu.blend(Blend::Add);
@@ -723,10 +733,17 @@ impl Renderer {
             };
             if let Some(ribbons) = &scene.ribbons {
                 gpu.clear(&ribbons.sheet);
+                if let Some(hiding) = &ribbons.hiding {
+                    begin(hiding);
+                    gpu.hide(Hide::Mark);
+                    gpu.triangles(0..RIBBON * ribbons.count);
+                    gpu.hide(Hide::Behind);
+                }
             }
             begin(&scene.program);
             self.in_pieces(0, FULL, |r| gpu.triangles(r));
             if let Some(ribbons) = &scene.ribbons {
+                gpu.hide(Hide::Off);
                 begin(&ribbons.program);
                 gpu.blend(Blend::Glass);
                 gpu.triangles(0..RIBBON * ribbons.count);

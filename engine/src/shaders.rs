@@ -91,6 +91,14 @@ void main(){
     o_through = vec4(through, dot(through, vec3(1.0 / 3.0)));
 }";
 
+/// The fragment stage of the pass that marks where a scene's ribbons hide its full-screen pass.
+const HIDE_FOOT: &str = "
+out vec4 o_none;
+void main(){
+    if(!hides()) discard;
+    o_none = vec4(0.0);
+}";
+
 /// Follows a scene's own source: calls its `scene()` and guards the result.
 const FOOT: &str = "
 #ifdef WF_PARTICLES
@@ -140,14 +148,21 @@ impl Source {
 
     /// A scene's ribbons, if it has some: its file once more, with WF_RIBBON defined.
     pub fn ribbons(root: &Path, meta: &Value) -> Result<Option<Self>, String> {
-        if ribbons(meta) == 0 {
-            return Ok(None);
-        }
+        if ribbons(meta) == 0 { Ok(None) } else { Self::of_ribbons(root, meta, "", RIBBON_FOOT).map(Some) }
+    }
+
+    /// The pass that marks where a scene's ribbons hide its full-screen pass, if it says that they do: its file a third time, with
+    /// WF_HIDE defined as well.
+    pub fn hiding(root: &Path, meta: &Value) -> Result<Option<Self>, String> {
+        if ribbons(meta) == 0 || !hides(meta) { Ok(None) } else { Self::of_ribbons(root, meta, "#define WF_HIDE\n", HIDE_FOOT).map(Some) }
+    }
+
+    fn of_ribbons(root: &Path, meta: &Value, more: &str, foot: &str) -> Result<Self, String> {
         let id = meta.get("id").and_then(Value::as_str).ok_or("a scene's meta has no id")?;
         let body = read(root, "scenes", id)?;
-        let head = format!("{VERSION}{}\n#define WF_RIBBON\n", read(root, "lib", "common")?);
+        let head = format!("{VERSION}{}\n#define WF_RIBBON\n{more}", read(root, "lib", "common")?);
         let vertex = format!("{head}#define WF_VERTEX\n#line 1\n{body}{}", ribbon_vertex());
-        Ok(Some(Self { vertex, fragment: format!("{head}#line 1\n{body}{RIBBON_FOOT}") }))
+        Ok(Self { vertex, fragment: format!("{head}#line 1\n{body}{foot}") })
     }
 }
 
@@ -159,6 +174,11 @@ pub fn particles(meta: &Value) -> usize {
 /// How many ribbons a scene draws between the two, the first one hindmost.
 pub fn ribbons(meta: &Value) -> usize {
     count(meta, "ribbons")
+}
+
+/// Whether its ribbons say where they hide the full-screen pass, which then is not drawn there.
+fn hides(meta: &Value) -> bool {
+    meta.get("hides").and_then(Value::as_bool).unwrap_or(false)
 }
 
 fn count(meta: &Value, key: &str) -> usize {

@@ -35,6 +35,28 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Still Python: `tests\api_test.py` (it asks `WaveForm.exe` what the app asks), scripts in `tools\`, CI's `reference` job.
   `tools\drop_score.py` scores the Python drop finder only: before the Rust finder is changed it needs a Rust counterpart.
 
+## Inscribed, a new look under Pick (2026-12-23; not released)
+
+- The owner of this copy asked for "cool options" for a Christian song about Captain Moroni (Alma 46). Of its cover they said it "has
+  nothing to do with the song": it was "a torn garment or cloth that was raised from a staff or sword". Three looks were drawn as stills; the
+  first ones, with a crowd and a city in them, were too much: "Not sure I need crowds and castles and stuff. I don't want it to distract
+  from what [it] stands for. I would rather it be the focus." They took the second: the cloth fills the picture, nobody is in it, and the
+  words of Alma 46:12 are painted on it. That is scripture, not the song's lyrics and not a title, so "no lyrics" stands.
+- `shaders/scenes/inscribed.glsl` and `engine/src/quill.rs`; how it is made: `docs/SCENES.md`, section 1c. The writing is the song's clock:
+  70 letters, each begun on a beat, about one a bar in a song of four minutes.
+- The song's own colours are set by hand (night blue to linen gold), so nothing of the cover is in the video, not even its colours.
+- New in the engine: `"hides": true` (`docs/SCENES.md`, section 1d). A look whose ribbons cover most of the picture marks those places first,
+  and its full-screen pass is not run there. Here the sky behind the cloth took three quarters of a frame's time.
+- `look -- qa` on the owner's song, all of it: flash 0.5 (3 at most), over 0, red 0.5, fog 0, jump 4.8, drop/x 2.79, dark 0.1 % (its first half
+  second comes up out of the opening's dark). At 1440p with 4 samples on an RTX 2060 SUPER a frame takes 60 ms; one of Phoenix Rising's 118.
+  Seen in 4 seeds, all 16 palettes and at full size: both big drops, the kicks after them, the night, the break and the ending.
+- The whole-song draft showed what no still had: where a torn end folded over in the wind, the side that came to the front was black, a gap in
+  the cloth for a few frames, dozens of times. It has the sun on it now, as it should: the sun is behind the cloth.
+- In Play it holds 60 pictures a second at 640, 960 and 1280 wide, none late, from the first big drop on: asked of the engine as the app asks.
+- They chose it ("I like number 2"), so their song is rendered with it in High after a whole-song draft.
+- Checks: `what_ribbons_hide_is_not_drawn`, five of `quill.rs`, and the letters and the rest at the end held to the shader
+  (`a_scene_takes_as_many_rows_as_it_is_handed`).
+
 ## A new phoenix, of ribbons, and no titles (2026-12-23; not released)
 
 - The bird of Phoenix Rising looked "more like a Phoenix Rooster" to the owner of this copy, beside the one on their song's cover: "I

@@ -1,12 +1,12 @@
 //! Every look and every ring compiles and draws on this machine's graphics card. A release runs this before it builds
 //! (`release.ps1`), since CI has no graphics card.
 use image::{Rgb, RgbImage};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use waveform_engine::{
     config,
     looks::Look,
     projection::{EXACT, ExactEvent, Track},
-    scenes,
+    quill, scenes,
     stage::{Song, Stage},
     video::Curtain,
 };
@@ -69,6 +69,18 @@ fn copied(from: &Path, to: &Path) {
             std::fs::copy(&path, &to).unwrap();
         }
     }
+}
+
+/// What looks are drawn from, copied to a folder of its own, with one look more.
+fn with_a_look(name: &str, source: &str) -> PathBuf {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let with = std::env::temp_dir().join(format!("waveform-{name}-{}", std::process::id()));
+    for folder in ["shaders", "assets"] {
+        copied(&root.join(folder), &with.join(folder));
+    }
+    std::fs::copy(root.join("palettes.json"), with.join("palettes.json")).unwrap();
+    std::fs::write(with.join(format!("shaders/scenes/{name}.glsl")), source).unwrap();
+    with
 }
 
 /// Every look shows how far the song is, from its first second to its last (docs/ART_DIRECTION.md, 4b). With a clock that is a
@@ -142,13 +154,7 @@ void ribbon(out vec3 light, out vec3 through){ light = vec3(0.02, 0.05, 0.1); th
 #endif
 "#;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let with = std::env::temp_dir().join(format!("waveform-ribbons-{}", std::process::id()));
-    for folder in ["shaders", "assets"] {
-        copied(&root.join(folder), &with.join(folder));
-    }
-    std::fs::copy(root.join("palettes.json"), with.join("palettes.json")).unwrap();
-    std::fs::write(with.join("shaders/scenes/panes.glsl"), PANES).unwrap();
-    let (cfg, song) = (config::load(None, root, false).unwrap(), song());
+    let (with, cfg, song) = (with_a_look("panes", PANES), config::load(None, root, false).unwrap(), song());
     let look = Look { main: "panes".into(), palette: "static".into(), seed: 0.37, ..Look::default() };
     let drawn = |samples: usize| {
         let mut stage = Stage::new(&with, 320, 180, samples).unwrap();
@@ -161,6 +167,45 @@ void ribbon(out vec3 light, out vec3 through){ light = vec3(0.02, 0.05, 0.1); th
     // Four are smoother than one along the edges, and only there.
     let other = one.iter().zip(&four).filter(|(a, b)| a.abs_diff(**b) > 3).count();
     assert!(other < one.len() / 25, "{other} of {} values are others", one.len());
+}
+
+/// Where a look's ribbons say that they hide it (`"hides"`), its full-screen pass is not drawn. Everywhere else nothing changes.
+#[test]
+#[ignore = "needs a graphics card with OpenGL 3.3"]
+fn what_ribbons_hide_is_not_drawn() {
+    // One pane before all of it, as clear as air, which says that it hides the left half.
+    const PANE: &str = r#"/* meta {"title": "Pane", "family": "test", "roles": ["pick"], "energy": 1, "demo_palette": "static", "ribbons": 1, "hides": HIDES,
+ "cover": "world", "rings": ["none"], "post": {"bloom": 0.0, "grain": 0.0, "ca": 0.0}} */
+vec4 scene(vec2 p, vec2 uv){ return vec4(0.5, 0.35, 0.2, 0.0); }
+#ifdef WF_RIBBON
+#ifdef WF_VERTEX
+out float v_x;
+void ribbon(int id, vec2 at, out vec2 p){ p = vec2(4.0 * at.x - 2.0, 1.2 * at.y); v_x = p.x; }
+#else
+in float v_x;
+bool hides(){ return v_x < 0.0; }
+void ribbon(out vec3 light, out vec3 through){ light = vec3(0.0); through = vec3(1.0); }
+#endif
+#endif
+"#;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let (cfg, song) = (config::load(None, root, false).unwrap(), song());
+    let look = Look { main: "pane".into(), palette: "static".into(), seed: 0.37, ..Look::default() };
+    let drawn = |hides: &str, samples: usize| {
+        let with = with_a_look("pane", &PANE.replace("HIDES", hides));
+        let mut stage = Stage::new(&with, 320, 180, samples).unwrap();
+        let act = stage.prepare(&cfg, &song, &look, None, 60).unwrap();
+        let rgb = stage.still(&act, 4 * 60).unwrap();
+        std::fs::remove_dir_all(&with).unwrap();
+        let half = |from: usize| rgb.chunks_exact(3 * 320).flat_map(|row| row[3 * from..3 * (from + 158)].to_vec()).collect::<Vec<_>>();
+        (half(0), half(162))
+    };
+    for samples in [1, 4] {
+        let ((left, right), (all_left, all_right)) = (drawn("true", samples), drawn("false", samples));
+        assert!(*all_left.iter().min().unwrap() > 20, "the look is dark");
+        assert!(*left.iter().max().unwrap() < 4, "{samples}: up to {} where it is hidden", left.iter().max().unwrap());
+        assert!(right == all_right, "{samples}: it changed where nothing hides it");
+    }
 }
 
 /// Switched off while a look plays, titles are gone from the next picture on: from the corner and from under the owner's logo.
@@ -198,12 +243,16 @@ fn an_eye_goes_with_what_it_is_in() {
 #[test]
 fn a_scene_takes_as_many_rows_as_it_is_handed() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    for id in ["phoenix", "leviathan", "volcano", "phoenix_rising"] {
+    for id in ["phoenix", "leviathan", "volcano", "phoenix_rising", "inscribed"] {
         let scene = std::fs::read_to_string(root.join(format!("shaders/scenes/{id}.glsl"))).unwrap();
         assert!(scene.contains(&format!("uniform vec4 u_strokes[{}]", waveform_engine::wingbeat::ROWS)), "{id}");
     }
     let record = std::fs::read_to_string(root.join("shaders/scenes/revolution.glsl")).unwrap();
     assert!(record.contains(&format!("LROWS = {}.0, LCOLS = {}.0;", waveform_engine::record::ROWS, waveform_engine::record::COLS)));
+    // And as many letters, each with as much time as the engine gives it.
+    let words = std::fs::read_to_string(root.join("shaders/scenes/inscribed.glsl")).unwrap();
+    assert!(words.contains(&format!("LETTERS = {}.0;", quill::LETTERS)));
+    assert!(words.contains(&format!("(u_dur - min({:?}, {:?} * u_dur)) / LETTERS", quill::REST, quill::REST_SHARE)));
     let common = std::fs::read_to_string(root.join("shaders/lib/common.glsl")).unwrap();
     assert!(common.contains(&format!("uniform vec4 u_discharge[{}]", waveform_engine::voltage::ROWS)));
 }

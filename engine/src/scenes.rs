@@ -161,6 +161,9 @@ pub fn checked_scene(root: &Path, stem: &str, pals: &Map<String, Value>) -> (Opt
             bad.push(format!("{stem}: {key} must be a whole number from 0 to {most}"));
         }
     }
+    if obj.get("hides").is_some_and(|v| !v.is_boolean()) {
+        bad.push(format!("{stem}: hides must be true or false"));
+    }
     if let Some(mood) = obj.get("mood") {
         let ok = mood.as_array().map(|a| a.len() == 2 && a.iter().all(|x| x.as_f64().map(|v| (0.0..=1.0).contains(&v)).unwrap_or(false))).unwrap_or(false);
         if !ok {

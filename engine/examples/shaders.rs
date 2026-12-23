@@ -26,10 +26,13 @@ fn main() -> Result<(), String> {
     scenes.sort();
     for id in scenes {
         let meta = scene_meta(&root, &id)?;
-        let (scene, ribbons) = context.scene(&root, &meta)?;
+        let (scene, ribbons, hiding) = context.scene(&root, &meta)?;
         show(&id, &Source::scene(&root, &meta)?, &scene);
         if let (Some(source), Some(program)) = (Source::ribbons(&root, &meta)?, &ribbons) {
             show(&format!("{id}, its ribbons"), &source, program);
+        }
+        if let (Some(source), Some(program)) = (Source::hiding(&root, &meta)?, &hiding) {
+            show(&format!("{id}, what they hide"), &source, program);
         }
     }
     Ok(())

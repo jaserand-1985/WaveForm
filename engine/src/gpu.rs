@@ -82,11 +82,11 @@ impl Context {
         }
     }
 
-    /// Compile a scene, and its ribbons if it has some. `meta` is `scenes::scene_meta`'s.
-    pub fn scene(&self, root: &Path, meta: &Value) -> Result<(Program, Option<Program>), String> {
+    /// Compile a scene, its ribbons if it has some, and the pass that marks what they hide. `meta` is `scenes::scene_meta`'s.
+    pub fn scene(&self, root: &Path, meta: &Value) -> Result<(Program, Option<Program>, Option<Program>), String> {
         let id = meta.get("id").and_then(Value::as_str).unwrap_or("?");
         let made = |source: Source| self.program(&source).map_err(|e| format!("scene '{id}' failed to compile (line numbers are for {id}.glsl):\n{e}"));
-        Ok((made(Source::scene(root, meta)?)?, Source::ribbons(root, meta)?.map(made).transpose()?))
+        Ok((made(Source::scene(root, meta)?)?, Source::ribbons(root, meta)?.map(made).transpose()?, Source::hiding(root, meta)?.map(made).transpose()?))
     }
 }
 
@@ -117,6 +117,8 @@ impl Format {
 pub struct Target {
     pub texture: Texture,
     framebuffer: glow::Framebuffer,
+    /// It can keep marks (`Context::hide`).
+    deep: bool,
     pub width: u32,
     pub height: u32,
 }
@@ -130,6 +132,17 @@ pub enum Blend {
     Over,
     /// Light through colored glass: the shader's first color adds to what its second color lets through of what is there.
     Glass,
+}
+
+/// What a pass has to do with the marks of a deep target.
+#[derive(Clone, Copy)]
+pub enum Hide {
+    /// Nothing.
+    Off,
+    /// It leaves marks, and no light.
+    Mark,
+    /// It stays off the marked places: its shader is not even run there.
+    Behind,
 }
 
 // SAFETY for every block below: the context is current on this thread for as long as `self` lives, the objects were made
@@ -234,7 +247,25 @@ impl Context {
             }
             framebuffer
         };
-        let target = Target { texture, framebuffer, width, height };
+        let target = Target { texture, framebuffer, deep: false, width, height };
+        self.clear(&target);
+        Ok(target)
+    }
+
+    /// A black target that can keep marks (`hide`).
+    pub fn deep_target(&self, width: u32, height: u32, format: Format) -> Result<Target, String> {
+        let mut target = self.target(width, height, format)?;
+        unsafe {
+            let marks = self.gl.create_renderbuffer()?;
+            self.gl.bind_renderbuffer(glow::RENDERBUFFER, Some(marks));
+            self.gl.renderbuffer_storage(glow::RENDERBUFFER, glow::DEPTH_COMPONENT24, width as i32, height as i32);
+            self.gl.framebuffer_renderbuffer(glow::FRAMEBUFFER, glow::DEPTH_ATTACHMENT, glow::RENDERBUFFER, Some(marks));
+            let status = self.gl.check_framebuffer_status(glow::FRAMEBUFFER);
+            if status != glow::FRAMEBUFFER_COMPLETE {
+                return Err(format!("the graphics card cannot keep marks in a {width}x{height} picture (status {status:#x})"));
+            }
+        }
+        target.deep = true;
         self.clear(&target);
         Ok(target)
     }
@@ -247,12 +278,12 @@ impl Context {
         }
     }
 
-    /// Aim at `target` and make it black and transparent.
+    /// Aim at `target` and make it black and transparent, without a mark.
     pub fn clear(&self, target: &Target) {
         self.aim(target);
         unsafe {
             self.gl.clear_color(0., 0., 0., 0.);
-            self.gl.clear(glow::COLOR_BUFFER_BIT);
+            self.gl.clear(glow::COLOR_BUFFER_BIT | if target.deep { glow::DEPTH_BUFFER_BIT } else { 0 });
         }
     }
 
@@ -265,6 +296,21 @@ impl Context {
                 Blend::Glass => self.gl.blend_func_separate(glow::ONE, glow::SRC1_COLOR, glow::ZERO, glow::SRC1_ALPHA),
             }
             self.gl.enable(glow::BLEND);
+        }
+    }
+
+    /// Everything here is drawn at one depth, so a mark is that depth, and only what lies before it can be drawn on it: nothing.
+    pub fn hide(&self, how: Hide) {
+        let (light, marks) = (!matches!(how, Hide::Mark), !matches!(how, Hide::Behind));
+        unsafe {
+            self.gl.color_mask(light, light, light, light);
+            self.gl.depth_mask(marks);
+            match how {
+                Hide::Off => return self.gl.disable(glow::DEPTH_TEST),
+                Hide::Mark => self.gl.depth_func(glow::ALWAYS),
+                Hide::Behind => self.gl.depth_func(glow::LESS),
+            }
+            self.gl.enable(glow::DEPTH_TEST);
         }
     }
 
@@ -600,7 +646,8 @@ void ribbon(out vec3 light, out vec3 through){
         let context = Context::open().unwrap();
         let made = context.scene(&root, &serde_json::json!({"id": "panes", "ribbons": 4}));
         std::fs::remove_dir_all(&root).unwrap();
-        let (scene, ribbons) = made.unwrap();
+        let (scene, ribbons, hiding) = made.unwrap();
+        assert!(hiding.is_none());
         let (w, h) = (256, 64);
         let target = context.target(w, h, Format::Rgba).unwrap();
         for (program, blend, vertices) in [(&scene, Blend::Add, FULL), (&ribbons.unwrap(), Blend::Glass, 4 * RIBBON)] {

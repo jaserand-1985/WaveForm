@@ -32,6 +32,7 @@ pub mod overlay;
 pub mod pillow;
 pub mod playback;
 pub mod projection;
+pub mod quill;
 mod raster;
 pub mod record;
 pub mod render;
