@@ -281,7 +281,8 @@ pub fn open_encoder(
     gpu: Option<&GpuEncoder>,
     qp: i64,
 ) -> std::io::Result<Child> {
-    let acodec = if lead <= 0. && audio_codec(audio) == "aac" { vec!["copy"] } else { vec!["aac", "-b:a", "384k"] };
+    // The coder is named because the one ffmpeg 9.1 takes by itself (nmr) can loop forever on the first sound after silence.
+    let acodec = if lead <= 0. && audio_codec(audio) == "aac" { vec!["copy"] } else { vec!["aac", "-b:a", "384k", "-aac_coder", "twoloop"] };
     // Real silence before the song. A track that starts late is out of time in some players.
     let silence = if lead > 0. { vec!["-af".to_string(), format!("adelay={:.3}:all=1", 1000. * lead)] } else { vec![] };
     let (video, pix) = video_args(fps, crf, preset, gpu, qp);
@@ -396,5 +397,40 @@ mod tests {
         assert!(output.status.success());
         assert_eq!(output.stdout.iter().filter(|&&b| b == 0xab).count(), BYTES);
         assert_eq!(output.stderr.iter().filter(|&&b| b == 0xcd).count(), BYTES);
+    }
+
+    /// Without a coder named, ffmpeg 9.1 never came back from some of these.
+    #[test]
+    #[ignore = "needs ffmpeg"]
+    fn a_song_that_starts_loud_after_silence_is_encoded_to_its_end() {
+        let dir = std::env::temp_dir().join(format!("waveform-encode-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let sound = dir.join("Loud.wav");
+        let mut tone = quiet_command("ffmpeg");
+        tone.args(["-v", "error", "-f", "lavfi", "-i", "aevalsrc=0.9*sin(6283*t)|-0.9*sin(6283*t):s=44100:d=2"]).arg(&sound);
+        assert!(run_with_timeout(tone, Duration::from_secs(20)).unwrap().status.success());
+
+        // At 30 frames a second. All at once: each takes a moment, unless it takes forever.
+        let made: Vec<_> = [60_u32, 81, 94, 102, 123, 144]
+            .map(|opening| {
+                let (sound, out) = (sound.clone(), dir.join(format!("{opening}.mp4")));
+                std::thread::spawn(move || {
+                    let mut ffmpeg = open_encoder(&out, 64, 36, 30, &sound, 2., f64::from(opening) / 30., 16, "ultrafast", None, 16).unwrap();
+                    let mut pipe = ffmpeg.stdin.take().unwrap();
+                    let frames = std::thread::spawn(move || (0..opening + 60).all(|_| pipe.write_all(&[0; 64 * 36 * 3]).is_ok()));
+                    let started = Instant::now();
+                    while ffmpeg.try_wait().unwrap().is_none() && started.elapsed() < Duration::from_secs(20) {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    let done = ffmpeg.try_wait().unwrap().is_some_and(|status| status.success());
+                    let _ = ffmpeg.kill();
+                    (opening, done && frames.join().unwrap())
+                })
+            })
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect();
+        assert!(made.iter().all(|(_, whole)| *whole), "{made:?}");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

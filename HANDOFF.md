@@ -51,6 +51,9 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - The opening is before the song: `Act::opening()` frames, at least 2.7 s, from a little before a beat of the arm (`beats.rs` `swings`
   carries the beat on before the song). The encoder gets the sound with that much silence before it (`encode.rs`, `adelay`), and the
   .look.json says `"music_starts"`. A video without a logo is encoded as before.
+- ffmpeg 9.1 brought a new default coder for AAC, `nmr`, and at 384 kbit/s it can loop forever on the first sound after a second or
+  more of silence: the first whole song with an opening stood still at the first note. `open_encoder` names `twoloop` now, which is what
+  ffmpeg 8 takes by itself (the one in the installer): 175 of 175 starts went through, where `nmr` hung in 9 of 35. A test keeps it so.
 - A look with the cover's disc has a circle; one without it says so with `"eye"` (`docs/SCENES.md`, 1b): Gargantua's hole and the
   Spiky ball's pupil.
 - Play has the opening too: in the engine's `play` the song's time is below zero in it.
