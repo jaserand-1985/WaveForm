@@ -71,7 +71,7 @@ fn answer(q: &Value) -> Result<Value, String> {
             let full: Vec<_> = times(&q["full"]).into_iter().flatten().collect();
             json!(timing::doubts(&strings(&q["lines"]), &times(&q["heard"]), &placed, &full))
         }
-        "hand" => timing::hand_lrc("Song", &q["lines"]).map_or_else(|e| json!({ "error": e }), |lrc| json!(lrc)),
+        "hand" => timing::hand_lrc("Song", &q["lines"], &[]).map_or_else(|e| json!({ "error": e }), |lrc| json!(lrc)),
         "carry" => {
             let old = lyrics::editor_lines(q["old"].as_str().unwrap_or_default());
             let new = strings(&q["new"]);

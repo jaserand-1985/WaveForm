@@ -363,11 +363,18 @@ fn seconds(value: &Value) -> Result<Option<f64>, String> {
 /// The LRC of a timing set by hand (the app's editor): every line in song order. A line without a time is kept as
 /// [--:--.--] (not in the video); word times and the end only when every word has one. A line left out keeps its time
 /// and is listed in an [out:] header. Times never go back (two lines may start together: a timing by listening can
-/// place them so).
-pub fn hand_lrc(title: &str, lines: &Value) -> Result<String, String> {
+/// place them so). `clears` are the times without words of the timing it replaces (`lyrics::clears`): each one stays while the
+/// line it takes away is the one before it and is over by then.
+pub fn hand_lrc(title: &str, lines: &Value, clears: &[(String, f64)]) -> Result<String, String> {
     let lines = lines.as_array().filter(|l| !l.is_empty()).ok_or("\"timing\" needs \"lines\": a list of {\"t0\", \"text\", ...}")?;
     let (mut body, mut checks, mut outs) = (Vec::new(), Vec::new(), Vec::new());
     let mut previous: Option<f64> = None;
+    let mut clears = clears.iter().peekable();
+    let mut cleared = |until: f64, before: &(String, f64)| -> Vec<String> {
+        let due = std::iter::from_fn(|| clears.next_if(|c| c.1 < until));
+        due.filter(|(of, t)| key(of) == before.0 && rounded(*t, 2) >= rounded(before.1, 2)).map(|(_, t)| format!("[{}]", stamp(*t))).collect()
+    };
+    let mut before = (String::new(), 0.);
     for (k, line) in (1..).zip(lines) {
         let line = line.as_object().ok_or_else(|| format!("timing line {k} is not an object"))?;
         let get = |name: &str| line.get(name).unwrap_or(&Value::Null);
@@ -394,16 +401,21 @@ pub fn hand_lrc(title: &str, lines: &Value) -> Result<String, String> {
             return Err(format!("timing line {k} ({}) starts before the line before it", text.chars().take(40).collect::<String>()));
         }
         previous = Some(t0);
+        body.extend(cleared(t0, &before));
+        before = (key(&text), t0 + 0.01);
         let starts = get("words").as_array().into_iter().flatten().map(|w| seconds(w)?.ok_or_else(|| "a word has no time".into()));
         let starts: Vec<f64> = starts.collect::<Result<_, String>>()?;
         if starts.len() == words(&text) {
             let timed: Vec<String> = text.split(' ').zip(&starts).map(|(w, t)| format!("<{}>{w}", stamp(*t))).collect();
-            let end = seconds(get("end"))?.map(|t| format!(" <{}>", stamp(t))).unwrap_or_default();
+            let end = seconds(get("end"))?;
+            before.1 = end.unwrap_or(before.1);
+            let end = end.map(|t| format!(" <{}>", stamp(t))).unwrap_or_default();
             body.push(format!("[{}]{}{end}", stamp(t0), timed.join(" ")));
         } else {
             body.push(format!("[{}]{text}", stamp(t0)));
         }
     }
+    body.extend(cleared(f64::INFINITY, &before));
     let mut head = vec![format!("[ti:{title}]"), format!("[re:{HAND}]")];
     if !checks.is_empty() {
         head.push(check_header(&checks));
@@ -484,6 +496,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_timing_by_hand_keeps_the_times_that_take_a_line_away() {
+        let old = "[offset:+500]\n[00:01.50]\n[00:10.50]<00:10.50>Now... <00:11.50>burn. <00:12.50>\n[00:13.50]\n[00:20.50]Higher\n[00:24.50]\n";
+        let clears = lyrics::clears(old);
+        assert_eq!(clears, [("Now... burn.".to_string(), 13.), ("Higher".to_string(), 24.)]);
+        let save = |words: &str, end: f64, next: f64| {
+            let lines = json!([{ "t0": 10., "text": words, "words": [10., 11.], "end": end }, { "t0": next, "text": "Higher" }]);
+            hand_lrc("Song", &lines, &clears).unwrap().lines().skip(2).map(str::to_string).collect::<Vec<_>>()
+        };
+        let now = "[00:10.00]<00:10.00>Now... <00:11.00>burn. <00:12.00>";
+        assert_eq!(save("Now... burn.", 12., 20.), [now, "[00:13.00]", "[00:20.00]Higher", "[00:24.00]"]);
+        assert_eq!(save("Now, BURN", 13., 20.)[1], "[00:13.00]", "the same words, written another way");
+        // It is still sung then, the next line has come by then, or other words are there: it goes.
+        assert_eq!(save("Now... burn.", 13.4, 20.)[1], "[00:20.00]Higher");
+        assert_eq!(save("Now... burn.", 12., 12.5), [now, "[00:12.50]Higher", "[00:24.00]"]);
+        assert_eq!(save("Not yet", 12., 20.)[1], "[00:20.00]Higher");
+    }
+
+    #[test]
     fn a_second_try_does_not_move_the_bar_back() {
         let mut seen = Vec::new();
         [0.35, 0.92, 0.35, 0.92, 1.].into_iter().for_each(onward(&mut |x| seen.push(x)));
@@ -545,9 +575,9 @@ mod tests {
                           { "t0": 12.5, "text": "Three four", "words": [12.5], "check": "moved" }]);
         let expected =
             format!("[ti:Song]\n[re:{HAND}]\n[check:3 moved]\n[00:10.00]<00:10.00>One <00:10.40>two <00:11.00>\n[--:--.--]Not yet\n[00:12.50]Three four\n");
-        assert_eq!(hand_lrc("Song", &hand), Ok(expected));
+        assert_eq!(hand_lrc("Song", &hand, &[]), Ok(expected));
         for bad in [json!([{ "t0": 5.0, "text": "a" }, { "t0": 4.9, "text": "b" }]), json!([{ "t0": 1.0, "text": " " }]), json!([])] {
-            assert!(hand_lrc("Song", &bad).is_err(), "accepted {bad}");
+            assert!(hand_lrc("Song", &bad, &[]).is_err(), "accepted {bad}");
         }
     }
 

@@ -248,7 +248,9 @@ is scrolled to the middle, unless the list was scrolled by hand in the last 3 s.
    by hand]`, a `[check:11 unheard,17 moved]` header (line numbers from 1 over all its lines), word times and the end
    when a line has as many word times as words, and `[--:--.--]text` for a line without a time (`parse_lrc` already
    skips both, so the video shows only timed lines). Before the first such save the LRC there (automatic or given)
-   is moved to `lyrics/<title>.before.lrc`. `lyrics/<title>.txt` is not touched. Times must rise; else refused.
+   is moved to `lyrics/<title>.before.lrc`. `lyrics/<title>.txt` is not touched. Times must rise; else refused. A time
+   without words in the file it replaces (`[01:19.20]`: the line before it goes then, in a silence for example) stays
+   while that line is still the one before it and is over by then.
 3. **`"forget_timing": true`**: the hand LRC becomes `<title>.lrc.old`; `<title>.before.lrc`, if there, becomes
    `<title>.lrc`. A `"text"` or `"skip_parens"` change also deletes `<title>.before.lrc`.
 4. **Marks from listening** (`timing.time_lyrics`): the LRC it writes gets the `[check:…]` header; `RULES` becomes 3,

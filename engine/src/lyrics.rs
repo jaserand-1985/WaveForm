@@ -322,10 +322,13 @@ fn estimate_words(text: &str, t0: f64, t1: f64) -> Vec<f64> {
     out
 }
 
-pub fn parse_lrc(src: &str, duration: Option<f64>) -> Vec<Lyric> {
-    let src_clean = src.replace('\u{feff}', "");
+/// A timed line as it stands in an .lrc: its start, its words, their starts, and its end.
+type Row = (f64, String, Vec<f64>, Option<f64>);
+
+/// The timed lines of an .lrc, those without words too, and its offset, which is still to be taken off their times.
+fn rows(src_clean: &str) -> (Vec<Row>, f64) {
     let mut offset = 0.0f64;
-    let mut starts: Vec<(f64, String, Vec<f64>, Option<f64>)> = Vec::new();
+    let mut starts: Vec<Row> = Vec::new();
     let t_re = tag_re();
     let m_re = meta_re();
 
@@ -360,6 +363,19 @@ pub fn parse_lrc(src: &str, duration: Option<f64>) -> Vec<Lyric> {
             }
         }
     }
+    (starts, offset)
+}
+
+/// Where an .lrc takes a line away before the next one comes, with a time that has no words: the line's words, and when.
+pub fn clears(src: &str) -> Vec<(String, f64)> {
+    let (mut rows, offset) = rows(&src.replace('\u{feff}', ""));
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows.windows(2).filter(|w| w[1].1.is_empty() && !w[0].1.is_empty()).map(|w| (w[0].1.clone(), w[1].0 - offset)).collect()
+}
+
+pub fn parse_lrc(src: &str, duration: Option<f64>) -> Vec<Lyric> {
+    let src_clean = src.replace('\u{feff}', "");
+    let (mut starts, offset) = rows(&src_clean);
     if !outs_of(&src_clean).is_empty() {
         let gone: HashSet<(i64, String)> = editor_lines(&src_clean)
             .into_iter()

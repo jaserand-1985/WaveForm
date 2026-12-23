@@ -63,7 +63,8 @@ fn give(files: &Files, title: &str, text: &str, skip: bool) -> Result<(), String
             return write(&files.text, &(text + "\n"));
         }
         if lyrics::is_hand(&body) {
-            carried = Some(timing::carry_times(&old, &new)).filter(|lines| lines.iter().any(|l| l.t0.is_some()));
+            let lines = timing::carry_times(&old, &new);
+            carried = lines.iter().any(|l| l.t0.is_some()).then(|| (lines, lyrics::clears(&body)));
         }
     }
     if files.own() {
@@ -80,7 +81,7 @@ fn give(files: &Files, title: &str, text: &str, skip: bool) -> Result<(), String
     }
     write(&files.text, &(text + "\n"))?;
     match carried {
-        Some(lines) => write(&files.timed, &timing::hand_lrc(title, &json!(lines))?),
+        Some((lines, clears)) => write(&files.timed, &timing::hand_lrc(title, &json!(lines), &clears)?),
         None => Ok(()),
     }
 }
@@ -88,7 +89,8 @@ fn give(files: &Files, title: &str, text: &str, skip: bool) -> Result<(), String
 /// A timing set by hand. The first one keeps the timing it replaces: a copy of its own bytes (a file in another code
 /// page stays whole), and the song has timed lyrics at every moment.
 fn set_by_hand(files: &Files, title: &str, given: &Value) -> Result<(), String> {
-    let body = timing::hand_lrc(title, &given["lines"])?;
+    let clears = if files.timed.is_file() { lyrics::clears(&read(&files.timed)?) } else { Vec::new() };
+    let body = timing::hand_lrc(title, &given["lines"], &clears)?;
     if files.timed.is_file() && !files.by_hand()? {
         let old = fs::read(&files.timed).map_err(|e| e.to_string())?;
         config::write_atomic(&files.before, &old).map_err(|e| e.to_string())?;
