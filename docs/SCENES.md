@@ -94,6 +94,14 @@ may stand in front of them.
 
 A typo in these keys stops the render with the scene's name (`gl.disc_spec`).
 
+**The owner's logo in glass** (`[logo]`) stays all song long in a look with a circle: in the disc, over the cover, which `disc_art()`
+draws dark and soft behind it (`u_marked` is how much of that there is). A look without the cover's disc (`"cover": "world"`) that has
+a round thing of its own in its middle says where: `"eye": {"at": [x, y, r], "sway": [x, y, r], "pace": [x, y, r]}`, in `p` units.
+What it is in may move: `at` + `sway` times the cosine (x) or the sine (y, r) of `pace` times `u_clock` plus a turn of `u_seed`, as
+Gargantua's `camera()` does; leave both out for one that stands still. Without `"eye"` such a look never shows the logo while the song
+plays. Leave the middle of the round thing calm: the letters are glass and take their light from what is behind them. The engine
+draws the logo last, over everything, in `composite.glsl`.
+
 Uniforms and helpers (in `common.glsl`, for the world and the ring layer alike):
 
 - `u_disc.xy` centre, `u_disc.z` radius this frame (already swollen by bass and kick, times
@@ -276,7 +284,7 @@ as flat ovals. 756,000 points are the spray, the wake, the bubbles and the life 
 - `born()` numbers a beat from the frame's own time, not the sub-frame's (`within()`), or one spark is drawn as four.
 
 **Phoenix Rising** (`phoenix_rising.glsl`, **Look → Pick**) is Volcano until the song's climax and Phoenix after it, in one place and
-under one camera, with a ball of fire between the two. Both of those stay as they are; their parts are copied here. 1,967,816
+under one camera, with a ball of fire between the two. Both of those stay as they are; their parts are copied here. 2,000,000
 points serve twice: before the climax they are the fountain, the threads of fire round the ball and the sparks it draws in, after it
 the feathers.
 
@@ -299,6 +307,10 @@ stops before that drop (the bass gone for 0.6 s or more), else 2 s before it. A 
 - **The cover's way and the view's are one.** `climax.rs` moves the cover, `aim()` in the shader moves the mountain; `thrown` and
   `home` have to be the same in both. While the mountain wakes the view comes nearer with the crater held still, so the cover need
   not move.
+- **Nothing stands before the bird.** No disc shows (`"cover": "world"`, alpha 0): `u_disc` is only the place all of it is built round.
+  The cover is a vision in the smoke over the crater instead, soft, torn by the smoke's own noise, in and out with the song's energy.
+- **The moon is the song's clock** (`moonAt`, `waxed`). Its dark side is the sky's own colour without its stars, with a little earthshine:
+  black, it was a hole in the sky. Smoke and cloud part before it (`clearing`), and the wings beat under it.
 - **The night takes the fire's light slowly.** `alight()` is the red that comes with `u_woken` and the gold of the last 27 s. The far
   land's haze is made of a little of it: with all of it the plain is brighter than the sky behind it.
 - **A slate-blue night and an orange fire** are across from each other on the wheel, and a fire dyed with such a night goes pink.

@@ -2,6 +2,7 @@
 //! `stviz/gl.py`). The look itself lives in `shaders/`. This file moves data in and pixels out.
 
 use std::cell::Cell;
+use std::f64::consts::TAU;
 use std::path::{Path, PathBuf};
 
 use image::{RgbImage, RgbaImage};
@@ -9,8 +10,9 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::cover::Middle;
-use crate::gpu::{Blend, Context, Format, Program, Target, Texture};
+use crate::gpu::{Blend, Context, Format, Program, Running, Target, Texture};
 use crate::growth;
+use crate::logo::{self, Logo};
 use crate::lyric_track::{Now, Track};
 use crate::playback::{CLOCKS, HISTORY, Moment, Pace, Playback, SPECTRUM, WAVE};
 use crate::record;
@@ -114,6 +116,7 @@ pub struct Scene {
     fx: [f64; 7],
     particles: usize,
     pace: Pace,
+    eye: Option<Eye>,
     /// The scene reads its own last frame, so it has two pictures and draws into them in turn.
     pub feedback: bool,
     pictures: Vec<Target>,
@@ -130,8 +133,38 @@ impl Scene {
         self.meta.get("disc_art").and_then(Value::as_str) == Some("emblem")
     }
 
+    /// Whether it has a circle for the owner's logo: the cover's disc, or an eye.
+    pub fn has_circle(&self) -> bool {
+        self.eye.is_some() || self.has_disc()
+    }
+
+    /// Whether the cover's disc shows in it. A look that carries the cover in its world has none.
+    fn has_disc(&self) -> bool {
+        self.meta.get("cover").is_none()
+    }
+
     fn reads(&self, uniform: &str) -> bool {
         self.program.uniforms.contains_key(uniform)
+    }
+}
+
+/// A circle of its own in a look without the cover's disc: a black hole, a ball. In the scene's head,
+/// `"eye": {"at": [x, y, radius], "sway": [x, y, radius], "pace": [x, y, radius]}`. It sways from the seed on with the look's
+/// clock, across as a cosine, the others as sines. In a look that names a disc it beats as that does.
+#[derive(Clone, Copy, Deserialize)]
+struct Eye {
+    at: [f64; 3],
+    #[serde(default)]
+    sway: [f64; 3],
+    #[serde(default)]
+    pace: [f64; 3],
+}
+
+impl Eye {
+    fn place(&self, clock: f64, seed: f64) -> [f64; 3] {
+        let [x, y, r] = self.pace.map(|pace| pace * clock + TAU * seed);
+        let [far, high, wide] = self.sway;
+        [self.at[0] + far * x.cos(), self.at[1] + high * y.sin(), self.at[2] + wide * r.sin()]
     }
 }
 
@@ -146,8 +179,10 @@ pub struct Shot {
     pub way: Way,
     /// 0 is black.
     pub fade: f64,
-    /// Opacity of the title.
-    pub overlay: f64,
+    /// Opacity of the title card, and of the title under the logo at the end, which is in the overlay's upper part.
+    pub overlay: [f64; 2],
+    /// What shows of the owner's logo (`Renderer::set_logo`).
+    pub logo: Option<logo::Now>,
 }
 
 /// The disc and ring settings of one frame, shared by every scene in it.
@@ -155,6 +190,9 @@ struct Disc {
     place: [f64; 3],
     rest: f64,
     fx: [f64; 7],
+    /// Where the owner's logo may be, and how much of that is this disc.
+    circle: [f64; 3],
+    own: f64,
 }
 
 /// What one scene is drawn with besides the song.
@@ -165,6 +203,26 @@ struct Around<'a> {
     ring: Option<Texture>,
     /// The picture behind it.
     art: Texture,
+}
+
+/// How far out of focus the picture behind the logo at a video's end is: a radius, as a share of its height.
+const OUT_OF_FOCUS: f64 = 0.016;
+/// How far the logo's cut edges bend what is behind them, as a share of its height.
+const BENDS: f64 = 0.07;
+
+/// The owner's logo on the graphics card (`logo.rs`).
+struct Mark {
+    plate: Texture,
+    slopes: Texture,
+    arm: Option<Texture>,
+    /// The plate's size and the letters', the arm's place on both pictures, its picture's size and pixels to one of the plate's.
+    size: [f64; 4],
+    pivot: [f64; 4],
+    arm_size: [f64; 2],
+    finer: f64,
+    way: Vec<[f32; 4]>,
+    /// It takes the look's colors.
+    dyed: bool,
 }
 
 pub struct Renderer {
@@ -191,8 +249,11 @@ pub struct Renderer {
     cover_k: f64,
     badge_light: u8,
     meter_colors: ([f64; 3], [f64; 3]),
+    logo: Option<Mark>,
     /// Half size, quarter size and so on.
     bloom: Vec<Target>,
+    /// The scenes out of focus, at half the size.
+    soft: Target,
     out: Target,
     down: Program,
     up: Program,
@@ -232,7 +293,10 @@ impl Renderer {
         let (down, up, composite) = (post("down")?, post("up")?, post("composite")?);
         context.start(&down).set("u_a", 0).set("u_b", 1).set("u_r", 2);
         let last = context.start(&composite);
-        for (unit, name) in ["u_a", "u_b", "u_bloom", "u_overlay", "u_cover", "u_r", "u_l0", "u_l1", "u_l2"].into_iter().enumerate() {
+        for (unit, name) in ["u_a", "u_b", "u_bloom", "u_overlay", "u_cover", "u_r", "u_l0", "u_l1", "u_l2", "u_logo", "u_logo_slope", "u_logo_arm", "u_soft"]
+            .into_iter()
+            .enumerate()
+        {
             last.set(name, unit as i32);
         }
         let mut bloom = Vec::new();
@@ -258,7 +322,9 @@ impl Renderer {
             cover_k: 1.,
             badge_light: 0,
             meter_colors: Default::default(),
+            logo: None,
             bloom,
+            soft: context.target(width / 2, height / 2, Format::Light)?,
             out: context.target(width, height, Format::Rgba)?,
             down,
             up,
@@ -293,6 +359,7 @@ impl Renderer {
             id: id.to_string(),
             post: ask("post").map(serde_json::from_value).transpose().map_err(|e| wrong("post", e))?.unwrap_or_default(),
             pace: ask("clock").map(serde_json::from_value).transpose().map_err(|e| wrong("clock", e))?,
+            eye: ask("eye").map(serde_json::from_value).transpose().map_err(|e| wrong("eye", e))?,
             kick_light: ask("kick_light").and_then(|v| v.as_f64()).unwrap_or(house::KICK_LIGHT),
             fx: ["shade", "rays", "dust", "shock", "rim", "reach", "pulse"].map(|k| fx[k]),
             particles: shaders::particles(&meta),
@@ -367,6 +434,35 @@ impl Renderer {
         Ok(())
     }
 
+    /// The owner's logo, which `Shot::logo` then shows, or none. `dyed`: in the colors of each look.
+    pub fn set_logo(&mut self, logo: Option<&Logo>, dyed: bool) -> Result<(), String> {
+        if let Some(old) = self.logo.take() {
+            for texture in [Some(old.plate), Some(old.slopes), old.arm].into_iter().flatten() {
+                self.context.free(texture);
+            }
+        }
+        let Some(logo) = logo else { return Ok(()) };
+        let send = |img: &RgbaImage| -> Result<Texture, String> {
+            let texture = self.picture(img.width(), img.height(), img.as_raw(), None)?;
+            self.context.mipmap(texture);
+            Ok(texture)
+        };
+        let arm = logo.arm.as_ref();
+        let (across, down) = logo.plate.dimensions();
+        self.logo = Some(Mark {
+            plate: send(&logo.plate)?,
+            slopes: send(&logo.slopes)?,
+            arm: arm.map(|a| send(&a.picture)).transpose()?,
+            size: [f64::from(across), f64::from(down), logo.size[0], logo.size[1]],
+            pivot: arm.map_or([0.; 4], |a| [a.pivot[0], a.pivot[1], a.hold[0], a.hold[1]]),
+            arm_size: arm.map_or([1.; 2], |a| [f64::from(a.picture.width()), f64::from(a.picture.height())]),
+            finer: arm.map_or(0., |a| a.finer),
+            way: logo::way(logo.size).chunks_exact(2).map(|p| [p[0][0], p[0][1], p[1][0], p[1][1]]).collect(),
+            dyed,
+        });
+        Ok(())
+    }
+
     /// The song's lyrics from here on, over everything else, or none.
     pub fn set_lyrics(&mut self, track: Option<Track>) {
         if let Some(mut old) = std::mem::replace(&mut self.lyrics, track) {
@@ -411,17 +507,8 @@ impl Renderer {
         let other: &Scene = drop.as_deref().unwrap_or(main);
         let kick_light = lerp(main.kick_light, other.kick_light, mix) * self.react.kick_light;
         let post = main.post.mix(other.post, mix);
-        let between = |a: &[f64], b: &[f64], k: usize| lerp(a[k], b[k], mix);
-        let fx: [f64; 7] = std::array::from_fn(|k| between(&main.fx, &other.fx, k));
-        let place = |s: &Scene| if s.has("climax") { show.climax().disc(i, show.frames.fps, s.disc) } else { s.disc };
-        let (here, there) = (place(main), place(other));
-        let [x, y, rest] = [0, 1, 2].map(|k| between(&here, &there, k));
-        let mut disc = Disc { place: [x, y, show.radius(i, rest, fx[6])], rest, fx };
         let channel = self.channel.unwrap_or(main.is_channel());
-        if self.layout != (0., 1.) && channel {
-            let ((lift, scale), [x, y, r]) = (self.layout, disc.place);
-            (disc.place, disc.rest) = ([x * scale, y * scale + lift, r * scale], disc.rest * scale);
-        }
+        let disc = self.disc(show, i, main, other, mix, shot.seed);
 
         // The ring comes first, because a scene may mirror it.
         let art_of = |s: &Scene| if s.is_channel() == channel { self.art[0] } else { self.art[1].or(self.art[0]) }.unwrap_or(self.black);
@@ -459,6 +546,38 @@ impl Renderer {
         let (kick, impact) = (f64::from(now.kick) * f64::from(now.big), f64::from(now.impact));
         let lyrics = self.lyrics.as_mut().map(|l| l.at(&self.context, now.time, kick, impact)).transpose()?;
         self.finish(&now, shown, sides, mix, &post, shot, &disc, kick_light, ringed, lyrics.as_ref())
+    }
+
+    /// A frame of the dark before the song: nothing but the logo, which may go to the circle `main` begins with.
+    pub fn before(&self, show: &Playback, main: &Scene, shot: &Shot) -> Result<Vec<u8>, String> {
+        let disc = self.disc(show, 0, main, main, 0., shot.seed);
+        self.finish(&show.at(0), [self.black; 2], [[0.; 2]; 2], 0., &main.post, shot, &disc, 0., None, None)
+    }
+
+    /// Where the cover's disc is in frame `i`, `mix` of the way from one scene to the other.
+    fn disc(&self, show: &Playback, i: usize, main: &Scene, other: &Scene, mix: f64, seed: f64) -> Disc {
+        let between = |a: &[f64], b: &[f64], k: usize| lerp(a[k], b[k], mix);
+        let fx: [f64; 7] = std::array::from_fn(|k| between(&main.fx, &other.fx, k));
+        let place = |s: &Scene| if s.has("climax") { show.climax().disc(i, show.frames.fps, s.disc) } else { s.disc };
+        let (here, there) = (place(main), place(other));
+        let [x, y, rest] = [0, 1, 2].map(|k| between(&here, &there, k));
+        let mut disc = Disc { place: [x, y, show.radius(i, rest, fx[6])], rest, fx, circle: [0.; 3], own: 1. };
+        if self.layout != (0., 1.) && self.channel.unwrap_or(main.is_channel()) {
+            let ((lift, scale), [x, y, r]) = (self.layout, disc.place);
+            (disc.place, disc.rest) = ([x * scale, y * scale + lift, r * scale], disc.rest * scale);
+        }
+        // Of two looks the one without a circle has the other's.
+        let circle = |s: &Scene| match &s.eye {
+            Some(eye) => {
+                let [x, y, r] = eye.place(show.clock(i, s.pace).now, seed);
+                Some(([x, y, if s.meta.get("disc").is_some() { r * disc.place[2] / disc.rest } else { r }], 0.))
+            }
+            None => s.has_disc().then_some((disc.place, 1.)),
+        };
+        let here = circle(main).or_else(|| circle(other)).unwrap_or((disc.place, 0.));
+        let there = circle(other).unwrap_or(here);
+        (disc.circle, disc.own) = ([0, 1, 2].map(|k| between(&here.0, &there.0, k)), lerp(here.1, there.1, mix));
+        disc
     }
 
     /// Draw a full-screen pass or particles in pieces, each handed over at once (see `shaders::STRIPS`). The pieces keep
@@ -509,6 +628,7 @@ impl Renderer {
             .set("u_cover_light", if scene.has("backdrop") { light } else { 1. })
             .set("u_disc", disc.place)
             .set("u_disc0", disc.rest)
+            .set("u_marked", shot.logo.filter(|_| self.logo.is_some()).map_or(0., |l| l.home * l.shows))
             .set("u_fx", [shade, rays, dust, shock])
             .set("u_fx2", [rim, reach, 0.])
             .set("u_pal", &shot.palette[..])
@@ -604,7 +724,8 @@ impl Renderer {
         let alpha = [sides[0][0], sides[1][0]];
         let ring = ring.unwrap_or(self.black);
 
-        // Down the sizes, the ring joining in the first ...
+        // Down the sizes, the ring joining in the first, from which the picture behind the logo at the end is made too ...
+        let blur = shot.logo.filter(|_| self.logo.is_some()).map_or(0., |l| l.soft);
         let run = gpu.start(&self.down);
         let (mut from, mut size) = (shown, self.size);
         for (k, to) in self.bloom.iter().enumerate() {
@@ -620,8 +741,14 @@ impl Renderer {
                 .set("u_wipe", if first { wipe } else { 0. })
                 .set("u_hub", hub)
                 .set("u_aspect", aspect)
-                .set("u_vis_use", if first { alpha } else { [0.; 2] });
+                .set("u_vis_use", if first { alpha } else { [0.; 2] })
+                .set("u_far", 0.);
             gpu.triangles(0..FULL);
+            if first && blur > 0. {
+                gpu.aim(&self.soft);
+                run.set("u_far", OUT_OF_FOCUS * blur);
+                gpu.triangles(0..FULL);
+            }
             (from, size) = ([to.texture; 2], (to.width, to.height));
         }
         // ... and back up, each blended into the one above.
@@ -648,6 +775,7 @@ impl Renderer {
         let React { camera, flash, .. } = self.react;
         let kick = kick_light * kick;
         let hit = flash * impact;
+        let punch = camera * (post.punch * house::PUNCH * zoom * big + post.punch_impact * house::PUNCH_IMPACT * impact * song);
         let run = gpu.start(&self.composite);
         run.set("u_res", [f64::from(self.size.0), f64::from(self.size.1)])
             .set("u_mix", mix)
@@ -656,7 +784,7 @@ impl Renderer {
             .set("u_aspect", aspect)
             .set("u_frame", now.index as f64)
             .set("u_fade", shot.fade)
-            .set("u_overlay_a", shot.overlay)
+            .set("u_overlay_a", [shot.overlay[0] * shot.fade, shot.overlay[1]])
             .set("u_disc_light", [sides[0][1], sides[1][1]])
             .set("u_meter_left", self.meter_colors.0)
             .set("u_meter_right", self.meter_colors.1)
@@ -674,12 +802,52 @@ impl Renderer {
             .set("u_contrast", post.contrast)
             // About five frames: a flash, not a fog.
             .set("u_flash", house::FLASH * post.flash * flash * impact.powi(6))
-            .set("u_punch", camera * (post.punch * house::PUNCH * zoom * big + post.punch_impact * house::PUNCH_IMPACT * impact * song))
+            .set("u_punch", punch)
+            .set("u_logo_on", 0.)
+            .set("u_logo_circle", [0.; 2])
+            .set("u_credit", [0.; 2])
             .set("u_lyr_on", 0.);
+        for unit in 9..12 {
+            gpu.bind(unit, black);
+        }
+        gpu.bind(12, self.soft.texture);
+        if let (Some(mark), Some(now)) = (&self.logo, shot.logo) {
+            // The circle in pixels, which goes with the picture as a kick zooms into it.
+            let half = 0.5 * f64::from(self.size.1);
+            let [x, y, r] = disc.circle.map(|v| v * half / (1. - punch));
+            self.send_logo(mark, &now, [half * aspect + x, half - y, r], disc.own, shot, &run);
+        }
         if let (Some(track), Some(now)) = (&self.lyrics, lyrics) {
             track.send(now, gpu, &run, 6, black);
         }
         gpu.triangles(0..FULL);
         gpu.read(&self.out)
+    }
+
+    /// What the final pass needs of the logo in this frame, with the `circle` it may be in, which is the cover's `own` disc
+    /// or an eye.
+    fn send_logo(&self, mark: &Mark, now: &logo::Now, circle: [f64; 3], own: f64, shot: &Shot, run: &Running) {
+        for (unit, texture) in [Some(mark.plate), Some(mark.slopes), mark.arm].into_iter().enumerate() {
+            self.context.bind(9 + unit as u32, texture.unwrap_or(self.black));
+        }
+        let [a, b, c] = logo::hues(&shot.palette);
+        let ([x, y], scale) = now.place([mark.size[2], mark.size[3]], [f64::from(self.size.0), f64::from(self.size.1)], circle);
+        run.set("u_logo_on", 1.)
+            .set("u_logo_box", [x, y, scale, now.shows])
+            .set("u_logo_circle", [now.home * own, now.home * now.shows * own])
+            .set("u_logo_size", mark.size)
+            .set("u_logo_light", [now.light[0], now.light[1], now.holds, now.glow])
+            .set("u_logo_fill", [now.fill[0], now.fill[1], BENDS * scale * mark.size[3]])
+            .set("u_logo_pivot", mark.pivot)
+            .set("u_logo_swing", [now.angle.sin(), now.angle.cos(), if mark.arm.is_some() { mark.finer } else { 0. }, 0.])
+            .set("u_logo_arm_size", mark.arm_size)
+            .set("u_logo_turns", now.turns)
+            .set("u_logo_a", a)
+            .set("u_logo_b", b)
+            .set("u_logo_c", c)
+            .set("u_logo_dyed", f64::from(u8::from(mark.dyed)))
+            .set("u_comet", [now.comet[0], now.comet[1], now.credit])
+            .set("u_comet_way", &mark.way[..])
+            .set("u_credit", [now.dims, now.soft]);
     }
 }

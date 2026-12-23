@@ -35,6 +35,34 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Still Python: `tests\api_test.py` (it asks `WaveForm.exe` what the app asks), scripts in `tools\`, CI's `reference` job.
   `tools\drop_score.py` scores the Python drop finder only: before the Rust finder is changed it needs a Rust counterpart.
 
+## The owner's logo in glass, and a clock in every look (2026-12-22; not released)
+
+- The owner of this copy gave their own logo (a still and an animation of it) and said where it goes: "it only appear at the beginning
+  of each video then fade out for the video music to start. The only time I would want it to stay is if I do have a circle / sphere in
+  the middle", and the animation "like the ending credits of each video". And: "always have a progress meter 'hidden' in plane view",
+  "some how subtle and creative". `docs/ART_DIRECTION.md`, sections 4b and 4d.
+- The logo's files are theirs and stay out of the repository (`private\`, git-ignored): the letters, the arm of its metronome, and a
+  .json that says where the arm turns and where streaks of light flash (`engine/src/logo.rs`, `Parts`). Any PNG with a clear background
+  works without the other two. The settings are `[logo]` in `config.toml`; the app has them in Settings, Glass logo.
+- How it is made: `logo.rs` reads the parts, works out which way the glass slopes, and says what the logo does at each moment
+  (`Show::at` -> `Now`). `render.rs` hands that to `composite.glsl`, which draws it last: the picture behind it, bent and out of focus
+  (`down.glsl`, `u_far`), tinted by the look's five colours, with lit edges. `Shot::logo` is nothing where there is none, and then a
+  frame is what it was, to the bit.
+- The opening is before the song: `Act::opening()` frames, at least 2.7 s, from a little before a beat of the arm (`beats.rs` `swings`
+  carries the beat on before the song). The encoder gets the sound with that much silence before it (`encode.rs`, `adelay`), and the
+  .look.json says `"music_starts"`. A video without a logo is encoded as before.
+- A look with the cover's disc has a circle; one without it says so with `"eye"` (`docs/SCENES.md`, 1b): Gargantua's hole and the
+  Spiky ball's pupil.
+- Play has the opening too: in the engine's `play` the song's time is below zero in it.
+- Clocks: Revolution had none and Cathedral only its sun; Volcano's and the Spiky ball's were hidden for part of the song, Gridrun's
+  and Ridgeline's hardly to be seen. All are drawn now, Phoenix Rising's moon is new, and its cover's disc is gone from the bird: the
+  owner did not like "the circle in the middle blocking the middle of the bird". Leviathan's calf dives with its mother for some 4 s
+  before a drop; that is its story, and it stays.
+- Checks: `every_look_shows_how_far_the_song_is` (three tests, 20 s), `the_music_starts_after_the_opening` (a short video: silence, sound
+  and length), `an_eye_goes_with_what_it_is_in`, and the ones in `logo.rs`.
+- `look -- sheet` draws a look with the settings' logo; `--as film` with the fades and the title of a video, and `--at` below zero
+  draws the opening.
+
 ## Play: a look live to its song (2026-12-22; not released)
 
 - The owner of this copy, with a picture of the original's newer app: "Is this possible? to do real time previews in app?", then

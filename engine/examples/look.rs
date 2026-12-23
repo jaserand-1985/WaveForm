@@ -14,7 +14,8 @@
 //! A scene whose file starts with `_` can be drawn too.
 //!
 //! sheet  one picture as it is, several side by side with their names. --size 960x540 --samples 2 --cols 3 --tile 640
-//!        --out previews/look.png (.jpg writes a JPEG)
+//!        --out previews/look.png (.jpg writes a JPEG). --as film: with what lies over the picture in its video, the title and
+//!        the dark at its ends. --at -2: the logo, 2 s before the song
 //! qa     what stills cannot show, on every frame at 640 x 360, 30 a second:
 //!        luma    brightness 0 to 255 while the song is heard: mean, 5th and 95th percentile
 //!        dark%   of those frames, nearly black (under 6)
@@ -43,6 +44,7 @@ use waveform_engine::{
     stage::{Act, Song, Stage},
     still,
     story::{self, Part, Role},
+    video::Curtain,
 };
 
 const FPS: usize = 30;
@@ -187,10 +189,27 @@ impl Tool {
         for look in asked {
             for seed in self.get("seed", "0.37").split(',') {
                 let act = self.prepare(&mut stage, &song, look, seed.parse().map_err(|_| "--seed takes numbers")?, 60)?;
+                let curtain = self.given.get("as").map(|_| Curtain::new(&self.cfg, act.show.at(0).duration, stage.draw.sung(), act.signs()));
+                if let Some(curtain) = &curtain {
+                    curtain.hang(&mut stage, &self.cfg, &song.title)?;
+                }
                 for (at, first) in self.moments(&act, &song)? {
+                    // Below zero are a video's own seconds before the song.
+                    let first = at.parse::<f64>().ok().filter(|t| *t < 0.).map_or(first as i64, |t| (t * 60.).round() as i64);
                     for k in 0..many {
-                        let i = (first + (k as f64 * step * 60.).round() as usize).min(act.show.frames.n - 1);
-                        let rgb = stage.still(&act, i)?;
+                        let i = first + (k as f64 * step * 60.).round() as i64;
+                        if i < 0 {
+                            let rgb = stage.opening(&act, i.unsigned_abs() as usize)?;
+                            shots.push((format!("{} {:.2} s", look.name, i as f64 / 60.), RgbImage::from_raw(size.0, size.1, rgb).ok_or("a frame's size")?));
+                            continue;
+                        }
+                        let i = (i as usize).min(act.show.frames.n - 1);
+                        let mut rgb = stage.still(&act, i)?;
+                        if let Some(curtain) = &curtain {
+                            let t = i as f64 / 60.;
+                            let (fade, title) = curtain.at(t, stage.draw.lyrics_presence(t));
+                            rgb = stage.frame(&act, i, fade, title)?;
+                        }
                         let named = if at.parse::<f64>().is_ok() { String::new() } else { format!("{at} ") };
                         shots.push((
                             format!("{} {named}{:.2} s seed {seed}", look.name, i as f64 / 60.),

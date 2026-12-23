@@ -163,6 +163,7 @@ pub fn defaults() -> Value {
             "lyrics_style": "highlight",
             "lyrics_room": true
         },
+        "logo": { "picture": "", "opening": true, "circle": true, "credits": true, "recolor": true },
         "added_songs": [],
         "lyrics_off": [],
         "lyrics_styles": {},

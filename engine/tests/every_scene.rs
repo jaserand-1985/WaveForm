@@ -58,6 +58,85 @@ fn every_look_and_ring_draws() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+fn copied(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let (path, to) = (entry.path(), to.join(entry.file_name()));
+        if path.is_dir() {
+            copied(&path, &to);
+        } else {
+            std::fs::copy(&path, &to).unwrap();
+        }
+    }
+}
+
+/// Every look shows how far the song is, from its first second to its last (docs/ART_DIRECTION.md, 4b). With a clock that is a
+/// little ahead its picture is another one, at every moment but one: something may stand before the marker for a moment.
+fn looks_show_how_far_the_song_is(third: usize) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let ahead = std::env::temp_dir().join(format!("waveform-clock-{}-{third}", std::process::id()));
+    for folder in ["shaders", "assets"] {
+        copied(&root.join(folder), &ahead.join(folder));
+    }
+    let common = ahead.join("shaders/lib/common.glsl");
+    let (text, told) = (std::fs::read_to_string(&common).unwrap(), "return sat(u_time / max(u_dur, 1.0));");
+    assert_eq!(text.matches(told).count(), 1, "progress() reads otherwise now: this test has to set it ahead");
+    std::fs::write(&common, text.replace(told, "return sat(u_time / max(u_dur, 1.0) + 0.06);")).unwrap();
+
+    let (cfg, song) = (config::load(None, root, false).unwrap(), song());
+    let (mut right, mut wrong) = (Stage::new(root, 640, 360, 1).unwrap(), Stage::new(&ahead, 640, 360, 1).unwrap());
+    let mut without = vec![];
+    for id in scenes::manifest(root).keys().filter(|id| !id.starts_with("circle_")).skip(third).step_by(3) {
+        let look = Look { main: id.clone(), palette: "cover".into(), seed: 0.37, ..Look::default() };
+        let acts = (right.prepare(&cfg, &song, &look, None, 60).unwrap(), wrong.prepare(&cfg, &song, &look, None, 60).unwrap());
+        let unseen: Vec<usize> = [2, 3, 4, 6, 8, 9, 11, 12]
+            .into_iter()
+            .filter(|s| {
+                let (a, b) = (right.still(&acts.0, s * 60).unwrap(), wrong.still(&acts.1, s * 60).unwrap());
+                let other = |(a, b): &(&[u8], &[u8])| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 16);
+                a.chunks_exact(3).zip(b.chunks_exact(3)).filter(other).count() < 6
+            })
+            .collect();
+        if unseen.len() > 1 {
+            without.push(format!("{id}: none at {unseen:?} s of 14"));
+        }
+    }
+    drop((right, wrong));
+    std::fs::remove_dir_all(&ahead).unwrap();
+    assert!(without.is_empty(), "{without:#?}");
+}
+
+// In three parts, which cargo runs side by side.
+#[test]
+#[ignore = "needs a graphics card with OpenGL 3.3"]
+fn every_look_shows_how_far_the_song_is_1() {
+    looks_show_how_far_the_song_is(0);
+}
+
+#[test]
+#[ignore = "needs a graphics card with OpenGL 3.3"]
+fn every_look_shows_how_far_the_song_is_2() {
+    looks_show_how_far_the_song_is(1);
+}
+
+#[test]
+#[ignore = "needs a graphics card with OpenGL 3.3"]
+fn every_look_shows_how_far_the_song_is_3() {
+    looks_show_how_far_the_song_is(2);
+}
+
+/// The circle that the owner's logo sits in goes where the look's own round thing goes. Gargantua's hole is drawn by its `camera()`:
+/// when that moves another way, its `"eye"` has to be measured again.
+#[test]
+fn an_eye_goes_with_what_it_is_in() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let scene = std::fs::read_to_string(root.join("shaders/scenes/periapsis.glsl")).unwrap();
+    assert!(scene.contains(r#""eye":{"at":[-0.167,0.363,0.36],"sway":[0.082,0.019,0.015],"pace":[0.061,0.072,0.072]}"#));
+    assert!(scene.contains("vec2(-0.167+0.082*cos(0.061*u_clock+phase),0.163+0.019*arc)") && scene.contains("float arc=sin(0.072*u_clock+phase);"));
+    let scene = std::fs::read_to_string(root.join("shaders/scenes/blob.glsl")).unwrap();
+    assert!(scene.contains(r#""disc": [0.0, 0.02,"#) && scene.contains(r#""eye": {"at": [0.0, 0.02, 0.27]}"#), "the ball stands where the disc is");
+}
+
 /// What a scene declares itself is as long as what the engine hands it.
 #[test]
 fn a_scene_takes_as_many_rows_as_it_is_handed() {

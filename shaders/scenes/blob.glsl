@@ -1,7 +1,7 @@
 /* meta
 {"title": "Blob", "family": "geometry", "roles": ["main", "drop"], "energy": 3, "mood": [0.93, 0.18], "demo_palette": "vapor",
  "affinity": ["gravity"],
- "cover": "world", "disc": [0.0, 0.02, 0.23], "rings": ["none"],
+ "cover": "world", "disc": [0.0, 0.02, 0.23], "rings": ["none"], "eye": {"at": [0.0, 0.02, 0.27]},
  "ring_fx": {"shade": 0.0, "rays": 0.0, "dust": 0.0, "shock": 0.0, "rim": 0.0},
  "post": {"bloom": 0.7, "threshold": 0.9}}
 */
@@ -45,7 +45,8 @@ float spikeAmp(vec3 q, float i){
     vec2 c = rot(-g_spin) * q.xy;                                   // where it is on screen: the band pattern does not turn with the fluid
     float f = abs(atan(c.x, c.y)) / PI;                             // bass on top, air at the bottom, mirrored
     float lv = pow(spec(f * 0.78 + 0.01), 1.3);
-    float open = q.z > 0.0 ? 1.0 : mix(0.24, 1.0, smoothstep(0.55 * CAP, CAP + RHO + 0.22, length(q.xy)));   // where the picture is they rise too, a quarter as far
+    // Where the picture is they rise too, a quarter as far, and not at all under the owner's logo.
+    float open = q.z > 0.0 ? 1.0 : mix(0.24 * (1.0 - u_marked), 1.0, smoothstep(mix(0.55, 1.15, u_marked) * CAP, CAP + RHO + 0.22, length(q.xy)));
     return mix(0.16, 1.0, lv) * (0.8 + 0.4 * hash11(i + 3.0)) * open;
 }
 
@@ -179,10 +180,11 @@ vec4 scene(vec2 p, vec2 uv){
     g_spin = 0.05 * u_flow + TAU * u_seed;
     g_gain = (0.085 + 0.195 * smoothstep(0.10, 0.85, u_energy) + 0.09 * u_drop + 0.05 * u_impact) * (1.0 - 0.5 * u_build) * (1.0 + 0.15 * u_kick * (0.25 + 0.75 * u_big));   // quiet: a third of their height is still there ("spikes are too muted in quiet parts")
     float Rw = RB * g_s;
-    // the song's clock: one droplet circles the ball once, on a tilted orbit clear of the tallest
-    // spikes: from the left, across the front below the middle, round the right, back behind
-    float ca = TAU * progress();
-    g_bead = 1.24 * vec3(-cos(ca), -0.36 * sin(ca), -0.93 * sin(ca));
+    // the song's clock: one droplet circles the ball once, clear of the tallest spikes: from the
+    // left, across the front below the middle, round the right and home over the top, a little
+    // behind the ball but above it, so it is in sight all song long
+    float ca = TAU * progress(), tilt = mix(1.26, 0.37, smoothstep(-0.7, 0.7, sin(ca)));
+    g_bead = 1.24 * vec3(-cos(ca), -sin(tilt) * sin(ca), -cos(tilt) * sin(ca));
 
     vec3 ro = vec3(0.0, 0.0, -DIST), rd = normalize(vec3(pc, FOC));
 
@@ -240,10 +242,11 @@ vec4 scene(vec2 p, vec2 uv){
                 // The picture is IN the liquid: the liquid's black shows through it (it covers four fifths at
                 // its middle and fades out over half its radius), and all of the liquid's gloss lies over it.
                 float patch = dq.z < 0.0 ? smoothstep(1.16 * CAP, 0.55 * CAP, length(dq.xy)) : 0.0;
-                vec3 skin = art_cap(art_soft(0.5 + 0.5 * dq.xy / (1.10 * CAP), 0.9) * clamp(0.20 / max(art_mean(), 0.03), 0.8, 2.6), 1.15);
+                vec3 skin = art_cap(art_soft(0.5 + 0.5 * dq.xy / (1.10 * CAP), mix(0.9, 7.0, u_marked)) * clamp(0.20 / max(art_mean(), 0.03), 0.8, 2.6), 1.15);
                 float dif = 0.40 + 0.60 * sat(0.35 + 0.65 * dot(n, normalize(vec3(-0.45, 0.55, -0.70))));
                 vec3 painted = skin * dif * 1.10 * mix(0.60, 1.0, ao) + mirror * (0.24 + 0.62 * fres);   // darker down between the spikes, like the liquid
                 col = mix(mirror * ao, painted, 0.80 * patch * u_has_art);              // everywhere else, and without a cover, it is the black mirror
+                if (dq.z < 0.0) col *= 1.0 - 0.80 * u_marked * smoothstep(1.55 * CAP, 0.90 * CAP, length(dq.xy));   // under the logo the liquid is still and dark, the pupil of an eye
                 col += C_HOT * smoothstep(0.70, 1.0, rel) * (0.30 * u_energy + 0.5 * u_drop);   // the tallest tips glow
             }
         }

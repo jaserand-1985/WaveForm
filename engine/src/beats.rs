@@ -89,13 +89,38 @@ impl BeatMap {
     /// Signed distance from the nearest beat. A sparse window has no beat,
     /// even when another part of a changing song has a clear tempo.
     pub fn offset(&self, seconds: f64) -> Option<f64> {
-        let [_, phase, step] = if self.pieces.is_empty() {
-            self.grid?
-        } else {
-            let i = ((seconds - self.start) / STRIDE).round_ties_even() as usize;
-            self.pieces[i.min(self.pieces.len() - 1)]?
-        };
+        let [_, phase, step] = self.near(seconds)?;
         Some((seconds - phase + step / 2.).rem_euclid(step) - step / 2.)
+    }
+
+    fn near(&self, seconds: f64) -> Option<Grid> {
+        if self.pieces.is_empty() {
+            return self.grid;
+        }
+        let i = ((seconds - self.start) / STRIDE).round_ties_even() as usize;
+        self.pieces[i.min(self.pieces.len() - 1)]
+    }
+
+    /// The beats a metronome swings to, from `lead` seconds before a song of so many seconds, which it counts in, to past its
+    /// end. Of quick ones it takes every second one. Where the song has none it goes on as it was.
+    pub fn swings(&self, lead: f64, seconds: f64) -> Vec<f64> {
+        // Near the usual pace of one: 63 to 143 swings a minute.
+        let apart = |[_, _, step]: Grid| [step / 2., step, 2. * step, 4. * step].into_iter().find(|s| *s >= 0.42).unwrap_or(step);
+        // The song's first beats, as if they had begun before it.
+        let first = self.near(0.).or(self.pieces.iter().flatten().next().copied()).or(self.grid);
+        let mut gap = first.map_or(0.75, apart);
+        let mut t = first.map_or(0., |[_, phase, step]| (phase + step / 2.).rem_euclid(step) - step / 2.);
+        let before = ((t + lead) / gap).ceil().max(0.) as usize + 1;
+        let mut beats: Vec<f64> = (1..=before).rev().map(|k| t - k as f64 * gap).collect();
+        while t < seconds + 2. * gap {
+            beats.push(t);
+            let grid = self.near(t + gap);
+            gap = grid.map_or(gap, apart);
+            t += gap;
+            // Onto the song's beat, a little at a time when it is far off.
+            t -= self.offset(t).map_or(0., |off| off.clamp(-0.2 * gap, 0.2 * gap));
+        }
+        beats
     }
 
     pub fn on(&self, seconds: f64, tolerance: f64) -> bool {
@@ -241,5 +266,23 @@ mod tests {
         assert!(map.on(10.125, 0.01));
         assert_eq!(map.offset(5.875), Some(-0.125));
         assert!(!map.on(14.125, 0.01));
+    }
+
+    #[test]
+    fn a_metronome_swings_on_the_beat_and_goes_on_where_there_is_none() {
+        let on = |t: f64, phase: f64, step: f64| ((t - phase + step / 2.).rem_euclid(step) - step / 2.).abs() < 1e-9;
+        let steady = BeatMap { grid: Some([0.5, 0.2, 0.5]), start: 0., pieces: vec![] }.swings(4., 60.);
+        assert!(steady.iter().all(|&t| on(t, 0.2, 0.5)) && steady.windows(2).all(|w| (w[1] - w[0] - 0.5).abs() < 1e-9));
+        assert!(steady[0] < -4. && *steady.last().unwrap() > 60.);
+        // Every second one of quick beats.
+        let quick = BeatMap { grid: Some([0.3, 0., 0.3]), start: 0., pieces: vec![] }.swings(0., 60.);
+        assert!(quick.windows(2).all(|w| (w[1] - w[0] - 0.6).abs() < 1e-9));
+        // Beats that end after 14 s of 30, ones that begin late, and a song with none.
+        let piece = Some([0.5, 0.1, 0.5]);
+        for pieces in [vec![piece, piece, None, None, None, None], vec![None, None, piece, piece]] {
+            let some = BeatMap { grid: piece, start: 6., pieces }.swings(3., 30.);
+            assert!(some.iter().all(|&t| on(t, 0.1, 0.5)) && some.windows(2).all(|w| (w[1] - w[0] - 0.5).abs() < 1e-9));
+        }
+        assert_eq!(BeatMap { grid: None, start: 0., pieces: vec![] }.swings(0.5, 2.), [-1.5, -0.75, 0., 0.75, 1.5, 2.25, 3.]);
     }
 }

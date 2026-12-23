@@ -36,8 +36,9 @@ pub struct Ready {
     turn: u64,
     /// Where the song starts to play, or where it is.
     pub at: f64,
-    /// How long its video is.
+    /// How long its video is, from the song's start, and how long the opening before that.
     pub seconds: f64,
+    pub opening: f64,
     /// Each drop's start and end, and whether it is a main one.
     pub drops: Vec<(f64, f64, bool)>,
     /// What a look that saves something for the song's climax waits for.

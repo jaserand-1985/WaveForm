@@ -111,6 +111,11 @@ impl Analysis {
         drops::placed(&self.music, pins.as_array().ok_or("expected a drop list")?, &kept)
     }
 
+    /// The beats a metronome swings to in this song (`BeatMap::swings`).
+    pub fn swings(&self, lead: f64, seconds: f64) -> Vec<f64> {
+        self.picture_beats().swings(lead, seconds)
+    }
+
     fn picture_beats(&self) -> &BeatMap {
         self.beats.get_or_init(|| {
             let rows: Vec<_> = self.hits.iter().map(|h| [frame_at(h[0] as usize, FINE, RATE) as f32, h[1], h[2], h[3]]).collect();

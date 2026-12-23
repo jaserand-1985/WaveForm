@@ -2,6 +2,7 @@
 {"title":"Gargantua","family":"space","roles":["pick"],"energy":2,"mood":[0.54,0.46],
  "cover":"world","rings":["none"],"demo_palette":"ember",
  "clock":[0.48,0.065,0.61],"ring_hold":3.6,"soft_rise":0.18,
+ "eye":{"at":[-0.167,0.363,0.36],"sway":[0.082,0.019,0.015],"pace":[0.061,0.072,0.072]},
  "ring_fx":{"shade":0.0,"rays":0.0,"dust":0.0,"shock":0.0,"rim":0.0},
  "post":{"bloom":0.44,"threshold":0.77,"vignette":0.29,"ca":0.095,"grain":0.42,
          "punch":0.0,"punch_impact":0.0,"flash":0.035}}
@@ -63,6 +64,7 @@ Light lighting(){
 
 // Slow orbital parallax. Even at the instant of a drop the view follows
 // only integrated time. The music moves the plasma within this frame.
+// The head's "eye" is the dark over the disk, which goes with this.
 struct View { vec2 center; float scale; float roll; float tilt; };
 View camera(){
     float phase=TAU*u_seed;

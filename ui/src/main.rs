@@ -265,6 +265,8 @@ pub struct App {
     pub whats_new: bool,
     /// The graphics card encoder this PC has, for Settings' Encoding choice.
     pub gpu: GpuCheck,
+    /// The glass logo of the settings as Settings show it, or why it cannot be used, by what the settings call it.
+    pub logo: Option<(String, std::result::Result<egui::TextureHandle, String>)>,
     /// When to look for an update next (an installed copy: soon after start, then every 6 hours while it runs).
     next_update_check: Option<Instant>,
 }
@@ -418,6 +420,7 @@ impl App {
             update_later: None,
             whats_new: false,
             gpu: GpuCheck::NotAsked,
+            logo: None,
             next_update_check: None,
             taskbar: None,
             trouble_seen: 0,
@@ -1666,6 +1669,36 @@ mod screen {
         assert_eq!(s.app.settings.pointer("/look/cover_recolor"), Some(&serde_json::json!(true)), "off until switched on");
         let cover_on = s.app.still(&song, "ocean", Moment::Drop);
         assert!(before != logo_off && logo_off != cover_on && before != cover_on, "each switch makes other pictures");
+    }
+
+    /// Settings' glass logo: once a picture is chosen it shows and has its switches, each of which is on. One that cannot be
+    /// used says why.
+    #[test]
+    fn a_glass_logo_has_its_places_to_switch_off() {
+        let dir = std::env::temp_dir().join(format!("waveform-glass-logo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (clear, full) = (dir.join("mark.png"), dir.join("full.png"));
+        image::RgbaImage::from_fn(300, 80, |x, _| image::Rgba([255, 255, 255, if x < 150 { 255 } else { 0 }])).save(&clear).unwrap();
+        image::RgbaImage::from_pixel(300, 80, image::Rgba([255; 4])).save(&full).unwrap();
+        let mut s = Screen::sized(app(), Vec2::new(1280.0, 1400.0));
+        s.app.settings_open = true;
+        s.settle();
+        let switches = ["Opening", "Circles", "Ending", "Colors"].map(|name| format!("Glass logo: {name}"));
+        assert!(switches.iter().all(|name| s.named.iter().all(|(n, ..)| n != name)), "nothing to switch without a picture");
+        s.app.set_setting(&["logo", "picture"], serde_json::json!(clear));
+        s.settle();
+        assert!(matches!(&s.app.logo, Some((_, Ok(shown))) if shown.resolution() == [640, 171]));
+        let song = s.app.info.as_ref().and_then(|i| i.songs.first().cloned()).expect("a song");
+        for (name, key) in switches.iter().zip(["opening", "circle", "credits", "recolor"]) {
+            let before = s.app.still(&song, "ocean", Moment::Drop);
+            s.click(name);
+            assert_eq!(s.app.settings.pointer(&format!("/logo/{key}")), Some(&serde_json::json!(false)), "{name}: on until switched off");
+            assert_ne!(s.app.still(&song, "ocean", Moment::Drop), before, "{name}: other pictures");
+        }
+        s.app.set_setting(&["logo", "picture"], serde_json::json!(full));
+        s.settle();
+        assert!(s.words.iter().any(|w| w.contains("clear background")), "{:?}", s.words);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Everything in the Colors sheet shows in the window at the size it opens at and at the smallest it can be made:

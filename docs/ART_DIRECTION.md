@@ -376,20 +376,39 @@ drawn in its world's own material.
 | saturn | a fourth moon just outside the rings, from the far left along the near side and back behind | a shaded ball in the planet's sunlight; a hairline behind it that fades with distance |
 | orbit | a satellite crosses the sky, left to right, high over the limb | a point of light that glints now and then as its panels turn; a hairline behind it |
 | mandala | a firefly circles the flower, clockwise from the top | a soft light that glows and dims, wanders a little, trails a short arc |
-| blob | a droplet of the same black liquid circles the ball once, passing behind it | a mirror ball lit by the scene's own softboxes (`env`); real geometry, so the ball hides it |
-| gridrun | the sun itself: it starts whole and the slits climb it from the horizon to its crown | the scene's own slits (`top` in `sun()`) |
+| blob | a droplet of the same black liquid circles the ball once, over its top on the far side | a mirror ball lit by the scene's own softboxes (`env`); real geometry, in sight all the way round |
+| gridrun | the sun itself: it starts whole and the slits climb it from the horizon to its crown | the scene's own slits (`top` in `sun()`); at the one being cut now a thread of light that shines out a little past both sides of the sun |
 | skyline | a bead slides along the waterline, left to right | a flat bead of light on the line, a short streak on the water, the line behind it warm |
-| ridgeline | a pearl rides the live front line, left to right, up and down with the music | a round soft light; the line behind it a little hotter |
+| ridgeline | a pearl rides the live front line, left to right, up and down with the music | a round soft light in a thin dark ring; the line behind it hot, the line before it dim |
 | clouds | an aircraft crosses the top of the sky, left to right | a contrail: two lines from two engines that become one, widening and fading with age |
 | ocean | a ship crosses the horizon, left to right | a tiny dark hull, wheelhouse and mast, one warm masthead light, its streak on the water |
 | aurora | a crescent moon crosses the sky, rising from the mountains and setting behind them | a thin crescent behind the curtains; the lake mirrors it |
 | cubes | an aircraft crosses low over the city, left to right | a steady light and a strobe that flashes every second and a bit |
 | nebula | a comet crosses the top of the frame, left to right | a head with its coma, a straight gas tail and a curved dust tail |
 | bokeh | one real soap bubble drifts across among the lights, left to right | in focus: a thin wall with colours running round it and a window reflected in it |
+| periapsis | a small craft flies across the valley, left to right | a dark hull with its lights |
+| phoenix | a fuse burns along the longest tail feather, from its end to the heart | an ember, the feather behind it lit |
+| volcano | a small moon goes over the mountain, from one side to the other | in the scene's own light; the smoke parts before it (`clearing`), so an eruption never hides it |
+| phoenix_rising | the moon crosses the sky, left to right, and as much of it is lit as has been of the song: a thin crescent at the start, full at the end | a shaded ball with seas, its dark side in earthshine; over the bird's wings, behind the clouds |
+| cathedral | a paper lantern drifts over the still water, left to right; and the sun crosses the sky, so the window's light goes over the floor the other way | six ribs under thin paper, lit from inside, and its reflection |
+| leviathan | the whale's calf comes from behind her tail to beside her eye | a small whale of the same light; it dives with her for the last seconds before a drop and leaps out with her |
+| revolution | the eclipse goes on to its ring of fire: the sun comes out along the cover's edge, from the top and with the clock, and the ring closes on the last note | beads of sunlight ahead, the line behind them cooling |
+| the badge's looks (emblem, default_v2, glasswing, cymatics, magnetar, voltage, eclipse_ii, astrolux and the like) | a bead, a jewel or a light goes round the badge, clockwise from the top | in the look's own material |
 
 Rules: it belongs to the world (never a bar, a number or a HUD line), it is small (a few pixels
 of core at 1440p) and never the brightest thing in the frame, it is there at 0 % and at 100 %, and
 nothing hides it for more than a moment. A new scene must bring one of its own.
+
+`engine/tests/every_scene.rs` holds every look to it: drawn with a clock that is a little ahead, its picture has to be another
+one, at eight moments of a song all but once.
+
+## 4d. The owner's logo
+
+A name or a logo of the owner's in glass (`[logo]` in the settings, `engine/src/logo.rs`). The owner, 2026-12-22: it appears "at the
+beginning of each video then fade out for the video music to start. The only time I would want it to stay is if I do have a circle /
+sphere in the middle ... Like an 'eye' or planet". So it is never in a corner and never over a look's own subject. It opens the
+video alone in the dark, before the music; it stays inside the disc, or the look's own round thing (`"eye"`, `docs/SCENES.md` 1b);
+and it closes the video with the song's title under it. It takes each look's colours, and an arm that it may have swings to the beat.
 
 ## 4c. How hard a hit may hit, and how smooth
 

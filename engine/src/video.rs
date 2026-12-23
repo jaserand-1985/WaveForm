@@ -12,6 +12,7 @@ use crate::config;
 use crate::cover;
 use crate::encode::{self, GpuEncoder};
 use crate::flash::{self, CELLS};
+use crate::logo::Signs;
 use crate::looks::Look;
 use crate::overlay::{title_alpha, title_card};
 use crate::stage::{Song, Stage};
@@ -86,14 +87,16 @@ pub struct Curtain {
     title: String,
     /// When the title comes instead, in a song that is sung from its first seconds.
     late: Option<f64>,
+    /// Where the owner's logo is in the video.
+    signs: Signs,
 }
 
 impl Curtain {
-    /// `sung` is when the first of the lyrics shown comes and when the last has gone.
-    pub fn new(cfg: &Value, duration: f64, sung: Option<(f64, f64)>) -> Self {
+    /// `sung` is when the first of the lyrics shown comes and when the last has gone, `signs` is `Act::signs`.
+    pub fn new(cfg: &Value, duration: f64, sung: Option<(f64, f64)>, signs: Signs) -> Self {
         let [fade_in, fade_out] = ["fade_in", "fade_out"].map(|k| cfg["timing"][k].as_f64().unwrap_or(0.));
         let late = sung.filter(|(first, last)| *first < SOON && duration - fade_out - last >= LEFT).map(|(_, last)| last);
-        Self { fade_in, fade_out, duration, title: cfg["title"]["show"].as_str().unwrap_or("intro").to_string(), late }
+        Self { fade_in, fade_out, duration, title: cfg["title"]["show"].as_str().unwrap_or("intro").to_string(), late, signs }
     }
 
     /// Give the stage the title it shows, unless the settings leave titles out.
@@ -103,14 +106,16 @@ impl Curtain {
         }
         let words = |key: &str| cfg["title"][key].as_str().unwrap_or("");
         let (w, h) = stage.size;
-        stage.draw.set_overlay(&title_card(w, h, title, words("artist"), words("font"))?)
+        // The logo has just said who made it. At the end the title is under the logo.
+        let artist = if self.signs.opening { "" } else { words("artist") };
+        stage.draw.set_overlay(&title_card(w, h, title, artist, words("font"), self.signs.credits)?)
     }
 
     /// `t` seconds into the video: how much light is let through, and how much of the title shows. The title gives way to
     /// `lyrics`, which is how much of a sung line shows.
     pub fn at(&self, t: f64, lyrics: f64) -> (f64, f64) {
         let title = match self.late {
-            Some(_) if self.title == "off" => 0.,
+            Some(_) if self.title == "off" || self.signs.credits => 0.,
             Some(from) => ramp(1.2, t - from),
             None => title_alpha(t, &self.title) * (1. - lyrics),
         };
@@ -167,23 +172,30 @@ impl Film<'_> {
             None => cover::song_tuning(self.root, cfg, &song.title),
         };
         let act = stage.prepare(cfg, song, look, own.as_ref(), fps as usize)?;
-        let n = act.show.frames.n;
+        // The video may begin before its music.
+        let (opening, n) = (act.opening(), act.show.frames.n);
+        let lead = opening as f64 / f64::from(fps);
         let duration = act.show.at(0).duration;
-        let curtain = Curtain::new(cfg, duration, stage.draw.sung());
+        let curtain = Curtain::new(cfg, duration, stage.draw.sung(), act.signs());
         curtain.hang(&mut stage, cfg, &song.title)?;
 
         let (crf, qp) = (cfg["video"]["crf"].as_i64().unwrap_or(16), quality["gpu_qp"].as_i64().unwrap_or(16));
         let preset = cfg["video"]["preset"].as_str().unwrap_or("medium");
         let part = self.out.with_extension("part.mp4");
-        let ffmpeg = encode::open_encoder(&part, w, h, fps, &song.path, duration, 0., crf, preset, gpu, qp).map_err(|e| format!("ffmpeg: {e}"))?;
+        let ffmpeg = encode::open_encoder(&part, w, h, fps, &song.path, duration, lead, crf, preset, gpu, qp).map_err(|e| format!("ffmpeg: {e}"))?;
         let mut job = Encoding { ffmpeg, part };
         let mut pipe = job.ffmpeg.stdin.take().ok_or_else(|| "ffmpeg has no input".to_string())?;
         // Each frame's light, for the flash check and the check of a graphics card's video.
-        let mut light = Vec::with_capacity(n);
-        for i in 0..n {
-            let t = i as f64 / f64::from(fps);
-            let (fade, overlay) = curtain.at(t, stage.draw.lyrics_presence(t));
-            let frame = stage.frame(&act, i, fade, overlay)?;
+        let mut light = Vec::with_capacity(opening + n);
+        for i in 0..opening + n {
+            let frame = match i.checked_sub(opening) {
+                Some(i) => {
+                    let t = i as f64 / f64::from(fps);
+                    let (fade, overlay) = curtain.at(t, stage.draw.lyrics_presence(t));
+                    stage.frame(&act, i, fade, overlay)?
+                }
+                None => stage.opening(&act, opening - i)?,
+            };
             light.push(flash::luminance(&frame, w as usize, h as usize));
             if pipe.write_all(&frame).is_err() {
                 return Err(match gpu {
@@ -191,7 +203,7 @@ impl Film<'_> {
                     None => Trouble::Other("ffmpeg stopped while encoding (disk full? see its message above)".into()),
                 });
             }
-            progress(i + 1, n);
+            progress(i + 1, opening + n);
         }
         drop(pipe);
         let status = job.ffmpeg.wait().map_err(|e| e.to_string())?;
@@ -221,14 +233,14 @@ impl Film<'_> {
         })?;
         let beside = self.out.with_extension("look.json");
         // The video is made, so a look that cannot be written beside it is only a warning.
-        if let Err(e) = config::write_atomic(&beside, self.record(&beside, &made, &act.colors, own.as_ref(), duration).to_string().as_bytes()) {
+        if let Err(e) = config::write_atomic(&beside, self.record(&beside, &made, &act.colors, own.as_ref(), duration, lead).to_string().as_bytes()) {
             eprintln!("warning: {} was not written ({e}); looks.json still keeps the look", name(&beside));
         }
         Ok(made)
     }
 
     /// What the .look.json beside the video says. The mood measures an older one holds stay.
-    fn record(&self, beside: &Path, made: &Made, colors: &[String], own: Option<&Value>, duration: f64) -> Value {
+    fn record(&self, beside: &Path, made: &Made, colors: &[String], own: Option<&Value>, duration: f64, lead: f64) -> Value {
         let old: Map<String, Value> = fs::read_to_string(beside).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         let mut all: Map<String, Value> = old.into_iter().filter(|(key, _)| key == "measures").collect();
         let look = self.look;
@@ -240,6 +252,10 @@ impl Film<'_> {
         });
         if let Value::Object(new) = new {
             all.extend(new);
+        }
+        // The song's times are not the video's then.
+        if lead > 0. {
+            all.insert("music_starts".into(), json!(lead));
         }
         all.extend(look.asked());
         Value::Object(all)
@@ -281,7 +297,7 @@ fn shows(video: &Path, light: &[[f32; CELLS]], fps: u32, (w, h): (u32, u32)) -> 
 mod tests {
     use super::*;
     use crate::projection::Track;
-    use image::{Rgb, RgbImage};
+    use image::{Rgb, RgbImage, Rgba, RgbaImage};
 
     #[test]
     fn fades_ease_and_no_length_means_none() {
@@ -292,12 +308,13 @@ mod tests {
 
     #[test]
     fn a_song_sung_from_its_first_seconds_has_its_title_at_the_end() {
-        let title = |show: &str, sung: Option<(f64, f64)>, at: [f64; 5]| {
+        let signed = |signs: Signs, show: &str, sung: Option<(f64, f64)>, at: [f64; 5]| {
             let cfg = json!({ "timing": { "fade_in": 1.5, "fade_out": 3.0 }, "title": { "show": show } });
-            let curtain = Curtain::new(&cfg, 200., sung);
+            let curtain = Curtain::new(&cfg, 200., sung, signs);
             let lyrics = |t: f64| if sung.is_some_and(|(first, _)| t > first) { 1. } else { 0. };
             at.map(|t| (curtain.at(t, lyrics(t)).1 * 1e6).round() / 1e6)
         };
+        let title = |show: &str, sung: Option<(f64, f64)>, at: [f64; 5]| signed(Signs::default(), show, sung, at);
         let times = [0.5, 3., 100., 190.6, 194.];
         assert_eq!(title("intro", None, times), [0., 1., 0., 0., 0.]);
         assert_eq!(title("intro", Some((20., 190.)), times), [0., 1., 0., 0., 0.]);
@@ -306,6 +323,10 @@ mod tests {
         assert_eq!(title("off", Some((1.5, 190.)), times), [0.; 5]);
         // Sung to its end: no title, as before.
         assert_eq!(title("intro", Some((1.5, 195.)), times), [0.; 5]);
+        // Under the owner's logo at the end instead, which has a place for it of its own.
+        let credits = Signs { opening: true, circle: true, credits: true };
+        assert_eq!(signed(credits, "intro", Some((1.5, 190.)), times), [0.; 5]);
+        assert_eq!(signed(credits, "intro", Some((20., 190.)), times), [0., 1., 0., 0., 0.]);
     }
 
     fn ffmpeg(args: &[&str], out: &Path) -> Vec<u8> {
@@ -352,6 +373,40 @@ mod tests {
         let mut left: Vec<_> = fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).filter(|n| n.starts_with("Tone")).collect();
         left.sort();
         assert_eq!(left, ["Tone.look.json", "Tone.mp4", "Tone.wav"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The video is longer by its opening, the sound comes as much later, and between them there is a moment of dark.
+    #[test]
+    #[ignore = "needs ffmpeg and OpenGL 3.3"]
+    fn the_music_starts_after_the_opening() {
+        let dir = std::env::temp_dir().join(format!("waveform-opening-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (sound, sign, out) = (dir.join("Tone.wav"), dir.join("sign.png"), dir.join("Tone.mp4"));
+        ffmpeg(&["-f", "lavfi", "-i", "aevalsrc=0.5*sin(400*t)*exp(-12*mod(t\\,0.5)):s=48000:d=9"], &sound);
+        let bars = |x: u32, y: u32| if x % 50 < 40 && (10..50).contains(&y) { Rgba([240, 245, 255, 255]) } else { Rgba([0; 4]) };
+        RgbaImage::from_fn(240, 60, bars).save(&sign).unwrap();
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut cfg = config::load(None, root, false).unwrap();
+        cfg["quality"]["test"] = json!({ "width": 320, "height": 180, "fps": 30, "samples": 1 });
+        cfg["logo"]["picture"] = json!(sign);
+        let song = Song::new(&sound, Track::decode(&sound, true).unwrap(), vec![], RgbImage::from_pixel(64, 64, Rgb([90, 40, 160])));
+        // A look with no circle that the logo would stay in.
+        let look = Look { main: "aurora".into(), palette: "cover".into(), seed: 0.5, ..Look::default() };
+        Film { root, cfg: &cfg, quality: "test", song: &song, look: &look, out: &out }.make_with(None, &mut |_, _| {}).unwrap();
+
+        let beside: Value = serde_json::from_str(&fs::read_to_string(dir.join("Tone.look.json")).unwrap()).unwrap();
+        let (lead, video, stdout) = (beside["music_starts"].as_f64().unwrap(), out.to_str().unwrap(), Path::new("-"));
+        assert!((2.7..4.5).contains(&lead), "{lead}");
+        let heard = ffmpeg(&["-i", video, "-f", "s16le", "-ac", "1", "-ar", "48000"], stdout);
+        let first = heard.chunks_exact(2).position(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs() > 1000).unwrap() as f64 / 48000.;
+        assert!((first - lead).abs() < 0.01, "heard from {first}, not from {lead}");
+        let seen: Vec<u8> =
+            ffmpeg(&["-i", video, "-f", "rawvideo", "-pix_fmt", "gray"], stdout).chunks_exact(320 * 180).map(|f| *f.iter().max().unwrap()).collect();
+        let at = |t: f64| seen[(t * 30.).round() as usize];
+        assert_eq!(seen.len(), ((lead + beside["duration"].as_f64().unwrap_or(9.)) * 30.).round() as usize);
+        assert!(at(0.) < 24 && at(lead - 1.) > 150 && at(lead + 0.04) < 40 && at(lead + 4.) > 60, "{seen:?}");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

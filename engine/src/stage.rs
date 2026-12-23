@@ -4,12 +4,14 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use image::RgbImage;
 use serde_json::{Value, json};
 
 use crate::config;
 use crate::cover::{self, Closet, Dress, Middle};
+use crate::logo::{self, Logo, Signs};
 use crate::looks::Look;
 use crate::lyric_track::{self, Style as Singing};
 use crate::lyrics;
@@ -68,6 +70,8 @@ fn seconds(exact: usize) -> f64 {
 
 /// Behind the main scene, behind the looks of the other kind (`Renderer::channel`), and what is in the disc.
 type Pictures = (Rc<RgbImage>, Option<Rc<RgbImage>>, Rc<Middle>);
+/// The file of the owner's logo, when it was written, and whether the logo takes the looks' colors.
+type Sign = (PathBuf, Option<SystemTime>, bool);
 
 /// A renderer that compiles each scene once and keeps it for the next look.
 pub struct Stage {
@@ -78,6 +82,8 @@ pub struct Stage {
     scenes: HashMap<String, Scene>,
     /// The pictures on the graphics card now.
     shown: Option<Pictures>,
+    /// The owner's logo there. Without a `Logo` its file could not be used.
+    mark: Option<(Sign, Option<Logo>)>,
 }
 
 /// One look of one song on a stage.
@@ -93,6 +99,25 @@ pub struct Act<'a> {
     pub cast: Vec<(String, String)>,
     /// Per frame, which of them is on screen.
     pub cues: Vec<Cue>,
+    /// What the owner's logo does in it.
+    logo: Option<logo::Show>,
+}
+
+impl Act<'_> {
+    /// Where the owner's logo is in it.
+    pub fn signs(&self) -> Signs {
+        self.logo.as_ref().map(|l| l.signs).unwrap_or_default()
+    }
+
+    /// Frames of the video before the song, in the dark, with the logo.
+    pub fn opening(&self) -> usize {
+        self.logo.as_ref().map_or(0, |l| (l.lead * self.show.frames.fps as f64).round() as usize)
+    }
+
+    /// `i` frames into the song, below zero before it, with `circle` of a look on screen that has one.
+    fn logo_at(&self, i: i64, circle: f64) -> Option<logo::Now> {
+        self.logo.as_ref()?.at(i as f64 / self.show.frames.fps as f64, circle)
+    }
 }
 
 /// The looks of a video with their rings. A look that plays two parts is one.
@@ -132,7 +157,7 @@ fn cues(look: &Look, cast: &[(String, String)], frames: &Frames, share: f64) -> 
 impl Stage {
     pub fn new(root: &Path, width: u32, height: u32, samples: usize) -> Result<Self, String> {
         let draw = Renderer::new(root, width, height, samples)?;
-        Ok(Self { draw, root: root.to_path_buf(), size: (width, height), scenes: HashMap::new(), shown: None })
+        Ok(Self { draw, root: root.to_path_buf(), size: (width, height), scenes: HashMap::new(), shown: None, mark: None })
     }
 
     pub fn scene(&mut self, id: &str) -> Result<&Scene, String> {
@@ -206,7 +231,22 @@ impl Stage {
                 self.draw.layout = lyrics::LAYOUT;
             }
         }
-        Ok(Act { show, colors, look: look.clone(), palette, climax, cast, cues })
+        let logo = self.logo(cfg)?.map(|logo| logo::Show::new(cfg, logo, duration, song.track.analysis.swings(logo::AHEAD, duration)));
+        Ok(Act { show, colors, look: look.clone(), palette, climax, cast, cues, logo })
+    }
+
+    /// The owner's logo, on the graphics card. One that cannot be used is left out, and the log says why.
+    fn logo(&mut self, cfg: &Value) -> Result<Option<&Logo>, String> {
+        let Some(path) = logo::wanted(&self.root, cfg) else { return Ok(None) };
+        let written = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        let key = (path, written, cfg["logo"]["recolor"] != false);
+        if self.mark.as_ref().is_none_or(|(have, _)| *have != key) {
+            self.mark = None;
+            let logo = Logo::open(&key.0).inspect_err(|e| eprintln!("warning: no logo: {e}")).ok();
+            self.draw.set_logo(logo.as_ref(), key.2)?;
+            self.mark = Some((key, logo));
+        }
+        Ok(self.mark.as_ref().and_then(|(_, logo)| logo.as_ref()))
     }
 
     /// Frame `i` as RGB. `fade` 0 is black, `overlay` is the title's opacity.
@@ -218,8 +258,24 @@ impl Stage {
         let (drop, drop_ring) = (next.map(|(id, _)| id.as_str()), next.map(|(_, r)| r.as_str()).filter(|r| r != ring));
         let ids = [main.as_str(), drop.unwrap_or("no other look"), ring, drop_ring.unwrap_or("no other ring")];
         let [main, drop, ring, drop_ring] = self.scenes.get_disjoint_mut(ids);
-        let shot = Shot { palette: act.palette, seed: act.look.seed, mix: f64::from(cue.mix), way: cue.way, fade, overlay };
-        self.draw.frame(&act.show, i, main.ok_or("the look is not set up")?, drop, ring, drop_ring, &shot)
+        let main = main.ok_or("the look is not set up")?;
+        let mix = f64::from(cue.mix);
+        let has = |scene: &Scene| f64::from(u8::from(scene.has_circle()));
+        let circle = has(main) * (1. - mix) + drop.as_ref().map_or(has(main), |d| has(d)) * mix;
+        let logo = act.logo_at(i as i64, circle);
+        // At the end the title is under the logo.
+        let under = if act.signs().credits { logo.map_or(0., |l| l.title) } else { overlay * fade };
+        let shot = Shot { palette: act.palette, seed: act.look.seed, mix, way: cue.way, fade, overlay: [overlay, under], logo };
+        self.draw.frame(&act.show, i, main, drop, ring, drop_ring, &shot)
+    }
+
+    /// The frame of the video that comes `before` this many before the song's first: the dark, with the logo.
+    pub fn opening(&mut self, act: &Act, before: usize) -> Result<Vec<u8>, String> {
+        let first = act.cues.first().map_or(0, |cue| cue.from);
+        let main = self.scenes.get(&act.cast[first].0).ok_or("the look is not set up")?;
+        let logo = act.logo_at(-(before as i64), f64::from(u8::from(main.has_circle())));
+        let shot = Shot { palette: act.palette, seed: act.look.seed, mix: 0., way: Way::Fade, fade: 0., overlay: [0.; 2], logo };
+        self.draw.before(&act.show, main, &shot)
     }
 
     /// Frame `i` on its own. A scene that reads its own past first draws the 150 frames before it.

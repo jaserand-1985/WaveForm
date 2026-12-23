@@ -119,7 +119,7 @@ fn main() -> Result<(), String> {
         }
         let palette = scenes::hex_to_linear(&colors).try_into().map_err(|_| "a look has five colors")?;
         if let Some(card) = &case.card {
-            draw.set_overlay(&title_card(w, h, &card.title, &card.artist, "")?)?;
+            draw.set_overlay(&title_card(w, h, &card.title, &card.artist, "", false)?)?;
         }
         if let Some(sung) = &case.lyrics {
             let world = main.meta.get("disc_art").and_then(Value::as_str) != Some("emblem");
@@ -132,7 +132,7 @@ fn main() -> Result<(), String> {
         for ask in &case.frames {
             let t = show.at(ask.i).time;
             let overlay = case.card.as_ref().map_or(ask.overlay, |c| title_alpha(t, &c.mode) * (1. - draw.lyrics_presence(t)));
-            let shot = Shot { palette, seed: case.seed, mix: ask.mix, way: Way::Fade, fade: ask.fade, overlay };
+            let shot = Shot { palette, seed: case.seed, mix: ask.mix, way: Way::Fade, fade: ask.fade, overlay: [overlay, overlay * ask.fade], logo: None };
             let rgb = draw.frame(&show, ask.i, &mut main, drop.as_mut(), ring.as_mut(), drop_ring.as_mut(), &shot)?;
             if ask.keep {
                 out.extend(rgb);

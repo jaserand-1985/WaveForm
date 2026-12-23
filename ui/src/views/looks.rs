@@ -694,12 +694,15 @@ impl App {
         let root = self.engine.as_ref().map(|e| e.location.root.clone()).unwrap_or_default();
         let setting = |path: &str| self.settings.pointer(path).map_or(String::new(), |v| v.to_string());
         let ring_of = |look: &str, own: Option<&String>| own.filter(|_| self.rings_on()).map_or_else(|| setting(&format!("/look/rings/{look}")), |r| json!(r).to_string());
+        let mark = self.settings.pointer("/logo/picture").and_then(serde_json::Value::as_str).filter(|p| !p.is_empty());
         let mut look = format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             setting("/look/emblem_colors"),
             setting("/look/badge"), // the Default looks' badge
             setting("/look/badge_recolor"), // a badge in each look's colours, or its own
             setting("/look/cover_recolor"), // the cover in the middle in each look's colours, or as it is
+            setting("/logo"), // the glass logo in the middle of the looks with a circle, and its file
+            mark.map_or(0, |p| crate::cache::file_age(&waveform_engine::logo::place(&root, p).to_string_lossy())),
             setting("/look/circle"),
             ring_of(&set.look, set.ring.as_ref()), // the ring chosen for this look: its pictures only
             setting("/timing/drops"),

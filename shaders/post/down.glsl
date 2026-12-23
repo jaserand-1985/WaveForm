@@ -1,6 +1,7 @@
 #version 330 core
 // Bloom downsample (13-tap, the Call of Duty: Advanced Warfare filter). First pass reads the
-// scene (A/B mixed, so a scene transition blooms correctly) and applies a soft threshold.
+// scene (A/B mixed, so a scene transition blooms correctly) and applies a soft threshold. The same pass can put the
+// scene out of focus instead, for behind the logo at a video's end.
 uniform sampler2D u_a, u_b, u_r;   // u_r: ring layer, premultiplied (black in every pass but the first)
 uniform float u_mix;
 uniform float u_wipe, u_aspect;
@@ -9,6 +10,7 @@ uniform vec2  u_vis_use;     // per scene: 1 = its alpha is disc visibility, 0 =
 uniform vec2  u_texel;       // 1 / source size
 uniform vec2  u_inv_dst;     // 1 / destination size
 uniform float u_threshold;   // < 0 : no threshold (every pass but the first)
+uniform float u_far;         // > 0 : out of focus, the mean of a disc of this radius (a share of the picture's height)
 out vec4 o;
 
 // How much of the second scene shows at uv. A story's looks change with a wipe: the new one opens out of the cover
@@ -34,6 +36,15 @@ vec3 S(vec2 uv){
 
 void main(){
     vec2 uv = gl_FragCoord.xy * u_inv_dst, t = u_texel;
+    if (u_far > 0.0){                                    // composite.glsl smooths what lies between these
+        vec3 sum = vec3(0.0);
+        for (int n = 0; n < 40; n++){
+            float r = u_far * sqrt((float(n) + 0.5) / 40.0), turn = 2.3999632 * float(n);
+            sum += min(S(uv + r * vec2(cos(turn) / u_aspect, sin(turn))), vec3(3.0));
+        }
+        o = vec4(sum / 40.0, 1.0);
+        return;
+    }
     vec3 a = S(uv + t * vec2(-2, 2)), b = S(uv + t * vec2(0, 2)), c = S(uv + t * vec2(2, 2));
     vec3 d = S(uv + t * vec2(-2, 0)), e = S(uv), f = S(uv + t * vec2(2, 0));
     vec3 g = S(uv + t * vec2(-2, -2)), h = S(uv + t * vec2(0, -2)), i = S(uv + t * vec2(2, -2));

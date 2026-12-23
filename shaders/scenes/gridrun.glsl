@@ -49,7 +49,10 @@ vec3 sun(vec2 q, vec2 c, float R, float slits){
     vec3 halo = mix(C_MID, C_HI, 0.5) * (0.22 * exp(-6.0 * max(d, 0.0)) + 0.07 * exp(-1.8 * max(d, 0.0)))
               * (0.6 + 0.5 * u_bass + 0.6 * u_drop);
     float inside = smoothstep(px, -px, d);
-    return halo * (1.0 - inside) + body * inside * lit;         // the slits show plain sky
+    // The slit that is being cut now is a thread of light through the sun, and it shines a little way out on both sides.
+    float v = (yr - top) * R, out_ = max(abs(q.x - c.x) - R * sqrt(1.0 - top * top), 0.0), w = max(0.0022, px);
+    float thread = (exp(-v * v / (w * w)) + 0.10 * exp(-abs(v) / 0.012)) * exp(-out_ / 0.030);
+    return halo * (1.0 - inside) + body * inside * lit * (1.0 - 0.6 * exp(-v * v / 1.2e-4)) + mix(C_HOT, vec3(1.0), 0.5) * thread * 1.25;         // the slits show plain sky
 }
 
 // shooting stars, drop only. One slot every 1.7 s per comet, path and timing from a hash.

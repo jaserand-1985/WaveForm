@@ -247,8 +247,9 @@ void particle(int id, out vec2 p, out float radius, out vec3 light){
 // ------------------------------------------------------------------------------------------------ the night
 vec3 moonAt(){                                              // the song's clock: a small moon goes over the sky, z its size
     float s = progress(), a = mix(2.75, 0.39, s);
-    return vec3(1.62 * cos(a), HZ + 0.10 + 1.22 * sin(a), 0.034);
+    return vec3(1.62 * cos(a), HZ + 0.10 + 1.25 * sin(a), 0.034);
 }
+float clearing(vec2 at){ return exp(-sq(length(at - moonAt().xy) / 0.115)); }                          // smoke and cloud part before it: a clock is always in sight
 vec3 sky(vec2 at, bool full_){
     float e = u_energy, D = opening(), up = max(at.y - HZ, 0.0);
     vec3 c = mix(dye(C_LOW), dye(C_MID), 0.30) * (0.006 + 0.040 * exp(-3.0 * up)) * (0.6 + 0.6 * e + 0.8 * D);
@@ -421,7 +422,7 @@ vec3 smoke(vec3 ro, vec3 rd, float far, vec2 at, vec3 col, out float veil){
     vec3 sum = vec3(0.0), hot = mix(fire(), dye(C_HOT), 0.25), moon = moonlight(), air = mix(dye(C_LOW), dye(C_MID), 0.4);
     float power = crater();
     vec2 v = (at - u_disc.xy) / placed();
-    float rim = max(length(v) - REST, 0.0);
+    float rim = max(length(v) - REST, 0.0), open_ = 1.0 - clearing(at);
     vec3 near = mix(moon, dye(art_soft(0.5 + 0.40 * normalize(v + 1e-4), 5.0) + 0.02), 0.6 * u_has_art);
     float t = t0 + dt * ign(gl_FragCoord.xy);
     for(int i = 0; i < N; i++, t += dt){
@@ -429,7 +430,7 @@ vec3 smoke(vec3 ro, vec3 rd, float far, vec2 at, vec3 col, out float veil){
         float y, rho = plume(p, big, head, rise, y, q);
         if(rho > 1.7) continue;
         float n = puffs(q), d = smoothstep(0.0, 0.22, n - 0.30 - 0.40 * rho + 0.03 * big);
-        d *= mix(smoothstep(5.2, 2.4, y) * (0.55 + 0.45 * e), 1.0, big);
+        d *= mix(smoothstep(5.2, 2.4, y) * (0.55 + 0.45 * e), 1.0, big) * open_;
         if(d < 0.004) continue;
         // lit from under by the crater, from inside by the cover
         vec3 dir = normalize(vec3(-p.x, TOP - 0.4 - p.y, CAM - p.z));

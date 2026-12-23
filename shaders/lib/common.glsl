@@ -62,6 +62,7 @@ uniform float u_cover_light = 1.0;     // the song's own: the cover's brightness
 
 uniform vec3  u_disc;                  // xy: disc centre in p units. z: its radius this frame (swells with bass and kick)
 uniform float u_disc0;                 // its resting radius (meta "disc")
+uniform float u_marked;                // 0..1, how much of the owner's logo is in the disc, or in the look's "eye" (disc_art() knows)
 uniform int   u_badge_light;           // disc_light scenes: 0 off, 1 radial badge, 2 stacked meters
 uniform vec4  u_fx;                    // ring layer only: shade, rays, dust, shock (meta "ring_fx")
 uniform vec3  u_fx2;                   // ring layer only: rim, reach, (spare)
@@ -175,6 +176,8 @@ vec3 disc_art(vec2 p){
     vec2 q = (p - u_disc.xy) / max(u_disc.z, 1e-4);
     float lod = log2(max(float(textureSize(u_art, 0).x) / max(u_disc.z * u_res.y, 1.0), 1.0));
     vec3 c = pow(textureLod(u_art, vec2(0.5 + 0.5 * q.x, 0.5 - 0.5 * q.y), lod).rgb, vec3(2.2));
+    if (u_marked > 0.0)                                                   // behind the logo it is out of focus and darker
+        c = mix(c, 0.5 * pow(textureLod(u_art, vec2(0.5 + 0.5 * q.x, 0.5 - 0.5 * q.y), log2(float(textureSize(u_art, 0).x)) - 2.6).rgb, vec3(2.2)), u_marked);
     float t = sat((length(q) - 0.8) / 0.2);
     return c * (1.0 - 0.3 * t * t * (3.0 - 2.0 * t));
 }

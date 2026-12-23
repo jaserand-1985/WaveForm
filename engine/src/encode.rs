@@ -266,6 +266,7 @@ pub fn describe(gpu: Option<&GpuEncoder>, crf: i64, qp: i64) -> String {
     }
 }
 
+/// ffmpeg, waiting for the frames of `out`: `lead` seconds before the song and the `dur` seconds of it.
 #[allow(clippy::too_many_arguments)]
 pub fn open_encoder(
     out: &Path,
@@ -274,13 +275,15 @@ pub fn open_encoder(
     fps: u32,
     audio: &Path,
     dur: f64,
-    start: f64,
+    lead: f64,
     crf: i64,
     preset: &str,
     gpu: Option<&GpuEncoder>,
     qp: i64,
 ) -> std::io::Result<Child> {
-    let acodec = if audio_codec(audio) == "aac" { vec!["copy"] } else { vec!["aac", "-b:a", "384k"] };
+    let acodec = if lead <= 0. && audio_codec(audio) == "aac" { vec!["copy"] } else { vec!["aac", "-b:a", "384k"] };
+    // Real silence before the song. A track that starts late is out of time in some players.
+    let silence = if lead > 0. { vec!["-af".to_string(), format!("adelay={:.3}:all=1", 1000. * lead)] } else { vec![] };
     let (video, pix) = video_args(fps, crf, preset, gpu, qp);
     let mut cmd = Command::new("ffmpeg");
     #[cfg(windows)]
@@ -300,8 +303,6 @@ pub fn open_encoder(
         &fps.to_string(),
         "-i",
         "-",
-        "-ss",
-        &format!("{start:.3}"),
         "-i",
     ])
     .arg(audio)
@@ -318,7 +319,8 @@ pub fn open_encoder(
     .args(video)
     .arg("-c:a")
     .args(acodec)
-    .args(["-t", &format!("{dur:.3}"), "-movflags", "+faststart"])
+    .args(silence)
+    .args(["-t", &format!("{:.3}", lead + dur), "-movflags", "+faststart"])
     .arg(out)
     .stdin(Stdio::piped());
     cmd.spawn()

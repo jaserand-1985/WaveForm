@@ -24,6 +24,7 @@
 //   a build          takes the flight down between the ridges and draws in the light round the cover
 //   a drop           takes it up into the sky, and a wave runs through the record from the label to the rim
 //   the end          lifts the needle and brings the record to rest, with the picture on it whole and upright
+//   the song's way   is the sun's light that comes round the edge of the cover, from the top and with the clock, until the ring is closed
 //   the seed         says which stars there are and how the flight sways
 //
 // The land is a height (height), met by walking the ray (march). The arm and the cartridge are distances (arm), met the same way
@@ -849,6 +850,28 @@ vec4 view(vec2 p){
     col += corona(q) * (1.0 - near);
     return vec4(col, 1.0 - front);
 }
+// The song's clock. The eclipse goes on to its ring of fire: from the top and with the clock the sun comes out along the edge of the
+// cover, first in beads between the mountains there (Baily's beads), then as one line, and on the last note the ring is closed. It is
+// in the same place from low over the land and from high over the record, where the needle tells the time as well.
+vec4 ringOfFire(vec4 c, vec2 p){
+    const float N = 168.0, L = 0.972;                                   // beads on the rim; where it runs, in the cover's radius
+    vec2 q = (p - u_disc.xy) / u_disc.z;
+    float l = length(q), px = 2.0 / u_res.y / u_disc.z, s = progress(), a = fract(atan(q.x, q.y) / TAU);
+    if(abs(l - L) > 0.16) return c;
+    float whole = smoothstep(0.985, 1.0, s), old = smoothstep(0.0, 0.16, s - a) * (1.0 - whole);                              // the light cools behind its head; the closed ring is all hot once more
+    float w = max(0.0050, 0.9 * px), on = bell((l - L) / w) * smoothstep(s, s - 0.7 / N, a) * max(smoothstep(0.0, 0.010, a), whole) * mix(0.95, 0.62, old);
+    float halo = 0.13 * exp(-abs(l - L) / 0.022) * smoothstep(s, s - 0.02, a) * max(smoothstep(0.0, 0.045, a), whole);
+    for(int i = -1; i < 6; i++){
+        float n = floor(s * N) + float(i), at = (n + 0.5) / N, ahead = (at - s) * N;
+        if(n < 0.0 || n >= N) continue;
+        float size = mix(0.65, 1.15, hash11(n + 3.0)), lit = smoothstep(4.6, 0.0, ahead);
+        float along = (fract(a - at + 0.5) - 0.5) * TAU * l, d = length(vec2(along, l - L)), r = max(0.0125 * size * sqrt(lit), 0.8 * px);
+        on = max(on, sq(lit) * exp(-sq(d / r)));
+        if(i == 0) halo += (0.55 + 0.45 * u_kick * u_big) * (0.50 * exp(-d / 0.026) + 0.35 * exp(-abs(along) / 0.0035 - abs(l - L) / 0.050));   // the one that is breaking through now
+    }
+    float m = sat(on + halo) * smoothstep(0.35, 0.95, c.a);              // the arm and the ridges may stand before it
+    return vec4(mix(c.rgb, mix(hot(), dye(C_HI), max(0.20 + 0.45 * (1.0 - on), 0.75 * old * smoothstep(0.0, 0.5, on))) * (0.55 + 0.95 * on), m), c.a * (1.0 - m));
+}
 // What is quick is blurred and not drawn a few times side by side: every pixel looks at its own moment, and in a leap at several.
 vec4 scene(vec2 p, vec2 uv){
     float v = 0.0;                                                      // noise with nothing coarse in it
@@ -860,6 +883,6 @@ vec4 scene(vec2 p, vec2 uv){
         MOMENT = ((float(i) + v) / float(looks) - 0.5) * 0.5 * u_dt * u_weight;
         sum += view(p);
     }
-    return sum / float(looks);
+    return ringOfFire(sum / float(looks), p);
 }
 #endif

@@ -18,7 +18,8 @@
 //   a drop       the light comes back, and as it comes down the nave the walls and the vault turn to stained glass: the
 //                cover itself, in panes that play the music. Some come loose and hang in the air. After the drop they turn
 //                back to stone one by one
-//   the song     the sun crosses the sky once: the window's light falls to the left at the first note and to the right at the last
+//   the song     the sun crosses the sky once: the window's light falls to the left at the first note and to the right at the last,
+//                and in it a paper lantern drifts over the water, from one side to the other
 //   each song    its own window: how many petals, how many lancets under it, and its own cut of the glass
 
 const float FOC = 1.35;                // the lens
@@ -500,6 +501,42 @@ vec3 afloat(vec3 ro, vec3 rd, float t, float end, vec3 col, inout float vis){
     return col;
 }
 
+// The song's clock: a paper lantern on the water. It drifts over the nave once, from the left to the right, about where the window's
+// light falls. Round, of six ribs, and it turns.
+vec3 lantern(vec2 p, vec3 ro, vec2 shift, vec3 col){
+    const float AT = 1.9, TALL = 0.074, SEAT = 0.011;                   // how far down the nave; how high it is, and the board it stands on
+    float k = FOC / AT;
+    vec2 v = (p - shift) / k + ro.xy - vec2(mix(-0.77, 0.77, progress()), 0.0);      // from where it touches the water, in the nave's measure
+    if(abs(v.x) > 0.45 || abs(v.y) > 0.45) return col;
+    float foot = 2.0 / u_res.y / k, burns = (0.86 + 0.20 * tnoise(vec3(5.0 * u_time, 3.0, 1.0)) + 0.10 * u_kick * u_big) * (1.0 - 0.25 * u_build);
+    vec3 warm = mix(dye(C_HOT), vec3(1.0, 0.62, 0.30), 0.55);
+    bool under = v.y < 0.0;                                             // its image in the water, broken by the ripples
+    vec2 q = vec2(v.x, abs(v.y));
+    if(under) q.x += (tnoise(vec3(v.x * 9.0, v.y * 70.0, 1.3 * u_time)) - 0.5) * 0.45 * min(q.y, 0.05);
+    q.y -= 0.0030 * sin(0.9 * u_time) + 0.004 * u_bass;
+    float lean = 0.05 * sin(0.7 * u_time + 1.0);
+    q.x += lean * q.y;
+    // its light on the water and in the air
+    float d = length(q - vec2(0.0, 0.035));
+    col += warm * burns * (0.050 * exp(-d / 0.10) + 0.10 * exp(-d / 0.030)) * (under ? 0.7 : 1.0);
+    if(under) col += warm * burns * 0.30 * exp(-abs(q.x) / (0.010 + 0.10 * q.y)) * exp(-q.y / 0.11) * (0.35 + 0.9 * smoothstep(0.35, 0.75, tnoise(vec3(v.x * 14.0, v.y * 90.0, 1.6 * u_time))));
+    float h = (q.y - SEAT) / TALL, wide = 0.030 + 0.009 * sin(PI * clamp(h, 0.0, 1.0)) - 0.004 * h;                                  // a little round
+    float body = smoothstep(foot, -foot, max(abs(q.x) - wide, max(SEAT - q.y, q.y - SEAT - TALL)));
+    float x = clamp(q.x / wide, -0.999, 0.999), turn = 0.16 * u_time;
+    float rib = 0.0;
+    for(int i = 0; i < 6; i++){
+        float a = turn + TAU * float(i) / 6.0;
+        if(cos(a) > 0.0) rib = max(rib, bell((x - sin(a)) * wide / max(0.0011, 0.7 * foot)));
+    }
+    rib = max(rib, max(bell((h - 0.02) * TALL / max(0.0022, 0.8 * foot)), bell((h - 0.98) * TALL / max(0.0022, 0.8 * foot))));       // its two hoops
+    vec2 toFlame = vec2(q.x, q.y - SEAT - 0.30 * TALL);
+    float paper = (0.30 + 1.05 * exp(-dot(toFlame, toFlame) / 0.00055)) * (0.72 + 0.28 * sqrt(1.0 - x * x)) * (0.90 + 0.20 * tnoise(vec3(x * 14.0, h * 20.0, 2.0)));
+    vec3 lit = mix(warm * vec3(1.0, 0.80, 0.66), mix(warm, vec3(1.0), 0.45), sat(paper - 0.45)) * paper * 1.35 * burns * (1.0 - 0.72 * rib);
+    float seat = smoothstep(foot, -foot, max(abs(q.x) - 0.040, max(-q.y - 0.001, q.y - SEAT)));
+    vec3 whole = mix(mix(col, vec3(0.010) + warm * 0.05 * burns, seat), lit, body);
+    return mix(col, whole, under ? 0.42 * exp(-q.y / 0.12) : 1.0);
+}
+
 vec4 scene(vec2 p, vec2 uv){
     float end = END(), sway = 0.10 * sin(0.13 * u_clock + TAU * u_seed);
     vec3 ro = vec3(sway, EYE, 0.0);
@@ -535,6 +572,8 @@ vec4 scene(vec2 p, vec2 uv){
         }
     } else col = seen(pos, rd, t, end, false);
 
+    if(t > 1.9) col = lantern(p, ro, shift, col);
+    else if(rd.y < 0.0 && t >= tMax) col = lantern(p, ro, shift, col);              // the water before it, where its light lies
     col = afloat(ro, rd, t, end, col, vis);
 
     // the air: the window's light hangs in it

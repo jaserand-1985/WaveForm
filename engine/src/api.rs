@@ -99,6 +99,11 @@ const SETTINGS_RULES: &[(&[&str], SettingRule)] = &[
     (&["look", "title_pairing"], SettingRule::Bool),
     (&["title", "show"], SettingRule::StrEnum(&["intro", "always", "off"])),
     (&["title", "artist"], SettingRule::Str),
+    (&["logo", "picture"], SettingRule::Str),
+    (&["logo", "opening"], SettingRule::Bool),
+    (&["logo", "circle"], SettingRule::Bool),
+    (&["logo", "credits"], SettingRule::Bool),
+    (&["logo", "recolor"], SettingRule::Bool),
 ];
 
 fn lookup_rule(path: &[String]) -> Option<SettingRule> {

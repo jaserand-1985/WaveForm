@@ -28,6 +28,10 @@
   over a quarter of the picture is marked for you to check.
 - **See and hear it first.** Press Play on the large picture and the look plays live to your song. Jump to a drop, or
   switch looks while the music goes on, before you make a video.
+- **Your name in glass.** Give it your logo and every video opens with it, alone in the dark, before the music starts.
+  It takes the colors of the look, and it is there again under the last notes.
+- **It knows where the song is.** Every look hides a little clock of its own in plain sight: a moon that waxes, a ship on
+  the horizon, a lantern on the water. It makes one journey per song.
 - **Made for batches.** Set songs up one by one and add them to the queue: each keeps its own look and settings.
   Render them all, overnight if you like, and keep setting up the next ones while it works.
 - **Upload quality.** 2560 × 1440 at 60 fps with anti-aliasing and motion blur, 4K (3840 × 2160 at 60 fps), or a quick
@@ -55,10 +59,11 @@ the sky, and the mountains turn out to be the grooves of a colossal record with 
 label, the diamond is its needle, and what has been played shines in the cover's colors until the picture is whole.
 
 **Phoenix Rising**, under **Pick**, begins as a volcano asleep at night. As the song grows it wakes: a river of lava for every
-pitch, a reddening sky, lightning in the smoke, and an eruption on every drop. Before the song's climax a ball of fire grows over
-the crater, fed by the kicks, until the cover is in the middle of it. On the climax it bursts and a phoenix rises out of it, the
-cover for its heart. It climbs into the night after a star, and at the end it burns down to its heart while the day comes. Mark more
-than one drop as a **climax** (in Drops) and it goes back into the fire and is born again on each.
+pitch, a reddening sky, lightning in the smoke, and an eruption on every drop. The cover is a vision in that smoke, made of smoke
+and fire itself. Before the song's climax a ball of fire grows over the crater, fed by the kicks. On the climax it bursts and a
+phoenix rises out of it. It climbs into the night after a star, and at the end it burns down to its heart while the day comes. Mark
+more than one drop as a **climax** (in Drops) and it goes back into the fire and is born again on each. A moon crosses the sky
+meanwhile, a thin crescent when the song begins and full when it ends.
 
 **Cathedral**, under **Pick**, makes the song's cover the great window of a dark nave standing in still water. Notes
 light the window's petals and run down the vault toward you, and candles burn as tall as their pitch is loud. The light
@@ -225,6 +230,9 @@ Everything is saved as you change it.
 - **Match colors** (under Logo and cover): a badge takes the colors of every look it is in, as in the Default looks
   (**Logo**; off, it keeps its own colors everywhere), and the song's cover in the middle of a look can take that look's
   colors too (**Cover**, off until you switch it on).
+- **Glass logo:** a picture of your name or your logo (a PNG with a clear background), made of glass. It opens each video
+  before the music, stays inside the circle or planet of the looks that have one in the middle, and closes the video with
+  the song's title under it. Each of the three can be switched off, and so can the look's colors on it.
 - **The picture:** the ring round the cover, the title card (at the start, always, or never) and the artist name on it. A song
   that is sung from its first seconds has it at the end instead.
 - **Lyrics:** on or off, the style, and the speech model that times them. If an older WaveForm left its speech files

@@ -103,7 +103,7 @@ fn show(root: &Path, lane: &mut Lane, lines: &mut Lines, slow: &mut HashMap<Stri
     let (look, own) = Asked::new(root, &cfg, req, &man, song).dress(item, &mut item["look"].as_str().unwrap_or("default").to_string(), song)?;
     let act = stage.prepare(&cfg, song, &look, own.as_ref(), FPS)?;
     let (n, duration) = (act.show.frames.n, act.show.at(0).duration);
-    let curtain = Curtain::new(&cfg, duration, stage.draw.sung());
+    let curtain = Curtain::new(&cfg, duration, stage.draw.sung(), act.signs());
     curtain.hang(stage, &cfg, &song.title)?;
 
     if let Some(at) = req.get("from").and_then(Value::as_str) {
@@ -114,7 +114,9 @@ fn show(root: &Path, lane: &mut Lane, lines: &mut Lines, slow: &mut HashMap<Stri
     // Where to play from for each picture the app has of the song.
     let words = ["calm", "groove"].into_iter().chain(Part::ALL.map(Part::word));
     let moments: Map<_, _> = words.filter_map(|word| Some((word.to_string(), json!(start(&act, song, word).ok()?)))).collect();
-    say(&json!({ "event": "ready", "turn": req["turn"], "at": clock.at, "seconds": duration, "drops": drops, "climax": climax, "moments": moments }));
+    let opening = act.opening() as f64 / FPS as f64;
+    let ready = json!({ "event": "ready", "turn": req["turn"], "at": clock.at, "seconds": duration, "opening": opening, "drops": drops, "climax": climax, "moments": moments });
+    say(&ready);
 
     let mut pace = Pace::default();
     // While the song stands still: how good its picture is so far, and since when nothing has changed.
@@ -132,7 +134,7 @@ fn show(root: &Path, lane: &mut Lane, lines: &mut Lines, slow: &mut HashMap<Stri
         let (i, samples) = if clock.playing {
             let next = pace.next(clock.read(now));
             // The end of the song, or an app that has stopped saying where it is.
-            wait = next.is_ok_and(|i| i >= n) || now - clock.heard > SILENCE;
+            wait = next.is_ok_and(|i| i >= n as i64) || now - clock.heard > SILENCE;
             match next {
                 _ if wait => continue,
                 Err(early) => {
@@ -155,9 +157,13 @@ fn show(root: &Path, lane: &mut Lane, lines: &mut Lines, slow: &mut HashMap<Stri
         };
 
         let (started, t) = (Instant::now(), i as f64 / FPS as f64);
-        let (fade, overlay) = curtain.at(t, stage.draw.lyrics_presence(t));
         stage.draw.samples = samples;
-        let rgb = stage.frame(&act, i, fade, overlay)?;
+        let rgb = if let Ok(i) = usize::try_from(i) {
+            let (fade, overlay) = curtain.at(t, stage.draw.lyrics_presence(t));
+            stage.frame(&act, i, fade, overlay)?
+        } else {
+            stage.opening(&act, i.unsigned_abs() as usize)?
+        };
         if hand_over(clock.turn, t, size, &rgb).is_err() {
             return Ok(Word::End);
         }
@@ -207,6 +213,7 @@ fn time_of_day() -> f64 {
 struct Clock {
     /// Counts what the app does to the song: play, pause, a jump. A picture carries the count, so the app knows an old one.
     turn: u64,
+    /// In seconds of the song, below zero in the video's opening.
     at: f64,
     /// The time of day it was there.
     when: f64,
@@ -219,7 +226,7 @@ impl Clock {
     fn hear(&mut self, said: &Value, now: f64) {
         self.heard = now;
         self.turn = said["turn"].as_u64().unwrap_or(self.turn);
-        self.at = said["at"].as_f64().unwrap_or(self.at).max(0.);
+        self.at = said["at"].as_f64().unwrap_or(self.at);
         self.when = said["when"].as_f64().unwrap_or(self.when);
         self.playing = said["playing"].as_bool().unwrap_or(self.playing);
     }
@@ -229,8 +236,8 @@ impl Clock {
     }
 
     /// The frame of a song that stands still, of `n`.
-    fn stands(&self, n: usize) -> usize {
-        ((self.at * FPS as f64).round() as usize).min(n - 1)
+    fn stands(&self, n: usize) -> i64 {
+        ((self.at * FPS as f64).round() as i64).min(n as i64 - 1)
     }
 
     /// The same request for a look, with the song where it is now.
@@ -255,8 +262,8 @@ struct Pace {
     effort: usize,
     /// Seconds a picture takes lately, from its first drawing call to the app having it.
     cost: Option<f64>,
-    /// The frame drawn last.
-    last: Option<usize>,
+    /// The frame drawn last. The opening's are below zero.
+    last: Option<i64>,
     drawn: usize,
     /// Pictures in a row that took too much of their time, and that left enough for the next better effort.
     slow: usize,
@@ -273,17 +280,18 @@ impl Default for Pace {
 
 impl Pace {
     /// The frame to draw while the song is at `now`, or the seconds until there is one to draw.
-    fn next(&self, now: f64) -> Result<usize, f64> {
+    fn next(&self, now: f64) -> Result<i64, f64> {
         let fps = FPS as f64;
         // The first one that is not late by the time it is drawn.
-        let soonest = ((now + self.cost.unwrap_or(0.)) * fps).ceil() as usize;
-        let i = self.last.map_or(soonest, |last| soonest.max(last + 1)).next_multiple_of(EFFORTS[self.effort].1);
+        let soonest = ((now + self.cost.unwrap_or(0.)) * fps).ceil() as i64;
+        let i = self.last.map_or(soonest, |last| soonest.max(last + 1));
+        let i = i + (-i).rem_euclid(EFFORTS[self.effort].1 as i64);
         let early = i as f64 / fps - now - AHEAD;
         if early > 0. { Err(early) } else { Ok(i) }
     }
 
     /// Frame `i` took this many seconds. True: the pictures have to be smaller. With `smaller` false they cannot be.
-    fn drew(&mut self, i: usize, took: f64, smaller: bool) -> bool {
+    fn drew(&mut self, i: i64, took: f64, smaller: bool) -> bool {
         self.last = Some(i);
         self.drawn += 1;
         // The first ones also work out what the look needs of the whole song.
@@ -327,7 +335,7 @@ mod tests {
 
     /// Play `seconds` of a song on a card that takes `cost(samples)` for a picture. The frames drawn, each with how far
     /// ahead of the sound it was done.
-    fn run(pace: &mut Pace, seconds: f64, smaller: bool, cost: impl Fn(usize) -> f64) -> (Vec<(usize, f64)>, bool) {
+    fn run(pace: &mut Pace, seconds: f64, smaller: bool, cost: impl Fn(usize) -> f64) -> (Vec<(i64, f64)>, bool) {
         let (mut now, mut drawn) = (0., vec![]);
         while now < seconds {
             match pace.next(now) {
@@ -391,6 +399,10 @@ mod tests {
         pace.last = None;
         assert_eq!(pace.next(5.), Ok(301));
         assert_eq!(Pace::default().next(0.), Ok(0));
+        // The opening is before the song: its frames are below zero, and those that go by for each picture meet the song's.
+        assert_eq!([-2.7, -0.05].map(|now| Pace::default().next(now)), [Ok(-162), Ok(-3)]);
+        let fewer = Pace { effort: EFFORTS.len() - 1, ..Pace::default() };
+        assert_eq!([-2.7, -0.05].map(|now| fewer.next(now)), [Ok(-160), Ok(0)]);
     }
 
     #[test]
@@ -401,6 +413,7 @@ mod tests {
         clock.hear(&json!({ "at": 20., "when": 1003., "playing": false }), 1003.2);
         assert_eq!((clock.turn, clock.read(1010.), clock.heard), (3, 20., 1003.2));
         assert_eq!([1200, 9999].map(|n| clock.stands(n)), [1199, 1200], "the last frame stands for all after it");
+        assert_eq!(Clock { at: -1.5, ..clock }.stands(1200), -90, "in the opening");
         let again = clock.told(&json!({ "song": "a", "from": "drop", "width": 960, "at": 1. }));
         assert_eq!(again, json!({ "song": "a", "width": 960, "turn": 3, "at": 20., "when": 1003., "playing": false }));
     }

@@ -212,6 +212,10 @@ impl App {
                 }
             },
         );
+
+        Self::section(ui, "Glass logo", "Your name or your logo, made of glass. It opens each video, before the music.", |ui| {
+            self.logo_rows(ui, window);
+        });
     }
 
     /// The badge: a round preview, its name, and the way to change it.
@@ -279,6 +283,78 @@ impl App {
                 ui.add_space(12.0);
             }
         });
+    }
+
+    /// The logo in glass (the engine's logo.rs): its picture, where a video shows it, and whose colors it has.
+    fn logo_rows(&mut self, ui: &mut egui::Ui, window: Option<&eframe::Frame>) {
+        let named = self.get_str(&["logo", "picture"], "");
+        let root = self.engine.as_ref().map(|e| e.location.root.clone()).unwrap_or_default();
+        let file = waveform_engine::logo::place(&root, &named);
+        if !named.is_empty() {
+            // Read again when it is another file, also one written over the last.
+            let age = crate::cache::file_age(&file.to_string_lossy());
+            let key = format!("{named}|{age}");
+            if self.logo.as_ref().is_none_or(|(of, _)| *of != key) {
+                let shown = waveform_engine::logo::portrait(&file, 640).map(|p| {
+                    let image = egui::ColorImage::from_rgba_premultiplied([p.width() as usize, p.height() as usize], p.as_raw());
+                    ui.ctx().load_texture("glass-logo", image, egui::TextureOptions::LINEAR)
+                });
+                self.logo = Some((key, if age == 0 { Err("its picture is not there any more".into()) } else { shown }));
+            }
+            match self.logo.as_ref().map(|(_, shown)| shown) {
+                Some(Ok(shown)) => {
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 84.0), egui::Sense::hover());
+                    ui.painter().rect_filled(rect, theme::R_PANEL, theme::BG);
+                    let (room, size) = (rect.shrink2(Vec2::new(18.0, 12.0)), shown.resolution_vec2());
+                    let place = Rect::from_center_size(rect.center(), size * (room.size() / size).min_elem());
+                    egui::Image::new((shown.id(), place.size())).paint_at(ui, place);
+                }
+                Some(Err(why)) => {
+                    ui.label(RichText::new(format!("No logo is shown: {why}.")).font(theme::small()).color(theme::CAUTION));
+                }
+                None => {}
+            }
+            ui.add_space(6.0);
+        }
+        ui.horizontal(|ui| {
+            let choose = views::button(ui, if named.is_empty() { "Choose a picture…" } else { "Choose another…" });
+            if choose.on_hover_text("A PNG with a clear background, such as your name in letters. Wide is fine").clicked()
+                && let Some(file) = views::dialog(window).set_title("Your logo, for glass").add_filter("PNG with a clear background", &["png"]).pick_file()
+            {
+                self.set_setting(&["logo", "picture"], json!(file.display().to_string()));
+            }
+            if !named.is_empty() {
+                if views::button(ui, "Remove").clicked() {
+                    self.set_setting(&["logo", "picture"], json!(""));
+                }
+                let name = file.file_name().unwrap_or_default().to_string_lossy().to_string();
+                ui.add(egui::Label::new(RichText::new(name).color(QUIET)).truncate()).on_hover_text(&named);
+            }
+        });
+        if named.is_empty() {
+            return;
+        }
+        ui.add_space(8.0);
+        for (label, help, key, on_words, off_words) in [
+            ("Opening", "Alone in the dark for about three seconds. It fades as the music begins", "opening", "Opens each video", "The music starts at once"),
+            (
+                "Circles",
+                "All song long, inside the circle, planet or eye that a look has in its middle. The other looks never show it",
+                "circle",
+                "Stays in circles and planets",
+                "Never while the song plays",
+            ),
+            ("Ending", "Large over the last seven seconds, with the song's title under it", "credits", "Closes each video", "Not at the end"),
+            ("Colors", "The glass takes the colors of each look. Off: it keeps its own", "recolor", "Those of each look", "Its own"),
+        ] {
+            let mut on = self.get_bool(&["logo", key], true);
+            Self::row(ui, label, help, |ui| {
+                if views::toggle(ui, &mut on, &format!("Glass logo: {label}")).on_hover_text(help).changed() {
+                    self.set_setting(&["logo", key], json!(on));
+                }
+                ui.label(RichText::new(if on { on_words } else { off_words }).color(TEXT));
+            });
+        }
     }
 
     fn settings_right(&mut self, ui: &mut egui::Ui, window: Option<&eframe::Frame>) {

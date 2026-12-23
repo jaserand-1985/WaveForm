@@ -21,6 +21,7 @@ mod http;
 pub mod listen;
 mod listener;
 mod live;
+pub mod logo;
 pub mod looks;
 pub mod lyric_sheet;
 pub mod lyric_track;

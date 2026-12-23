@@ -134,6 +134,14 @@ show   = "intro"                   # intro (first ~9 s) | always | off
 artist = "StaticTrapeze"
 font   = ""                        # path to a .ttf / .otf. Empty = Bahnschrift, which ships with Windows
 
+[logo]                             # your name or logo in glass (Settings, Glass logo). A .json beside the picture can name
+                                   # an arm that swings to the beat and streaks of light: engine/src/logo.rs, `Parts`
+picture = ""                       # a PNG with a clear background. "" = none. A relative path starts at this folder
+opening = true                     # it opens each video, alone in the dark, and is gone when the music starts
+circle  = true                     # it stays all song long in the looks with a circle, planet or eye in the middle
+credits = true                     # it closes each video, with the song's title under it
+recolor = true                     # the glass takes each look's colours. false = its own
+
 [timing]
 fade_in      = 1.5                 # seconds from black
 fade_out     = 3.0                 # seconds to black

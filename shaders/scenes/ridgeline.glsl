@@ -32,7 +32,8 @@ vec4 scene(vec2 p, vec2 uv){
     float phase = fract(u_time * n / 4.27);                 // one new line every (history length / n) seconds
     float hs = HS * (1.0 + 0.6 * u_drop) * (1.0 - 0.5 * u_build);
     // the song's clock: a pearl of light rides the live front line once across the frame, left to
-    // right, up and down with the music under it; the line behind it burns a little hotter
+    // right, up and down with the music under it; behind it the line burns white, before it the line
+    // still has its colour
     float xs = mix(-1.70, 1.70, progress());
 
     vec3 acc = vec3(0.0);
@@ -59,7 +60,7 @@ vec4 scene(vec2 p, vec2 uv){
         if (i == 0){
             float past = smoothstep(xs + 0.004, xs - 0.004, p.x);
             lc = mix(lc, C_HOT, 0.55 * past);
-            I *= 1.0 + 0.25 * past;
+            I *= mix(0.42, 1.25, past);
         }
         acc += T * lc * (core + 0.25 * glow(dist, 3.0 * lw)) * I;
 
@@ -80,7 +81,8 @@ vec4 scene(vec2 p, vec2 uv){
     acc += T * sky;
 
     float pl = length(p - vec2(xs, Y0 + hgt(xs, 0.0, mirror) * hs));
-    acc += mix(C_HI, C_HOT, 0.7) * (exp(-pl * pl / 3.4e-5) * 1.5 + glow(pl, 0.020) * 0.15);
+    acc *= 1.0 - 0.90 * exp(-pl * pl / 9.0e-4);             // a little dark round it, so it stands out from the line it rides
+    acc += mix(C_HI, C_HOT, 0.7) * (exp(-pl * pl / 1.3e-4) * 1.7 + glow(pl, 0.020) * 0.22);
 
     // a few dust motes between us and the terrain
     acc += C_HI * stars(p * 0.7 + vec2(0.01 * u_flow, 0.02 * u_time), 5.0) * 0.25;

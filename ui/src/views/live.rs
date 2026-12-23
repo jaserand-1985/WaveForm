@@ -122,11 +122,11 @@ pub struct Live {
     next: Option<Next>,
     spare: Option<Show>,
     ready: Ready,
-    /// Where the song is, and where it last began to play.
+    /// Where the song is, below zero in the opening, and where it last began to play.
     at: f64,
     from: f64,
     steady: Steady,
-    /// There is no sound device: the song goes by unheard, by the wall clock.
+    /// The song goes by unheard, by the wall clock: in the opening, and where there is no sound device.
     unheard: Option<Instant>,
     /// The time bar is held: whether the song played when it was taken hold of.
     held: Option<bool>,
@@ -274,18 +274,22 @@ impl Live {
         }
     }
 
-    /// The song plays from `t`, from its start when that is its end.
+    /// The song plays from `t`, from its start when that is its end. Its start is the opening, in which nothing is heard.
     fn run(&mut self, t: f64) {
-        let t = if t >= self.ready.seconds - 0.05 { 0.0 } else { t };
-        if let Whole::Ready(player) = &mut self.sound {
-            self.unheard = player.play_from(t).err().map(|why| {
-                log(&format!("live: {why}: the preview plays without sound"));
-                Instant::now()
-            });
-        }
+        let t = if t == 0.0 || t >= self.ready.seconds - 0.05 { 0.0 - self.ready.opening } else { t };
+        self.unheard = if t < 0.0 { Some(Instant::now()) } else { self.sound_on(t) };
         (self.at, self.from, self.steady, self.told, self.shown) = (t, t, Steady::from(t), Instant::now(), t);
         self.turn(State::Playing);
         self.say(true);
+    }
+
+    /// The sound plays from `t`, or, where it cannot, the song goes by unheard since now.
+    fn sound_on(&mut self, t: f64) -> Option<Instant> {
+        let Whole::Ready(player) = &mut self.sound else { return None };
+        player.play_from(t).err().map(|why| {
+            log(&format!("live: {why}: the preview plays without sound"));
+            Instant::now()
+        })
     }
 
     /// The song stands at `at`, or plays from there.
@@ -418,6 +422,11 @@ impl Live {
                 }
             }
             State::Playing => {
+                if self.from < 0.0 && self.unheard.is_some_and(|since| self.from + since.elapsed().as_secs_f64() >= 0.0) {
+                    // The opening is over, and the music begins.
+                    (self.at, self.from, self.steady) = (0.0, 0.0, Steady::from(0.0));
+                    self.unheard = self.sound_on(0.0);
+                }
                 let counted = match (&self.sound, self.unheard) {
                     (Whole::Ready(player), None) => player.position(),
                     (_, Some(since)) => self.from + since.elapsed().as_secs_f64(),
@@ -515,7 +524,7 @@ impl App {
         let unseen = self.sheet_open() || self.info_error.is_some() || ctx.input(|i| i.viewport().minimized == Some(true));
         if self.rendering() {
             self.live.let_go(); // the graphics card is the video's
-        } else if unseen || aid(1).is_some_and(|until| self.live.at >= until) {
+        } else if unseen || self.live.state == State::Playing && aid(1).is_some_and(|until| self.live.at >= until) {
             self.live.pause();
         }
         self.live.tick(ctx);
@@ -609,7 +618,7 @@ impl App {
 }
 
 /// A development aid for screenshots (WAVEFORM_PLAY="65" or "65 66.5"): the song plays from the first second as soon as
-/// a look shows, and stands still from the other one.
+/// a look shows, and stands still from the other one ("0 -1": a second before the music, in the opening).
 fn aid(k: usize) -> Option<f64> {
     std::env::var("WAVEFORM_PLAY").ok()?.split(' ').nth(k)?.parse().ok()
 }
@@ -621,10 +630,11 @@ impl Live {
         let end = self.ready.seconds.max(0.1);
         let middle = pic.bottom() - 25.0;
         let wave = Rect::from_min_max(pos2(pic.left() + 88.0, middle - 12.0), pos2(pic.right() - 54.0, middle + 12.0));
-        let place = |x: f32| f64::from(((x - wave.left()) / wave.width()).clamp(0.0, 1.0)) * end;
+        // Its first moments, which are dark, are its very start.
+        let place = |x: f32| Some(f64::from(((x - wave.left()) / wave.width()).clamp(0.0, 1.0)) * end).filter(|t| *t > 0.5).unwrap_or(0.0);
         let bar = ui.interact(wave.expand2(vec2(4.0, 12.0)), ui.scope_id().with("live-time"), if alive { Sense::click_and_drag() } else { Sense::hover() });
         if alive {
-            let at = self.at;
+            let at = self.at.max(0.0);
             bar.widget_info(|| egui::WidgetInfo::slider(true, at, "Place in the song"));
         }
         match bar.interact_pointer_pos() {
@@ -889,6 +899,32 @@ mod tests {
         assert_eq!(live.at, 30.0);
         live.run(live.at);
         assert_eq!((&live.state, live.at), (&State::Playing, 0.0));
+    }
+
+    /// From its start the song comes after the opening, which nothing is heard in.
+    #[test]
+    fn a_song_begins_with_the_opening_of_its_video() {
+        let (mut live, told, ctx) = playing();
+        live.ready.opening = 2.5;
+        live.hold(0.0);
+        live.drop_bar();
+        assert_eq!((&live.state, live.at, last(&told)["at"].as_f64()), (&State::Playing, -2.5, Some(-2.5)));
+        assert!(matches!(&live.sound, Whole::Ready(player) if !player.playing()));
+        until(&mut live, &ctx, |live| live.at > -2.4);
+        live.pause();
+        let stood = live.at;
+        assert_eq!((&live.state, last(&told)["at"].as_f64()), (&State::Paused, Some(stood)));
+        live.run(live.at);
+        assert_eq!(live.at, stood, "it goes on from there");
+        // The rest of it at once.
+        live.from = -0.02;
+        until(&mut live, &ctx, |live| live.from == 0.0);
+        assert!(live.at < 0.1, "the music begins at its start");
+        until(&mut live, &ctx, |live| live.at > 0.2);
+        assert_eq!(live.state, State::Playing);
+        // Elsewhere there is none.
+        live.run(4.0);
+        assert_eq!(live.at, 4.0);
     }
 
     #[test]

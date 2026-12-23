@@ -92,7 +92,7 @@ fn answer(ask: Ask) -> Result<Value, String> {
             )
         }
         Ask::Card { size, title, artist, font, out } => {
-            write(out, title_card(size.0, size.1, &title, &artist, &font)?.into_raw())?;
+            write(out, title_card(size.0, size.1, &title, &artist, &font, false)?.into_raw())?;
             Value::Null
         }
         Ask::Lines { size, lrc, style, font, out } => {

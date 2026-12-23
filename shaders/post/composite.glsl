@@ -1,5 +1,5 @@
 #version 330 core
-// Final pass: scene (A/B mix) + ring layer + bloom -> lens -> tone map -> grade -> grain -> cover -> title -> 8 bit.
+// Final pass: scene (A/B mix) + ring layer + bloom -> lens -> tone map -> grade -> grain -> cover -> title -> logo -> lyrics -> 8 bit.
 // Written upside down on purpose: glReadPixels returns the bottom row first, ffmpeg wants the top.
 uniform sampler2D u_a, u_b, u_bloom, u_overlay, u_cover, u_r;   // u_r: ring layer, premultiplied
 uniform vec3  u_disc;        // disc centre (p units) and radius this frame (gl.disc_radius)
@@ -17,7 +17,7 @@ uniform float u_vignette_k;                       // the song's own (cover.frami
 uniform float u_fade;        // 0 = black .. 1
 uniform float u_flash;       // drop impact flash
 uniform float u_punch;       // zoom-in on kicks, fraction of the frame
-uniform float u_overlay_a;   // title / emblem overlay opacity
+uniform vec2  u_overlay_a;   // how much shows of the title card, and of what is above it: the title under the logo at the end
 uniform float u_frame;
 
 // Lyrics (stviz/lyrics.py, Track.bind): up to three line pictures at once. Each is drawn at twice its screen size,
@@ -34,6 +34,27 @@ uniform vec3 u_lyr_accent;              // the sung colour (display space)
 uniform float u_lyr_glow;               // how much the sung part glows (more on a kick, most when a drop lands)
 uniform float u_lyr_scrim;              // a soft dark band at the bottom (cinema, and every style on a world): how dark
 uniform vec2  u_lyr_band;               // that band's top and bottom, pixels
+
+// The owner's logo in glass (engine/src/logo.rs). Its picture, the "plate", has clear room round the letters.
+uniform float u_logo_on;
+uniform sampler2D u_logo;               // its own light, times how much of the pixel it covers, and that; mipmapped
+uniform sampler2D u_logo_slope;         // half as fine: which way the glass slopes (128 is flat), the light where the arm turns back, left and right
+uniform sampler2D u_logo_arm;           // the upright arm, like the plate
+uniform vec4 u_logo_box;                // the plate's middle (pixels from the top left), the video's pixels to one of its own, how much of all this shows
+uniform vec4 u_logo_size;               // the plate's size and the letters' size, in its pixels
+uniform vec4 u_logo_light;              // the light of clear glass, of lit glass, how much the glass holds back, its glow
+uniform vec3 u_logo_fill;               // lit from the left as far as here (share of the letters' width), how wide the border is, how far the glass bends (pixels)
+uniform vec4 u_logo_pivot;              // where the arm turns: on the plate, and in the arm's picture
+uniform vec4 u_logo_swing;              // its lean's sine and cosine, its picture's pixels to one of the plate's (0: no arm)
+uniform vec2 u_logo_arm_size, u_logo_turns;
+uniform vec3 u_logo_a, u_logo_b, u_logo_c;   // what its cyan, its violet and its green become, each as bright as white
+uniform float u_logo_dyed;
+uniform vec3 u_comet;                   // where its head is on its way (points), its light, seconds since the credit began (below 0: no credit)
+uniform vec4 u_comet_way[50];           // that way, two points in each, in the letters' pixels
+uniform vec2 u_credit;                  // how dark and how soft the picture behind it is
+uniform sampler2D u_soft;               // the scenes out of focus
+uniform vec2 u_logo_circle;             // how far it is on its way into the circle, and how much the circle has of it
+const int WAY = 100;
 out vec4 o;
 
 uint  hashu(uint x){ x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16; return x; }
@@ -171,12 +192,46 @@ vec3 lyric(vec3 c, vec2 px, sampler2D tex, vec4 box, vec4 look, vec4 mode, int s
     return c;
 }
 
-void main(){
-    vec2 fuv = gl_FragCoord.xy / u_res;           // fuv.y = 0 is the TOP row of the video
+// How the cover's picture runs from pixel to pixel, for its mip level, where the glass looks at another place too.
+vec2 cover_x, cover_y;
+vec2 cover_uv(vec2 uv){
+    vec2 p = (uv - 0.5) * vec2(2.0 * u_res.x / u_res.y, 2.0);
+    return 0.5 + vec2(0.5, -0.5) * (p - u_disc.xy) / max(u_disc.z, 1e-4) * u_cover_k;
+}
+
+// The scenes out of focus, which down.glsl made at half the size from forty samples: with what lies between them smoothed.
+vec3 focus(vec2 uv){
+    vec3 sum = texture(u_soft, uv).rgb;
+    for (int i = 0; i < 6; i++){
+        float a = 1.0471976 * float(i);
+        sum += texture(u_soft, uv + 0.0025 * u_credit.y * vec2(cos(a) / u_aspect, sin(a))).rgb;
+    }
+    return sum / 7.0;
+}
+
+// The cover's disc out of focus as well. q: from its middle, 1 at its edge. far: the radius, in the same measure.
+vec4 cover_focus(vec2 q, float far){
+    float r = length(q), shows = smoothstep(1.0 + far, 1.0 - far, r);
+    if (shows <= 0.0 || u_disc.z < 1e-3) return vec4(0.0);
+    vec3 sum = vec3(0.0);
+    float wide = max(1.0, 0.18 * far * u_disc.z * u_res.y);                 // each sample as wide as the way to the next
+    for (int i = 0; i < 24; i++){
+        float a = 2.3999632 * float(i);
+        vec2 at = q + far * sqrt((float(i) + 0.5) / 24.0) * vec2(cos(a), sin(a));
+        at *= min(1.0, 0.93 / max(length(at), 1e-4));                       // its own colours up to its edge
+        vec4 c = textureGrad(u_cover, 0.5 + vec2(0.5, -0.5) * at * u_cover_k, wide * cover_x, wide * cover_y);
+        sum += c.rgb / max(c.a, 0.05);
+    }
+    return vec4(sum / 24.0, 1.0) * shows;
+}
+
+// The picture at fuv (0 at the top), all but what lies over it: developed, with its grain, its cover and the dark for the credit.
+vec3 shot(vec2 fuv){
     vec2 d = vec2(fuv.x, 1.0 - fuv.y) - 0.5;
     vec2 uv = 0.5 + d * (1.0 - u_punch);
     vec2 ca = d * u_ca * dot(d, d);               // radial chromatic aberration, nothing in the centre
-    vec3 c = vec3(S(uv + ca).r, S(uv).g, S(uv - ca).b);
+    vec3 c = u_credit.y < 1.0 ? vec3(S(uv + ca).r, S(uv).g, S(uv - ca).b) : vec3(0.0);
+    if (u_credit.y > 0.0) c = mix(c, focus(uv), smoothstep(0.0, 0.3, u_credit.y));
     vec3 bloom = texture(u_bloom, uv).rgb * u_bloom_k;
     c += bloom;
     c = c * u_exposure * (1.0 + 1.5 * u_flash) + 0.08 * u_flash;
@@ -192,10 +247,12 @@ void main(){
     c *= u_fade;
 
     // album cover at the disc, in the scene's own coordinates, so it rides the kick zoom and the pulse
-    vec2 p = (uv - 0.5) * vec2(2.0 * u_res.x / u_res.y, 2.0);
-    vec2 q = (p - u_disc.xy) / max(u_disc.z, 1e-4);
+    vec2 q = ((uv - 0.5) * vec2(2.0 * u_res.x / u_res.y, 2.0) - u_disc.xy) / max(u_disc.z, 1e-4);
     // Nothing past the sprite's own edge: a disc drawn smaller (lyrics) reads its mipmaps, whose border is not clear.
-    vec4 cv = texture(u_cover, 0.5 + vec2(0.5, -0.5) * q * u_cover_k) * step(max(abs(q.x), abs(q.y)) * u_cover_k, 1.0);
+    // Behind the logo it is out of focus and darker.
+    float far = max(0.032 * u_credit.y / max(u_disc.z, 1e-4), 0.24 * u_logo_circle.y);
+    vec4 cv = far > 0.004 ? cover_focus(q, far) : textureGrad(u_cover, cover_uv(uv), cover_x, cover_y) * step(max(abs(q.x), abs(q.y)) * u_cover_k, 1.0);
+    cv.rgb *= 1.0 - 0.5 * u_logo_circle.y;
     vec4 A = texture(u_a, uv), B = texture(u_b, uv);
     float k = share(uv);
     if (u_disc_light.x + u_disc_light.y > 0.0 && cv.a > 0.0){
@@ -209,8 +266,166 @@ void main(){
     cv *= V(A, B, k) * u_fade;
     vec3 hz = pow(tonemap(bloom * u_exposure), vec3(1.0 / 2.2)) * u_cover_haze;
     c = c * (1.0 - cv.a) + cv.rgb + hz * max(cv.a - cv.rgb, 0.0);          // screen blend of the haze, premultiplied
-    vec4 ov = texture(u_overlay, fuv) * u_overlay_a * u_fade;               // premultiplied alpha
+    // Darkest in the middle, where the credit's glass is.
+    return c * (1.0 - u_credit.x * mix(0.72, 1.0, smoothstep(0.55, 0.10, abs(fuv.y - 0.5))));
+}
+
+// --- the logo
+
+float bump(float x){ return exp(-x * x); }
+
+// Its colours turned into the look's: its cyan to one, its violet and its green to two others. Each stays as pale or as deep
+// as it is and as light, so white stays white and clear glass clear.
+vec3 dye(vec3 c){
+    if (u_logo_dyed < 0.5) return c;
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722)), top = max(max(c.r, max(c.g, c.b)), 1e-3), low = min(c.r, min(c.g, c.b));
+    float violet = smoothstep(-0.20, 0.10, (c.r - c.g) / top), green = smoothstep(-0.06, 0.16, (c.g - c.b) / top) * (1.0 - violet);
+    float deep = clamp(1.65 * (top - low) / top, 0.0, 1.0);
+    vec3 to = l * (1.0 + 0.55 * violet * deep) * mix(vec3(1.0), mix(mix(u_logo_a, u_logo_b, violet), u_logo_c, green), deep);
+    float over = max(max(to.r, max(to.g, to.b)) - 1.0, 0.0);
+    return min(to, 1.0) + 0.35 * over;                                      // past what a channel can show, towards white
+}
+
+// The light of the picture round a place of the glass, as its cut edges mirror it: each from the side it faces.
+vec3 round_(vec2 px, vec2 slope){
+    vec2 at = clamp((px - slope * vec2(0.34, 0.42) * u_res.y) / u_res, 0.0, 1.0);
+    return pow(tonemap(textureLod(u_bloom, vec2(at.x, 1.0 - at.y), 0.0).rgb * u_bloom_k * u_exposure), vec3(1.0 / 2.2)) * u_fade;
+}
+
+vec2 way(float at){                                                          // the comet's place, `at` points along its way
+    at = clamp(at, 0.0, float(WAY) - 1.001);
+    int i = int(at), j = i + 1;
+    vec2 a = (i & 1) == 0 ? u_comet_way[i / 2].xy : u_comet_way[i / 2].zw;
+    vec2 b = (j & 1) == 0 ? u_comet_way[j / 2].xy : u_comet_way[j / 2].zw;
+    return mix(a, b, at - float(i));
+}
+
+float hash1(float x){ return float(hashu(uint(x * 131.0 + 7.0)) >> 8) / 16777216.0; }
+
+// The comet: a white head with a feather of light behind it, in the look's colours, and the sparks it leaves.
+// p: this pixel, in the letters' pixels. h: how high the letters' picture is, one of them so many of the video's.
+vec3 comet(vec2 p, float h, float scale){
+    const float TAIL = 30.0;
+    float head = u_comet.x, light = u_comet.y;
+    vec3 sum = vec3(0.0);
+    vec3 a = min(u_logo_a, vec3(1.6)), b = min(u_logo_b, vec3(1.6));
+    if (light > 0.0 && head > 0.0){
+        // the nearest place on its way, no farther back than its tail is long
+        float best = 1e9, at = 0.0, side = 1.0;
+        for (int k = 0; k < 30; k++){
+            float to = head - float(k), from = to - 1.0;
+            if (to <= 0.0) break;
+            vec2 A = way(max(from, 0.0)), D = way(to) - A;
+            float t = clamp(dot(p - A, D) / max(dot(D, D), 1e-6), 0.0, 1.0);
+            vec2 q = p - A - D * t;
+            float far = length(q);
+            if (far < best){ best = far; at = float(k) + 1.0 - t; side = sign(D.x * q.y - D.y * q.x); }
+        }
+        float off = side * best / h, s = at / TAIL;
+        // three barbs, which spread behind the head and close again at the tail's end
+        for (int j = -1; j <= 1; j++){
+            float t = clamp(s + 0.045 * abs(float(j)) * (j < 0 ? 1.6 : 1.0), 0.0, 1.0);
+            float where_ = float(j) * 0.052 * sin(3.14159 * pow(t, 0.62)) + 0.012 * sin(9.0 * t + 2.0 * float(j)) * t;
+            float wide = mix(0.026, 0.006, t) * (j == 0 ? 1.0 : 0.72) + 0.75 / (scale * h);
+            float glow = pow(1.0 - t, 1.5) * smoothstep(0.0, 0.02 + 0.05 * abs(float(j)), s + 0.02);
+            vec3 hue = mix(mix(vec3(1.0), a, smoothstep(0.02, 0.30, t)), b, smoothstep(0.35, 0.95, t));
+            sum += hue * glow * (1.25 * bump((off - where_) / wide) + 0.22 * bump((off - where_) / (4.0 * wide + 0.02)));
+        }
+        // the head's fire, its rays and a breath of the spectrum round it
+        vec2 v = (p - way(head)) / h;
+        float r = length(v), turn = atan(v.y, v.x) + 0.35 * u_comet.z;
+        sum += vec3(1.0) * (1.5 * bump(r / 0.055) + 0.35 * bump(r / 0.16)) + a * 0.16 * exp(-r / 0.22);
+        float rays = 0.0;
+        for (int k = 0; k < 3; k++){
+            float x = abs(sin(turn + 1.0472 * float(k) + 0.4 * float(k * k)));
+            rays += exp(-x * (18.0 + 90.0 * r)) * exp(-r / (0.42 - 0.09 * float(k)));
+        }
+        sum += mix(vec3(1.0), a, 0.5) * 0.30 * rays;
+        float fan = 0.5 + 0.5 * sin(7.0 * turn + 2.0 * sin(3.0 * turn));
+        sum += mix(a, b, smoothstep(0.35, 0.95, r)) * 0.055 * fan * fan * bump((r - 0.62) / 0.24);
+        sum *= light;
+    }
+    // sparks: each is born where the head passes, drifts, twinkles and goes out
+    for (int i = 0; i < 56; i++){
+        float n = float(i), born = (n + hash1(n)) / 56.0 * float(WAY - 1), age = (head - born) / 30.0;    // 30 points a second
+        if (age < 0.0 || age > 3.4) continue;
+        vec2 throw_ = vec2(hash1(n + 60.3) - 0.5, hash1(n + 131.7) - 0.5);
+        vec2 at = way(born) + h * (0.20 * throw_ + 0.10 * throw_ * age + vec2(0.0, 0.018 * age * age));
+        float size = (0.0045 + 0.006 * hash1(n + 201.1)) * h + 0.5 / scale;
+        float twinkle = 0.55 + 0.45 * sin(age * (9.0 + 9.0 * hash1(n + 260.9)) + 6.28 * hash1(n + 300.0));
+        float x = length(p - at) / size;
+        if (x > 5.0) continue;
+        sum += mix(vec3(1.0), hash1(n + 340.0) < 0.5 ? a : b, 0.55) * twinkle * smoothstep(0.0, 0.12, age) * exp(-1.15 * age) * (bump(x) + 0.10 * bump(x / 2.6));
+    }
+    return sum;
+}
+
+vec3 logo(vec3 c, vec2 px){
+    float scale = u_logo_box.z, shows = u_logo_box.w;
+    if (u_logo_circle.x > 0.0){                                             // the world may stand in front of the circle
+        vec2 at = 0.5 + (vec2(px.x, u_res.y - px.y) / u_res - 0.5) * (1.0 - u_punch);
+        shows *= mix(1.0, V(texture(u_a, at), texture(u_b, at), share(at)), u_logo_circle.x);
+    }
+    vec2 size = u_logo_size.xy, room = 0.5 * (size - u_logo_size.zw);
+    vec2 p = (px - u_logo_box.xy) / scale + 0.5 * size, uv = p / size;       // on the plate
+    vec2 let_ = p - room;                                                    // from the letters' top left
+    bool credit = u_comet.z >= 0.0;
+    float h = u_logo_size.w;
+    vec3 sum = c;
+    if (all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))){
+        float lod = max(-log2(scale), 0.0);
+        vec4 g = textureLod(u_logo, uv, max(lod - 0.35, 0.0));
+        vec4 s = textureLod(u_logo_slope, uv, max(lod - 1.35, 0.0));
+        // soft copies of it, for its glow and its shade; nothing at the plate's edge
+        vec2 e = exp2(5.0) / size;
+        vec4 wide = 0.25 * (textureLod(u_logo, uv + e * vec2(0.5, 0.5), 5.0) + textureLod(u_logo, uv + e * vec2(-0.5, 0.5), 5.0)
+                          + textureLod(u_logo, uv + e * vec2(0.5, -0.5), 5.0) + textureLod(u_logo, uv + e * vec2(-0.5, -0.5), 5.0));
+        wide = 0.6 * wide + 0.4 * textureLod(u_logo, uv, max(3.4, lod));
+        vec2 rim = smoothstep(vec2(0.0), 0.8 * room / size, uv) * smoothstep(vec2(0.0), 0.8 * room / size, 1.0 - uv);
+        wide *= rim.x * rim.y;
+
+        float x = let_.x / u_logo_size.z, border = u_logo_fill.y;
+        float lit = 1.0 - smoothstep(u_logo_fill.x - border, u_logo_fill.x + border, x);
+        float front = bump((x - u_logo_fill.x) / (1.4 * border)) * smoothstep(-0.02, 0.02, u_logo_fill.x) * smoothstep(1.04, 0.99, u_logo_fill.x);
+        float light = mix(u_logo_light.x, u_logo_light.y, lit) + 0.22 * u_logo_light.y * front;
+        if (credit && u_comet.y > 0.0)                                       // the comet lights the glass it passes
+            light += 1.1 * u_comet.y * exp(-length(let_ - way(max(u_comet.x, 0.0))) / (0.26 * h));
+
+        sum *= 1.0 - 0.45 * u_logo_light.z * wide.a * shows;
+        if (g.a > 0.004){
+            // what is behind it, seen through its cut edges: each colour bends a little differently
+            vec2 slope = (s.xy * 255.0 - 128.0) / 127.0, bend = slope * u_logo_fill.z / u_res, at = px / u_res;
+            vec3 behind = c;
+            if (dot(bend, bend) > 1e-9) behind = vec3(shot(at - 0.90 * bend).r, shot(at - bend).g, shot(at - 1.10 * bend).b);
+            sum = mix(sum, behind * (1.0 - u_logo_light.z), g.a * shows);
+            sum += round_(px, slope) * (0.10 + 0.55 * min(length(slope), 1.0)) * (0.35 + 0.65 * lit) * g.a * shows;
+        }
+        sum += dye(g.rgb) * light * shows;
+        sum += dye(wide.rgb) * u_logo_light.w * (0.35 + 0.65 * lit) * (1.0 - g.a) * shows;
+        if (u_logo_swing.z > 0.0){
+            vec2 rel = p - u_logo_pivot.xy;
+            vec2 up = vec2(rel.x * u_logo_swing.y + rel.y * u_logo_swing.x, -(rel.x * u_logo_swing.x - rel.y * u_logo_swing.y));
+            vec2 to = (u_logo_pivot.zw + up * u_logo_swing.z) / u_logo_arm_size;
+            if (all(greaterThan(to, vec2(0.0))) && all(lessThan(to, vec2(1.0)))){
+                vec4 arm = textureLod(u_logo_arm, to, max(lod + log2(u_logo_swing.z) - 0.35, 0.0));
+                sum = sum * (1.0 - 0.80 * arm.a * shows) + dye(arm.rgb) * (0.25 + 0.75 * light) * shows;
+            }
+        }
+        sum += mix(vec3(1.0), min(u_logo_a, vec3(1.6)), 0.55) * dot(s.ba, u_logo_turns) * 0.75 * shows;
+    }
+    if (credit) sum += comet(let_, h, scale) * shows;
+    return sum;
+}
+
+void main(){
+    vec2 fuv = gl_FragCoord.xy / u_res;           // fuv.y = 0 is the TOP row of the video
+    vec2 lens = 0.5 + (vec2(fuv.x, 1.0 - fuv.y) - 0.5) * (1.0 - u_punch);
+    cover_x = dFdx(cover_uv(lens));
+    cover_y = dFdy(cover_uv(lens));
+    vec3 c = shot(fuv);
+    vec4 ov = texture(u_overlay, fuv) * (fuv.y < 0.72 ? u_overlay_a.y : u_overlay_a.x);      // premultiplied alpha
     c = c * (1.0 - ov.a) + ov.rgb;
+    if (u_logo_on > 0.5) c = logo(c, gl_FragCoord.xy);
 
     if (u_lyr_on > 0.5){                                                     // lyrics, over everything, after the grade
         vec2 px = gl_FragCoord.xy;                                           // the video is drawn upside down: y from the top

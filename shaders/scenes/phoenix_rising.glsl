@@ -1,13 +1,14 @@
 /* meta
 {"title": "Phoenix Rising", "family": "nature", "roles": ["pick"], "energy": 3, "mood": [0.74, 0.40],
  "demo_palette": "ember", "affinity": ["phoenix", "volcano", "lava"],
- "disc": [0.0, 0.46, 0.20], "climax": true, "rings": ["none"], "particles": 1967816,
+ "disc": [0.0, 0.46, 0.20], "cover": "world", "climax": true, "rings": ["none"], "particles": 2000000,
  "clock": [0.45, 0.0, 1.35], "hit_soft": 0.3, "ring_soft": 0.6, "soft_rise": 0.0,
  "ring_fx": {"shade": 0.0, "rays": 0.0, "dust": 0.0, "shock": 0.0, "rim": 0.0, "pulse": 0.6},
  "post": {"bloom": 0.66, "threshold": 0.72, "vignette": 0.42, "ca": 0.18, "grain": 0.45, "punch": 0.35, "punch_impact": 0.60, "flash": 0.10}}
 */
-// Phoenix Rising. A volcano at night with the cover in the smoke over its crater. On the song's climax a ball of fire that has
-// grown over the crater bursts, and out of it rises the phoenix, with the cover for its heart.
+// Phoenix Rising. A volcano at night, and the cover is a vision in the smoke over its crater, as smoke and fire itself. On the
+// song's climax a ball of fire that has grown over the crater bursts, and out of it rises the phoenix. Nothing stands before the
+// bird: the owner did not like "the circle in the middle blocking the middle of the bird" (2026-12-22).
 //
 // What the song does here, first with the mountain:
 //   the beginning  is a mountain asleep: ash falls slow as snow, and each deep beat is a breath of light that runs out under its
@@ -22,7 +23,7 @@
 //   the kicks      feed it: each sends a wave of light in over the plain and up the rivers, which run uphill now, and the ball
 //                  grows by a gulp. The land goes dark from its edges to the crater as its fire is drawn into the ball.
 //   the notes      run along the threads of fire round it, and its flames stand as high as their pitch is loud.
-//   the last half  second it draws together, as the music does, and the cover is in its middle.
+//   the last half  second it draws together, as the music does.
 // and from the climax on with the bird:
 //   the kicks      beat its wings: a kick throws them down, and they are up again as the next one lands.
 //   the notes      each flight feather is a pitch: a note runs out along its feather and leaves its end as flame.
@@ -33,7 +34,8 @@
 //                  up into a ball of fire, and is born from it once more.
 //   the end        it burns down to its heart, its ashes fall back into the crater, and the mountain stands as it did at first.
 //                  Behind it the day comes.
-//   the song's way is the small moon, which goes over the mountain once, from one side to the other.
+//   the song's way is the moon: it goes over the picture once, from the left to the right, and as much of it is lit as has been of
+//                  the song. Nothing covers it: cloud and smoke part before it, and the wings beat under it.
 //   the seed       says which side of the mountain is ours, how the rivers wind, what sky it is and what bird.
 //
 // The mountain, its rivers, the plain and the smoke are Volcano's, the bird is Phoenix's (volcano.glsl and phoenix.glsl say how
@@ -55,7 +57,7 @@ const float TOP = 3.15, RIM = 0.52, FOOT = 4.9;
 const float RIVERS = 22.0;
 const float FLOW = 0.72;               // seconds a sound takes for one step down the mountain
 const float BALL = 0.36;               // how large the ball is in the picture before it bursts
-const float HEART = 0.215;             // the cover's radius in the bird's own measure
+const float HEART = 0.215;             // the disc's radius in the bird's own measure. No disc shows, but it is where all of this is placed
 
 float CAM, HZ;                         // how far the mountain's axis is, and where the horizon stands in the picture: aim() sets them
 
@@ -100,7 +102,7 @@ float folding(float ago){ return hatched() ? max(u_next.y + within() - ago, 0.0)
 const float FOLDED = 1.4;                                   // and when nothing of it is left but the ball
 float burnt(){ return smoothstep(u_dur - 7.5, u_dur - 1.6, u_time); }             // how far the bird has burnt down, 0 .. 1
 
-// The view. climax.rs moves the cover with it: thrown and home are the same there.
+// The view. climax.rs moves the disc with it, where the ball and the bird are: thrown and home are the same there.
 float thrown(float a){ float x = sat(a / 2.4), y = max(1.0 - x * x / (x + 0.05) * 1.05, 0.0); return 1.0 - y * y * y; }
 float home(){
     float from = max(u_dur - 10.0, u_time - since() + 2.0), lasts = u_dur - 1.0 - from;
@@ -229,7 +231,7 @@ vec2 onGround(vec3 p){ return rot(turn()) * (p.xz - vec2(0.0, CAM)); }
 float craterY(){ return HZ + FOC * (TOP - EYE + 0.05) / CAM; }
 
 // ------------------------------------------------------------------------------------------------ the ball
-// Its middle in the picture and its radius. It stands on the crater and grows up round the cover. The one that the bird folds
+// Its middle in the picture and its radius. It stands on the crater and grows. The one that the bird folds
 // itself up into comes out from behind its heart.
 vec3 ball(){
     float g = grown();
@@ -313,12 +315,12 @@ const int FLIGHT = 48 * 8192;                    // flight feathers, 24 a wing  
 const int COVERT = FLIGHT + 176 * 2048;          // shorter ones over their roots         threads of fire round the ball,
 const int SILK   = COVERT + 768 * 512;           // flame that leaves the feathers' ends  512 points each
 const int SOFT   = SILK + 98304;                 // soft fire                             sparks that are drawn to the ball,
-const int BREAST = SOFT + 120 * 1024;            // round the heart                       eight points each
+const int BREAST = SOFT + 160 * 1024;            // its breast                            eight points each
 const int HEAD   = BREAST + 160 * 512;           // neck, head and beak
 const int CREST  = HEAD + 7 * 2048;
 const int TAIL   = CREST + 7 * 16384;
 const int EMBER  = TAIL + 98304;                 // embers from its wings
-const int STORM  = EMBER + 149504;               // the burst's sparks                    a handful of sparks for every kick
+const int STORM  = EMBER + 144384;               // the burst's sparks                    a handful of sparks for every kick
 const int BOMBS  = STORM + 90 * 900;             // pieces of the ball                    what a drop throws far
 //                                               // the rest: embers on the wind, all through
 const int JET = 260000, HANDFUL = 12 * 12000, CALLED = 20000 * 8;
@@ -667,7 +669,7 @@ void silk(int id, out vec2 p, out float radius, out vec3 light){
     float n = note(pitchOf(s), 0.40 + ago);
     float lick = smoothstep(0.30, 0.75, 0.5 + 0.5 * churn(vec3(11.0 * s, 5.0 * ago - 6.0 * u_time, h.y * 40.0)).x);
     float heat = 0.46 - 0.46 * x + 0.20 * n + 0.2 * fire.y;
-    float gain = (0.026 + 0.17 * n) * thin * lick * sq(1.0 - x) * (0.45 + 0.55 * u_energy + 0.6 * opening());
+    float gain = (0.026 + 0.17 * n) * thin * lick * sq(1.0 - x) * (0.45 + 0.55 * u_energy + 0.6 * opening()) * mix(0.15, 1.0, smoothstep(0.04, 0.26, s));      // hardly any before its breast
     put(wings(side, q, -0.22 + 0.10 * s), 0.0013 + 0.0014 * x, flame(heat, 0.8 * s) * gain * fire.x, p, radius, light);
 }
 
@@ -684,28 +686,42 @@ void soft(int id, out vec2 p, out float radius, out vec3 light){
     put(wings(id & 1, q, -0.2 + 0.25 * (g.z - 0.5)), 0.0050 + 0.012 * x, flame(heat, 0.7 * s) * gain * fire.x, p, radius, light);
 }
 
+vec2 nod(vec2 q, vec4 f);
+
+// Its breast: feathers like scales, row over row, from the middle of its neck to the tail. Each row hides the roots of the next.
+// Its fire is inside: gold at the heart, and the edges of the feathers take its light.
+const float GIRTH[9] = float[9](0.050, 0.074, 0.101, 0.126, 0.144, 0.150, 0.138, 0.106, 0.052);      // half as wide as it is
+float girth(float u){
+    float x = clamp(8.0 * u, 0.0, 7.9999);
+    int i = int(x);
+    return mix(GIRTH[i], GIRTH[i + 1], x - float(i));
+}
 void breast(int id, out vec2 p, out float radius, out vec3 light){
-    int feather = id / 1024, j = id % 1024, ring = feather / 40;
+    const float ROWS = 16.0;
+    int feather = id / 1024, j = id % 1024, row = feather / 10, i = feather % 10;
     vec3 h = hash33(vec3(id, 8, 7)), g = hash33(vec3(feather, 8, 9));
-    float a = TAU * (float(feather % 40) + 0.5 * float(ring) + 0.3 * (g.x - 0.5)) / 40.0, t, b;
-    float R = u_disc.z / placed();
-    vec2 out_ = dirOf(a), root = out_ * R * (0.96 - 0.03 * float(ring));
-    float down = 0.5 - 0.5 * out_.y;
-    vec2 d = normalize(out_ + vec2(0.55 * out_.x, -0.55) * (1.0 - 0.6 * down) + 0.12 * vec2(sin(1.3 * u_clock + 9.0 * g.y), 0.0));
-    float len = (0.075 + 0.045 * float(ring)) * (0.75 + 0.5 * g.z) * (0.8 + 0.5 * u_bass);
-    if(j < 64){ t = (float(j) + h.x) / 64.0; b = 0.0; }
+    float u = (float(row) + 0.15 + 0.25 * (g.x - 0.5)) / ROWS, many = floor(girth((float(row) + 0.15) / ROWS) / 0.0160) + float(row & 1);
+    if(float(i) >= many){ p = vec2(9.0); radius = 0.0; light = vec3(0.0); return; }
+    float v = (2.0 * float(i) + 1.0) / many - 1.0, t, b, spine = 0.0;
+    float swell = 1.0 + 0.035 * u_bass + 0.02 * u_kick * u_big;
+    vec2 root = vec2(girth(u) * sin(1.35 * v) - 0.013 * smoothstep(0.30, 0.0, u), 0.305 - 0.54 * u);          // round: those at its sides are seen aslant
+    vec2 d = normalize(vec2(0.80 * v * (1.0 - 0.6 * u) * smoothstep(0.0, 0.35, u) + 0.28 * v + 0.10 * sin(1.1 * u_clock + 9.0 * g.y), -1.0));
+    float len = mix(0.052, 0.092, smoothstep(0.0, 0.7, u)) * (0.85 + 0.30 * g.z);
+    if(j < 96){ t = (float(j) + h.x) / 96.0; b = 0.0; spine = 1.0; }
     else {
-        int k = (j - 64) / 40, m = (j - 64) % 40;
-        t = 0.05 + 0.95 * (float(k / 2) + 0.5) / 12.0;
-        b = (float(m) + h.x) / 40.0 * ((k & 1) == 0 ? 1.0 : -1.0);
+        int k = (j - 96) / 32, m = (j - 96) % 32;
+        t = 0.06 + 0.94 * (float(k / 2) + 0.5) / 14.5;
+        b = (float(m) + h.x) / 32.0 * ((k & 1) == 0 ? 1.0 : -1.0);
     }
-    vec2 q = vane(root, d, len, 0.25 * (out_.x > 0.0 ? -1.0 : 1.0), 0.020, t, b);
-    q += 0.035 * sq(t) * air(1.6 * q, u_time);
-    vec3 fire = burn(0.02 + 0.10 * t, h, 0.0, q);
-    float beat = sat(drum() - 0.35);
-    float heat = 0.72 - 0.50 * t - 0.2 * abs(b) + 0.25 * beat;
-    float gain = (0.045 + 0.08 * beat * u_big) * (1.0 - 0.5 * abs(b)) * (1.0 - 0.5 * t);
-    put(vec3(q, 0.02), 0.0014, flame(heat, 0.0) * gain * fire.x, p, radius, light);
+    vec2 q = vane(root, d, len, -0.30 * v, (0.021 + 0.004 * g.y) * mix(0.72, 1.0, smoothstep(0.0, 0.35, u)) * (1.0 - 0.30 * v * v), sat(t), b);
+    q = vec2(0.0, -0.02) + (q - vec2(0.0, -0.02)) * swell + 0.012 * sq(t) * air(2.2 * q, u_time);
+    vec2 off = q - vec2(0.0, 0.03);
+    float inside = exp(-dot(off, off) / 0.0105), edge = max(sq(sq(b)), smoothstep(0.74, 1.0, t)), beat = sat(drum() - 0.35), side = 1.0 - 0.45 * v * v;
+    vec3 fire = burn(0.02 + 0.36 * length(off), h, 0.0, q);
+    float heat = 0.20 + 0.20 * inside + 0.22 * edge + 0.08 * spine + 0.16 * beat * inside + 0.10 * (g.z - 0.5) + 0.2 * fire.y;
+    float gain = (0.017 + 0.052 * edge + 0.016 * spine + (0.030 + 0.09 * beat * u_big) * inside) * smoothstep(0.10, 0.62, t) * side * (0.65 + 0.35 * u_energy + 0.35 * opening());
+    q = nod(q, stroke(0.0));
+    put(vec3(q, 0.02 + 0.085 * sqrt(max(1.0 - v * v, 0.0)) * (1.0 - 0.5 * u) * smoothstep(-0.2, 0.4, u)), 0.0012, flame(heat, mix(0.15, 0.55, smoothstep(0.0, 0.4, u))) * gain * fire.x, p, radius, light);
 }
 
 vec2 along(vec2 c[9], float t){
@@ -746,9 +762,9 @@ void head(int id, out vec2 p, out float radius, out vec3 light){
     vec3 fire = burn(iris ? 0.16 : 0.09 + 0.10 * t, h, 0.0, q);
     float gain = 0.010 + 0.022 * rim * rim + 0.020 * tuft * (1.0 - beak) + 0.012 * beak;
     gain *= smoothstep(0.0, 0.25, t) * smoothstep(0.010, 0.016, eye);
-    float heat = 0.40 + 0.22 * tuft + 0.30 * rim * rim + 0.30 * beak;
+    float face = max(beak, smoothstep(0.60, 0.72, t)), heat = mix(0.27 + 0.20 * tuft + 0.34 * rim * rim, 0.40 + 0.22 * tuft + 0.30 * rim * rim, face) + 0.30 * beak;
     if(iris){ gain = 0.12; heat = 1.2; }
-    put(vec3(q, 0.05), 0.0012, flame(heat, 0.0) * gain * (0.7 + 0.3 * u_energy + 0.3 * opening()) * fire.x, p, radius, light);
+    put(vec3(q, 0.05), 0.0012, flame(heat, 0.30 * (1.0 - face)) * gain * (0.7 + 0.3 * u_energy + 0.3 * opening()) * fire.x, p, radius, light);
 }
 
 void crest(int id, out vec2 p, out float radius, out vec3 light){
@@ -923,10 +939,24 @@ float n3(vec3 p){
 float ridge(float n){ return 1.0 - abs(2.0 * n - 1.0); }
 
 // ------------------------------------------------------------------------------------------------ the night
-vec3 moonAt(){                                              // the song's clock: a small moon goes over the sky, z its size
-    float s = progress(), a = mix(2.75, 0.39, s);
-    return vec3(1.62 * cos(a), -0.43 + 1.22 * sin(a) - 0.95 * u_soar.x, 0.034);              // the bird leaves it below
+// The song's clock is the moon. It goes over the picture once, from the left to the right, over the bird's wings and in front of
+// nothing, and it waxes: what is lit of it is what has been of the song, from its left edge to its right one. At first a thread of
+// light, beside a sun that is under the land on the left; full at the end, across from where the day comes up.
+const float MOON = 0.037;
+vec2 moonAt(){
+    float x = mix(-1.58, 1.58, progress());
+    return vec2(x, 0.49 + 0.37 * sqrt(1.0 - sq(sq(x / 1.62))));
 }
+float waxed(){ return mix(0.07, 1.0, progress()); }
+vec3 moon(vec2 v){                                          // v from its middle, w: how much of the sky it hides
+    float d = length(v), r = MOON, z = sqrt(max(1.0 - d * d / (r * r), 0.0)), up = 1.0 - 2.0 * waxed();
+    vec3 n = vec3(v / r, z), sun = normalize(vec3(-sqrt(max(1.0 - up * up, 0.0)), 0.0, -up));
+    float seas = smoothstep(0.42, 0.66, 0.65 * tnoise(vec3(v * 62.0, 3.0)) + 0.35 * tnoise(vec3(v * 150.0, 8.0))), rough = tnoise(vec3(v * 170.0, 5.0));
+    float lit = smoothstep(-0.10, 0.22, dot(n, sun) + 0.05 * (rough - 0.5)) * (0.60 + 0.40 * sat(dot(n, sun)));
+    return mix(moonlight(), vec3(1.0), 0.62) * (lit * (0.92 - 0.38 * seas + 0.14 * (rough - 0.5)) + 0.030) * smoothstep(r + 0.0012, r - 0.0012, d);
+}
+// Cloud and smoke part before the moon.
+float clearing(vec2 at){ return exp(-sq(length(at - moonAt()) / 0.115)); }
 // The star that the bird climbs after, v from its middle. It grows all the way.
 vec3 star(vec2 v){
     float near = 0.28 + 1.9 * (1.0 - exp(-0.09 * u_soar.y)), d = length(v) / near;
@@ -947,10 +977,10 @@ vec3 alight(float x, float up){                             // brightest behind 
          + day * (flame(0.18, 0.7) * 0.11 * exp(-o / 0.40) + flame(0.44, 1.0) * 0.55 * exp(-o / 0.14) + flame(0.64, 1.0) * 1.60 * exp(-o / 0.045)) * (0.16 + 0.84 * eastern(x));
 }
 vec3 night(float up){ return mix(dye(C_LOW), dye(C_MID), 0.30 * (1.0 - across())) * (0.006 + 0.012 * across() + 0.040 * exp(-3.0 * up)) * (0.6 + 0.6 * u_energy + 0.8 * opening()); }
-vec3 sky(vec2 at, bool full_){
-    at.y -= HZ + 0.53;                                      // it goes up and down with the view
+vec3 sky(vec2 here, bool full_){
+    vec2 at = here - vec2(0.0, HZ + 0.53);                  // it goes up and down with the view
     float e = u_energy, D = opening(), up = max(at.y + 0.53, 0.0);
-    vec3 c = night(up) + alight(at.x, up);
+    vec3 c = night(up) + alight(at.x, up), dark = c;
     // hills at the end of the plain
     float hx = at.x + FOC * 0.022 * u_clock + 5.0 * u_seed, hill = 0.004 + 0.035 * fbm(vec2(hx * 2.2, 1.0)) + 0.05 * sq(vnoise(vec2(hx * 0.9, 7.0)));
     float before = smoothstep(hill + 0.003, hill - 0.003, at.y + 0.53);
@@ -961,13 +991,10 @@ vec3 sky(vec2 at, bool full_){
         float n = fbm3(vec3(g * 1.7, 4.0 + 9.0 * u_seed)), river = bell((g.y - 0.35) / 0.40);
         c += mix(dye(C_MID), dye(C_HI), n) * river * sq(smoothstep(0.35, 0.85, n)) * 0.09;
         c += mix(vec3(1.0), dye(C_HI), 0.45) * (0.6 * stars(st, 15.0) * step(0.93, hash21(floor(st * 15.0) + 90.0)) + 0.22 * stars(st + 7.3, 31.0) * step(0.86, hash21(floor((st + 7.3) * 31.0) + 80.0)) + (0.03 + 0.30 * river * n) * stars(st + 3.1, 81.0) * step(0.62, hash21(floor((st + 3.1) * 81.0) + 60.0))) * (0.60 + 0.35 * e) * smoothstep(0.02, 0.45, up);
-        vec3 m = moonAt();
-        vec2 v = at - m.xy;
-        float d = length(v), body = smoothstep(m.z, m.z - 0.004, d);
-        vec3 nn = vec3(v / m.z, sqrt(max(1.0 - dot(v, v) / (m.z * m.z), 0.0)));
-        float lit = sat(dot(nn, normalize(vec3(u_disc.xy - vec2(0.0, HZ + 0.53) - m.xy, 0.25))));
-        c = mix(c, mix(moonlight(), vec3(1.0), 0.4) * (0.02 + 0.85 * lit * (0.7 + 0.5 * tnoise(vec3(v * 90.0, 3.0)))), body);
-        c += moonlight() * 0.10 * exp(-max(d - m.z, 0.0) / 0.035) * (1.0 - body);
+        vec2 v = here - moonAt();
+        float d = length(v);
+        c = mix(dark, c, smoothstep(MOON - 0.0012, MOON + 0.0012, d)) + moon(v);           // the air is before it, the stars are not
+        c += mix(moonlight(), vec3(1.0), 0.25) * waxed() * (0.075 * exp(-max(d - MOON, 0.0) / 0.030) + 0.020 * exp(-max(d - MOON, 0.0) / 0.16)) * step(MOON, d);
         if(u_soar.x > 0.0) c += star(at - vec2(1.24 * facing(), 1.80));                      // over the picture until the view goes up
         float red = reddened() * (0.75 + 0.35 * e), day = dawn(), shown = max(red, day), behind = 1.0 / (1.0 + sq(at.x / 1.1));
         if(shown > 0.0 && up < 1.3){                          // banks of cloud, which take the light on their undersides
@@ -975,7 +1002,7 @@ vec3 sky(vec2 at, bool full_){
             float n1 = fbm3(b), n2 = fbm3(b - vec3(0.0, 0.17, 0.0)), low = exp(-sq((up - 0.24) / 0.36));
             float bank = smoothstep(0.44, 0.70, n1) * low * shown, under = sq(sat(0.42 + 3.4 * (n1 - n2)));
             vec3 l = red * (1.0 - 0.5 * day) * (flame(0.05, 0.2) * (0.030 + 0.20 * under * (0.30 + 0.70 * behind)) + bruise() * 0.026) + day * flame(0.44, 0.9) * (0.02 + 0.40 * under) * exp(-up / 0.30) * (0.25 + 0.75 * eastern(at.x));
-            c = mix(c, l + 0.35 * c, 0.85 * bank);
+            c = mix(c, l + 0.35 * c, 0.85 * bank * (1.0 - clearing(here)));
         }
     }
     return c;
@@ -987,19 +1014,19 @@ vec2 shine(vec2 q){
     vec2 m = vec2(abs(q.x), q.y);
     float arm = min(sdSeg(m, WING.p0, WING.p1), min(sdSeg(m, WING.p1, WING.p2), sdSeg(m, WING.p2, WING.p3)));
     vec2 fan = m - (0.5 * (WING.p2 + WING.p3) + vec2(0.05, -0.12));
-    float shut = ease(folding(0.0) / 1.2), r = length(q), R = mix(u_disc.z, ball().z, shut) / placed(), there = (1.0 - 0.80 * burnt()) * (1.0 - shut);
+    float shut = ease(folding(0.0) / 1.2), r = length(q), R = mix(0.55 * u_disc.z, ball().z, shut) / placed(), there = (1.0 - 0.80 * burnt()) * (1.0 - shut);
     return vec2(there * sat(WING.open_) * (0.50 / (1.0 + sq(arm / 0.24)) + 0.45 * exp(-dot(fan, fan) / 0.30)),
                 0.55 / (1.0 + sq(max(r - R, 0.0) / mix(0.20, 0.34, shut))) * (0.7 + 0.8 * sq(burnt()) + 0.8 * opening() + 1.1 * shut * (1.0 - 0.5 * gather())));
 }
 float power(){ return 0.35 + 0.65 * u_energy + 0.75 * opening() + 1.2 * exp(-3.0 * since()); }
 
-// What a mirror of black glass would show in this direction: the cover, what burns over the mountain, and the night.
+// What a mirror of black glass would show in this direction: the moon, what burns over the mountain, and the night.
 vec3 mirrored(vec3 rd){
     rd.y = abs(rd.y);
     vec2 at = vec2(0.0, HZ) + FOC * rd.xy / max(rd.z, 0.12);
-    float r = max(length(at - u_disc.xy) - u_disc0, 0.0), D = opening();
+    float r = length(at - moonAt());
     vec3 c = sky(at, false);
-    c += moonlight() * (0.55 * exp(-r / 0.10) + 0.10 * exp(-r / 0.45)) * (0.5 + 0.5 * u_energy + 0.4 * D) * (1.0 - 0.5 * u_build * (1.0 - giving()));
+    c += moonlight() * waxed() * (1.1 * exp(-r / 0.06) + 0.16 * exp(-r / 0.50));
     vec2 v = at - vec2(0.0, craterY());
     c += molten() * crater() * (0.55 * exp(-dot(v, v) / 0.020) + 0.22 * exp(-length(v) / 0.30));
     if(giving() > 0.0){
@@ -1065,11 +1092,11 @@ vec3 ground(vec3 pos, vec3 rd, float t){
     vec3 np = normalize(vec3(lean.x, 1.0, lean.y) + 0.35 * lip * vec3(rough - 0.5, 0.0, 0.3 * rough));
     n = normalize(mix(n, np, plain));
 
-    // light: the cover's from over the crater, the crater's own down the upper slopes, the lava's beside it
-    vec3 cover = vec3(0.0, EYE + (u_disc.y + 0.055 - HZ) * (CAM - 0.6) / FOC, CAM - 0.6), to = cover - pos, L = normalize(to);
+    // light: the moon's, which goes round with it, the crater's own down the upper slopes, the lava's beside it
+    vec3 L = normalize(vec3(moonAt().x, 1.15, -1.0)), to = vec3(0.0, EYE + (u_disc.y + 0.055 - HZ) * (CAM - 0.6) / FOC, CAM - 0.6) - pos;      // brightest round the crater
     float rock = 0.014 + 0.050 * rough * rough + 0.012 * rough;
     vec3 alb = mix(vec3(rock), rock * dye(C_LOW), 0.35);
-    vec3 col = alb * moonlight() * sat(0.25 + 0.9 * dot(n, L)) * (0.80 + 0.65 * e + 0.1 * D) * 2.3 * exp(-0.04 * dot(to, to)) * (1.0 - 0.45 * u_build);
+    vec3 col = alb * moonlight() * sat(0.25 + 0.9 * dot(n, L)) * (0.80 + 0.65 * e + 0.1 * D) * mix(1.9, 2.5, waxed()) * exp(-0.04 * dot(to, to)) * (1.0 - 0.45 * u_build);
     col += alb * mix(dye(C_LOW), dye(C_MID), 0.5) * 0.16 * (0.4 + 0.6 * n.y);
     col += alb * mix(moonlight(), dye(C_HI), 0.4) * sq(sat(dot(n, normalize(vec3(-0.80, 0.35, -0.35))))) * 0.80 * slope;
     float near = exp(-max(r - RIM, 0.0) / 0.75);
@@ -1199,9 +1226,17 @@ vec3 smoke(float far, vec2 at, vec3 rd, vec3 col, out float veil){
     float dt = (t1 - t0) / float(N), T = 1.0, rise = 0.30 * u_clock, thick = mix(9.0, 15.0, big) * (1.0 - 0.75 * smoothstep(0.1, 0.8, b)) * mix(0.40, 1.0, smoothstep(0.0, 0.4, u_woken)) * (hatched() ? smoothstep(0.35, 0.0, since()) : 1.0);
     vec3 sum = vec3(0.0), hot = mix(molten(), dye(C_HOT), 0.25), moon = moonlight(), haze = mix(dye(C_LOW), dye(C_MID), 0.4);
     float pow_ = crater();
-    vec2 v = at - u_disc.xy;
-    float rim = max(length(v) - u_disc0, 0.0);
-    vec3 near = mix(moon, dye(art_soft(0.5 + 0.40 * normalize(v + 1e-4), 5.0) + 0.02), 0.6 * u_has_art);
+    vec2 v = at - u_disc.xy, m = moonAt();
+    vec3 toMoon = normalize(vec3(m - at, -0.35));
+    float open_ = 1.0 - clearing(at), seen = u_has_art * smoothstep(0.40, 0.16, length(v)) * (1.0 - big) * (1.0 - giving()) * smoothstep(0.0, 0.3, u_woken);
+    vec3 vision = vec3(0.0);
+    if(seen > 0.0){                                         // it is of smoke itself: it wavers and rises with it, and comes and goes with the music
+        vec2 w = v + 0.024 * churn(vec3(v * 5.0 - vec2(0.0, 0.9 * u_clock), 0.3 * u_time)).xy + 0.010 * churn(vec3(v * 13.0 - vec2(0.0, 2.1 * u_clock), 0.6 * u_time + 5.0)).xy;
+        float wisps = smoothstep(0.20, 0.72, 0.6 * n3(vec3(w * 7.0 - vec2(0.0, 1.5 * u_clock), 0.2 * u_time)) + 0.4 * n3(vec3(w * 17.0 - vec2(0.0, 3.1 * u_clock), 0.4 * u_time + 3.0)));
+        vision = art_cap(art_soft(0.5 + w / 0.74, 2.3) * art_gain(0.09), 0.40);
+        vision.g *= 1.0 - 0.58 * sat(4.0 * (1.04 - vision.g / max(vision.r, 1e-3))) * smoothstep(0.45, 0.04, vision.r);               // yellow goes red as it dims, like fire, and not green
+        vision *= seen * (0.20 + 0.80 * wisps) * (0.35 + 0.65 * e + 0.45 * u_kick * u_big);
+    }
     vec3 spark = vec3(0.0);                                 // where a bolt in it is, and how bright
     for(int i = 0; i < 2 && spark.z < 0.02 && u_drop < 0.5; i++){
         vec2 A, B;
@@ -1210,20 +1245,21 @@ vec3 smoke(float far, vec2 at, vec3 rd, vec3 col, out float veil){
         spark.xy = 0.5 * (A + B);
     }
     spark.xy = (spark.xy - vec2(0.0, HZ)) * CAM / FOC + vec2(0.0, EYE);
-    float t = t0 + dt * ign(gl_FragCoord.xy);
+    float t = t0 + dt * fract(ign(gl_FragCoord.xy) + 2.0 * within() / u_dt);
     for(int i = 0; i < N; i++, t += dt){
         vec3 p = vec3(here, t), q;
         float y, rho = column(p, big, top_, rise, y, q);
         if(rho > 1.7) continue;
         float n = puffs(q), d = smoothstep(0.0, 0.22, n - 0.30 - 0.40 * rho + 0.03 * big);
-        d *= mix(smoothstep(5.2, 2.4, y) * (0.55 + 0.45 * e), 1.0, big);
+        d *= mix(smoothstep(5.2, 2.4, y) * (0.55 + 0.45 * e), 1.0, big) * open_;
         if(d < 0.004) continue;
-        // lit from under by the crater, from inside by the cover
+        // lit from under by the crater, from its side by the moon, and the cover is a vision in it
         vec3 dir = normalize(vec3(-p.x, TOP - 0.4 - p.y, CAM - p.z));
         float under = sq(sat(0.40 + 2.4 * (n - puffs(q + dir * 0.42))));
         float s = d * thick * dt;
         vec3 l = hot * pow_ * (0.70 * exp(-length(vec3(p.x, y, p.z - CAM)) / mix(0.60, 1.15, big)) + 0.026 * big) * (0.04 + 2.0 * under);
-        l += near * (0.40 * exp(-rim / 0.07) + 0.13 * exp(-rim / 0.28)) * (0.10 + 1.7 * under) * (0.50 + 0.50 * e + 0.15 * D + 0.4 * u_kick * u_big) * (1.0 - 0.4 * u_build);
+        l += moon * sq(sat(0.36 + 2.2 * (n - puffs(q + toMoon * 0.40)))) * (0.085 + 0.090 * waxed()) * (1.0 - 0.4 * u_build);
+        l += vision * (0.25 + 1.3 * under);
         l += haze * 0.030 * (0.4 + 0.9 * under) * (0.6 + 0.6 * e);
         l += hot * young * 0.40 * exp(-1.2 * a) * under;
         if(spark.z > 0.02) l += mix(moon, vec3(1.0), 0.45) * spark.z * 0.95 * exp(-dot(here - spark.xy, here - spark.xy) / 0.55 - 0.4 * abs(t - CAM + 0.4)) * (0.15 + 1.2 * under);
@@ -1266,7 +1302,7 @@ vec3 lightning(vec2 at){
 }
 
 // ------------------------------------------------------------------------------------------------ the ball
-// A little sun over the crater, that has the cover in its middle at last. solid: how much it hides of what is behind it.
+// A little sun over the crater. solid: how much it hides of what is behind it.
 vec3 orb(vec2 p, out float solid){
     vec3 b = ball();
     float g = grown(), G = gather(), T = u_time, kick = u_kick * (0.35 + 0.65 * u_big), on = giving() * smoothstep(0.0, 0.02, g) * (hatched() ? ease((folding(0.0) - 0.20) / 0.75) : 1.0);
@@ -1312,7 +1348,7 @@ vec3 orb(vec2 p, out float solid){
 // ------------------------------------------------------------------------------------------------ the bird
 // Where a place is on the right wing: s along the bone, y how far out along the feather that passes there (1 its end).
 vec2 onWing(Wing w, vec2 q){
-    float s0 = 0.0, g0 = 0.0, s = -1.0, y = 9.0;
+    float s0 = 0.0, g0 = 0.0, s = -1.0, y = 9.0, best = 9.0;
     for(int i = 0; i <= 10; i++){
         float s1 = float(i) / 10.0 * 1.12 - 0.06;
         vec2 r = q - bone(w, sat(s1)), d = dirOf(fanOf(w, sat(s1)) + 0.5 * (s1 - sat(s1)) * 6.0);
@@ -1320,7 +1356,8 @@ vec2 onWing(Wing w, vec2 q){
         if(i > 0 && g0 * g1 <= 0.0){
             float m = mix(s0, s1, g0 / (g0 - g1 + 1e-6));
             float l = dot(q - bone(w, sat(m)), dirOf(fanOf(w, sat(m)))) / lengthOf(w, sat(m));
-            if(l > -0.12 && l < y){ y = l; s = m; }
+            float k = l < 0.10 ? 8.0 * (0.10 - l) : l - 0.10;      // rather a feather that lies here than one that only begins here
+            if(l > -0.12 && k < best){ best = k; y = l; s = m; }
         }
         s0 = s1; g0 = g1;
     }
@@ -1357,10 +1394,10 @@ float billow(vec3 p){                                 // rounded heads with crea
 vec4 clouds(vec2 q, vec3 glow){
     float through = 1.0, rise = 0.10 * u_time + 0.18 * u_clock, thick = (0.62 + 0.25 * u_energy) * (1.0 - 0.95 * burnt()) * (1.0 - 0.3 * dawn()), age = since();
     vec3 sum = vec3(0.0), night = dye(C_LOW) * mix(0.010, 0.050, across());
-    float jit = fract(ign(gl_FragCoord.xy) + within() / u_dt);
+    float jit = fract(ign(gl_FragCoord.xy) + 2.0 * within() / u_dt);                        // the shutter is open for half a frame
     float below = max(u_soar.x * smoothstep(-0.25, -1.0, q.y), dawn() * smoothstep(0.8, 0.1, u_disc.y + placed() * q.y - HZ));
     vec2 to = normalize(normalize(vec2(0.0, 0.05) - q + 1e-4) - vec2(0.0, 1.6 * below));
-    float r = length(q), shock = 2.6 * (1.0 - exp(-1.5 * age));
+    float r = length(q), shock = 2.6 * (1.0 - exp(-1.5 * age)), open_ = 1.0 - clearing(u_disc.xy + placed() * q);
     float hole = smoothstep(0.75, 0.0, (length(q * vec2(0.78, 1.0) - vec2(0.0, 0.12)) - 0.55) / 1.0) * (1.0 - exp(-2.2 * age)) * (1.0 - 0.7 * ease(folding(0.0) / 2.0)) * (1.0 - 0.35 * u_soar.x);
     for(int i = 0; i < 12; i++){
         float z = (float(i) + jit) / 12.0;                                          // 0 near .. 1 far
@@ -1370,7 +1407,7 @@ vec4 clouds(vec2 q, vec3 glow){
         float d = billow(at);
         float need = 0.44 - 0.10 * smoothstep(0.0, -0.8, q.y) - 0.08 * smoothstep(0.5, 1.7, abs(q.x)) + 0.22 * hole;
         need += 0.10 * bell((r - shock) / 0.22) * exp(-1.2 * age);
-        float den = smoothstep(need, need + 0.10, d) * thick;
+        float den = smoothstep(need, need + 0.10, d) * thick * open_;
         if(den > 0.003){
             float lit = sat(0.35 + 5.5 * (d - billow(at + 0.055 * vec3(to, -0.6))));  // thinner toward the light: lit
             sum += through * den * 0.135 * (glow * (1.0 - 0.75 * z) * (0.05 + 1.35 * lit * lit) + night * (0.3 + lit));
@@ -1437,7 +1474,7 @@ vec4 scene(vec2 p, vec2 uv){
         float d = dropAge();
         if(d < 1.5) col += mix(molten(), dye(C_HOT), 0.4) * (1.0 - stillUp(d)) * bell((length(v * vec2(1.0, 1.25)) - 1.9 * d) / (0.006 + 0.028 * d)) * 0.34 * exp(-3.0 * d) * above * (1.0 - giving());
         if(giving() > 0.0) col = withBall(col, p, rd, t);
-        return vec4(col, 1.0 - 0.10 * veil);
+        return vec4(col, 0.0);
     }
 
     vec2 q = (p - u_disc.xy) / placed();
@@ -1457,11 +1494,12 @@ vec4 scene(vec2 p, vec2 uv){
     }
     float shut = folding(0.0);
     if(shut < 0.9) col += sheet(WING, vec2(abs(q.x) / cos(turned), q.y), q.x < 0.0 ? 1.0 : 0.0) * (1.0 - ease(shut / 0.9));
-    // the heart
-    float away = max(r - R, 0.0), end = sq(burnt()), burst_ = exp(-2.5 * a);
-    col += flame(0.62, 0.0) * exp(-away / 0.040) * (0.06 + 0.10 * u_bass + 0.35 * kick + 0.45 * end + 0.45 * burst_);
-    col += flame(0.45, 0.0) * exp(-away / 0.17) * (0.012 + 0.03 * u_bass + 0.07 * kick + 0.10 * end + 0.30 * burst_);
+    // the heart: a fire in its breast, seen between the feathers, which beats with the drums
+    vec2 hq = (q - vec2(0.0, 0.025)) * vec2(1.15, 1.0);
+    float away = length(hq), end = sq(burnt()), burst_ = exp(-2.5 * a);
+    col += flame(0.44 + 0.16 * max(kick, end), 0.45) * exp(-sq(away / 0.075)) * (0.055 + 0.10 * u_bass + 0.28 * kick + 0.80 * end + 0.45 * burst_);
+    col += flame(0.30 + 0.12 * end, 0.35) * exp(-away / 0.11) * (0.050 + 0.06 * u_bass + 0.12 * kick + 0.20 * end + 0.40 * burst_);
     if(shut > 0.0) col = withBall(col, p, rd, t);
-    return vec4(max(col, 0.0), 1.0);
+    return vec4(max(col, 0.0), 0.0);
 }
 #endif
