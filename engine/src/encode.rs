@@ -287,8 +287,10 @@ pub fn open_encoder(
     let silence = if lead > 0. { vec!["-af".to_string(), format!("adelay={:.3}:all=1", 1000. * lead)] } else { vec![] };
     let (video, pix) = video_args(fps, crf, preset, gpu, qp);
     let mut cmd = Command::new("ffmpeg");
+    // The app has no console to share, so without the second flag Windows opens one for ffmpeg: a black window for as
+    // long as the render lasts, and closing it stops the render.
     #[cfg(windows)]
-    cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
+    cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
     cmd.args([
         "-y",
         "-hide_banner",
