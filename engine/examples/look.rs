@@ -24,7 +24,7 @@
 //!        red     the same count for saturated red
 //!        jump    the largest change of the whole picture from one frame to the next, away from the drop's own flash. Look at over 15
 //!        drop/x  brightness in the drops over brightness outside them: a drop has to be more
-//! bench  milliseconds a frame at 2560 x 1440 with 4 samples
+//! bench  milliseconds a frame at 2560 x 1440 with 4 samples, at one moment or at several: --at 12,60,drop
 use image::{GrayImage, RgbImage, imageops};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -355,13 +355,15 @@ impl Tool {
         println!("{} x {}, {samples} samples, {}", size.0, size.1, stage.draw.card());
         for look in asked {
             let act = self.prepare(&mut stage, &song, look, 0.37, 60)?;
-            let i = still::moment(&act, &song, self.get("at", "drop"))?;
-            stage.still(&act, i)?;
-            let started = Instant::now();
-            for k in 1..=10 {
-                stage.frame(&act, i + k, 1., 0.)?;
+            for at in self.get("at", "drop").split(',') {
+                let i = still::moment(&act, &song, at)?;
+                stage.still(&act, i)?;
+                let started = Instant::now();
+                for k in 1..=10 {
+                    stage.frame(&act, i + k, 1., 0.)?;
+                }
+                println!("{:32} {:6.1} ms a frame at {at}", look.name, started.elapsed().as_secs_f64() * 100.);
             }
-            println!("{:32} {:6.1} ms a frame", look.name, started.elapsed().as_secs_f64() * 100.);
         }
         Ok(())
     }

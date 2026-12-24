@@ -660,6 +660,7 @@ impl Renderer {
         let climax = scene.reads("u_rise").then(|| show.climax());
         let strokes = scene.reads("u_strokes").then(|| show.wingbeat().at(now.time));
         let page = ["u_quill", "u_weather", "u_banner"].iter().any(|name| scene.reads(name)).then(|| show.quill().at(now.index, show.frames.fps));
+        let cue = ["u_act", "u_beat", "u_heard"].iter().any(|name| scene.reads(name)).then(|| show.muster().at(now.index, show.frames.fps));
         let clock = (scene.reads("u_clock") || scene.reads("u_clock_ago")).then(|| show.clock(now.index, scene.pace));
 
         let (fit, _, light) = self.framing;
@@ -709,6 +710,9 @@ impl Renderer {
             }
             if let Some(page) = &page {
                 run.set("u_quill", page.quill).set("u_weather", page.weather).set("u_banner", page.banner);
+            }
+            if let Some(cue) = &cue {
+                run.set("u_act", cue.act).set("u_beat", cue.beat).set("u_heard", cue.heard);
             }
         }
 

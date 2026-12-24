@@ -72,6 +72,13 @@ ends. At first it is night and the letters are the only fire there is. A drop ra
 the clouds open, the sun shines through the weave and every word catches fire. Kicks send folds down the cloth and rings of
 light through it.
 
+**Shieldwall**, under **Pick**, tells the story of Helaman's 2,060 young warriors (Alma 53 to 58) in twelve parts that follow
+the song. WaveForm finds them by itself: the quiet beginning, where the drums come in, the drops, the longest break, where the
+band stops. Each of the 2,060 carries a shield with a spark in its heart, and the sparks throw beams into the sky that are
+the song's sound. In the longest break they lie in the mud and the rain; with the drums after it they stand up, one after
+another, until all of them are there. A messenger's torch goes along the horizon meanwhile, from the left to a small fire
+at home on the right, and gets there as the song ends.
+
 **Cathedral**, under **Pick**, makes the song's cover the great window of a dark nave standing in still water. Notes
 light the window's petals and run down the vault toward you, and candles burn as tall as their pitch is loud. The light
 drains away while a drop builds; when it lands the walls turn to stained glass and panes of it float in the air.

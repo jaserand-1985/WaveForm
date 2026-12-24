@@ -394,6 +394,7 @@ drawn in its world's own material.
 | leviathan | the whale's calf comes from behind her tail to beside her eye | a small whale of the same light; it dives with her for the last seconds before a drop and leaps out with her |
 | revolution | the eclipse goes on to its ring of fire: the sun comes out along the cover's edge, from the top and with the clock, and the ring closes on the last note | beads of sunlight ahead, the line behind them cooling |
 | inscribed | the writing on the cloth: 70 letters, each begun on a beat, the last one dry as the song ends | painted in light, which cools through red to the paint's own dark colour; the eye goes along with the brush |
+| shieldwall | a messenger's torch comes from the left, and is at the small fire at home, on the right, as the song ends | a flame on the horizon with a thread of light behind it; where there is no horizon, in a gorge or among trees, a runner carries it and there is no thread |
 | the badge's looks (emblem, default_v2, glasswing, cymatics, magnetar, voltage, eclipse_ii, astrolux and the like) | a bead, a jewel or a light goes round the badge, clockwise from the top | in the look's own material |
 
 Rules: it belongs to the world (never a bar, a number or a HUD line), it is small (a few pixels

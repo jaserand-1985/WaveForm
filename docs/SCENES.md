@@ -411,6 +411,46 @@ that wants these declares them itself. Each value comes with its pace a second a
 - The eye goes along the lines without a jump: `along()` goes on from the end of a line to the start of the next, and the eye follows the
   mean of the last two letters' way.
 
+**Shieldwall** (`shieldwall.glsl`, **Look → Pick**) tells one story in twelve acts, each in a place of its own: Helaman's sons, Alma 53 to
+58. The full-screen pass is the land, 2,400 ribbons are the men, their banners, the smoke and the messenger's light, and 3,000 points are
+sparks, dust and the splashes of the rain.
+
+`engine/src/muster.rs` cuts the song into the acts, by its drops, its longest break and the place where the band stops. An act that a
+song has no room for is left out. A scene that wants these declares them itself. Each value that moves comes with its pace a second after it:
+
+| Uniform | What it says |
+|---|---|
+| `vec4 u_act` | Which act, 0 to 11, numbered as `Act` in `muster.rs`; seconds since it began; seconds it lasts; how much the music holds its breath, 0 to 1 |
+| `vec4 u_beat` | Beats since the one nearest to the act's beginning; the share of the act's drum hits that have counted, 0 to 1 |
+| `vec4 u_heard` | How much of the act's sound has been heard, 0 to 1; the act before this one and the one after, −1: none |
+
+- **One thing goes through all of it**: the shield with a spark in its heart. It is the first picture and the last, every son carries one, and
+  the beams that the sparks throw are the equalizer. Without it, twelve places are twelve looks.
+- **A man is a skeleton.** `pose()` puts sixteen joints in metres, the vertex stage turns them to the camera, and the ribbon's fragment
+  stage draws a body round them (`man`). So he is right from every side and in every step, and there can be 2,060 of him: as many as there
+  were, wherever all of them are seen.
+- **A face is where it looks.** Brow, sockets, nose, mouth and the shade under the chin, each a little darker or lighter. With a dark block for
+  a nose alone he is a shop-window dummy.
+- **The clock has to stand on something.** The thread of light behind the messenger lies on a horizon, a ridge or the top of a wall. Among trees
+  and in the gorge there is none, and a line in the air is a bar: there a runner carries the torch and nothing trails behind him. The torch is at the
+  same place across the picture in every act (`meterAt`), so a cut never moves it.
+- **Measure where the clock is, all through the act.** The stills were fine, and yet in the first draft of a whole song the torch left the
+  picture for two seconds in the gorge, and on the last hill the men stood right in front of it. Now the camera looks up with the runner
+  (`followRunner`), the path he runs on is smoother than the rock, and nobody stands before the torch or the fire at home (`onHill`).
+- **A ribbon knows nothing of the land in front of it.** Whoever is behind a bend or a ridge has to be hidden by hand (`gorgeHides`,
+  `behindHill`). The vertices hand over how far behind the edge they are, and the pixel says yes or no. With a yes or no from each vertex,
+  the legs fade away like a ghost's.
+- **A cut is a cut only where the music cuts.** Everywhere else one act goes into the next through darkness, dust or light. The letter is
+  cut in for four beats, and the torch stays where it was.
+- **This is ancient America**: earth mounds, banks with timber walls, thatch and woods. No stone castle.
+- **Woods are not blobs on sticks.** A tree near by is several clumps of leaves with sky between them, or a pointed one. From above, woods
+  are many small crowns, met as a height field, half of them pointed.
+- **The compiler writes a function out at every place that calls it.** Eight places in one file came to more than the driver would take in
+  reasonable time. What is heavy is called once, in a loop whose start the compiler cannot know (`NIL`), so that the loop is not written
+  out either: a normal is four samples in such a loop, not four calls.
+- **A distance that looks at a thing only from near by has to say how far its surroundings are.** Else the ray steps into the thing and stops
+  inside. The picture still looks right; only its shadow falls the wrong way, as the letter's did.
+
 ## 1d. Optional ribbons
 
 For shapes that lie over each other, such as feathers, petals or panes of glass, the engine draws ribbons: strips of 40 steps, over the

@@ -35,6 +35,29 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Still Python: `tests\api_test.py` (it asks `WaveForm.exe` what the app asks), scripts in `tools\`, CI's `reference` job.
   `tools\drop_score.py` scores the Python drop finder only: before the Rust finder is changed it needs a Rust counterpart.
 
+## Shieldwall, a new look under Pick (2026-12-23; not released)
+
+- The owner of this copy brought a rock song about the sons of Helaman (Alma 53, 56 to 58) and a written brief for its pictures, scene by
+  scene. The look follows it. What they changed when they saw the first pictures:
+  - "This is Ancient America we are talking about. They may have had mounds with walls for cities but I think of more wooded area in some
+    places too": the brief's fortress of stone is a city of earth mounds, a bank with a timber wall and thatch now, and there are woods at
+    the end of the plains, on the hill, under the ridge and all round the city.
+  - "There are places I just don't know if that progress bar/torch works especially the wooded area with no horizon": the thread of light is
+    there only where a horizon or the top of a wall carries it. In the gorge and in the woods a runner has the torch, and where the band
+    stops the thread goes out with everything else.
+- The brief wants film with real actors. WaveForm draws all it shows, so there are no close-ups of hands and eyes: the men are drawn figures, and the
+  shield with a spark in its heart is what carries the story.
+- `shaders/scenes/shieldwall.glsl` and `engine/src/muster.rs`; how it is made: `docs/SCENES.md`, section 1c. The colours are the owner's cover's, set
+  by hand (deep teal, amber, ice), and the cover itself is not in the video.
+- `look -- qa` on their song, all of it: flash 1.5 (3 at most), over 0, red 0, fog 0, dark 0.3 %, drop/x 1.44. Jump is 35: the brief asks
+  for hard cuts, and they are where the music itself cuts. At 1440p with 4 samples on an RTX 2060 SUPER a frame takes 92 ms on average, from 42
+  in the rain to 158 over the city: about half an hour for a song of four and a half minutes.
+- Seen in 3 seeds, all 16 palettes, with a second song, and at full size: every act, every change from one to the next, and the ending.
+- `look -- bench` times several moments at once now (`--at 24,60,drop`). One moment said nothing about a look with twelve places.
+- Checks: four in `muster.rs` (a song is cut into its acts, each act counts from nothing to all of it, the music holds its breath before a drop
+  only, and any song has a story, from an empty one to one with six drops); `the_acts_of_the_story_are_numbered_alike` holds the engine's names to
+  the shader's.
+
 ## Inscribed, a new look under Pick (2026-12-23; not released)
 
 - The owner of this copy asked for "cool options" for a Christian song about Captain Moroni (Alma 46). Of its cover they said it "has

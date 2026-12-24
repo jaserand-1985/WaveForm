@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use waveform_engine::{
     config,
     looks::Look,
+    muster,
     projection::{EXACT, ExactEvent, Track},
     quill, scenes,
     stage::{Song, Stage},
@@ -26,6 +27,14 @@ fn song() -> Song {
     let drop = ExactEvent { start: 7 * EXACT, end: 12 * EXACT, main: true, climax: false };
     let art = RgbImage::from_fn(256, 256, |x, y| Rgb([200, (x / 2) as u8, 60 + (y / 2) as u8]));
     Song::new(Path::new("a song.wav"), track, vec![drop], art)
+}
+
+/// The parts of Shieldwall's story have the same numbers in its shader and in the engine.
+#[test]
+fn the_acts_of_the_story_are_numbered_alike() {
+    let shader = Path::new(env!("CARGO_MANIFEST_DIR")).join("../shaders/scenes/shieldwall.glsl");
+    let numbered: Vec<String> = muster::NAMES.iter().enumerate().map(|(k, name)| format!("{name} = {k}")).collect();
+    assert!(std::fs::read_to_string(shader).unwrap().contains(&format!("const int {};", numbered.join(", "))));
 }
 
 #[test]

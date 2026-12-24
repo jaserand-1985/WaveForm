@@ -12,6 +12,7 @@ use crate::badge::Motion;
 use crate::climax::{Climax, Heard};
 use crate::growth::Growth;
 use crate::hits::ease;
+use crate::muster::{self, Muster};
 use crate::onsets::percentile;
 use crate::projection::{EXACT, ExactEvent, Frames, Track, frame_at};
 use crate::quill::Quill;
@@ -54,6 +55,7 @@ pub struct Playback<'a> {
     marked: Vec<f64>,
     wingbeat: OnceCell<Wingbeat>,
     quill: OnceCell<Quill>,
+    muster: OnceCell<Muster>,
     clocks: Clocks,
 }
 
@@ -129,6 +131,7 @@ impl<'a> Playback<'a> {
             marked,
             wingbeat: OnceCell::new(),
             quill: OnceCell::new(),
+            muster: OnceCell::new(),
             clocks: Clocks::default(),
         })
     }
@@ -228,6 +231,17 @@ impl<'a> Playback<'a> {
     pub fn quill(&self) -> &Quill {
         let (long, analysis) = (self.frames.n as f64 / self.frames.fps as f64, &self.track.analysis);
         self.quill.get_or_init(|| Quill::new(long, &analysis.swings(0., long), &self.drops(), &analysis.music.energy))
+    }
+
+    /// Which part of Shieldwall's story each part of the song is, worked out on first use.
+    pub fn muster(&self) -> &Muster {
+        let f = &self.frames;
+        self.muster.get_or_init(|| {
+            let (long, analysis) = (f.n as f64 / f.fps as f64, &self.track.analysis);
+            let hits: Vec<_> = self.table.rows.iter().map(|row| (f64::from(row[0]) / f.fps as f64, f64::from(row[5]))).collect();
+            let [bass, level] = [&analysis.levels.bass, &analysis.levels.curve].map(|c| c.iter().copied().map(f64::from).collect::<Vec<_>>());
+            Muster::new(&muster::Heard { long, drops: &self.drops(), beats: &analysis.swings(0., long), hits: &hits, bass: &bass, level: &level })
+        })
     }
 
     /// `HISTORY` rows of `SPECTRUM` bytes, now first. Rows from before the song are silent.

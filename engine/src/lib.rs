@@ -27,6 +27,7 @@ pub mod lyric_sheet;
 pub mod lyric_track;
 pub mod lyrics;
 pub mod mood;
+pub mod muster;
 pub mod onsets;
 pub mod overlay;
 pub mod pillow;
