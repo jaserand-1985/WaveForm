@@ -338,13 +338,20 @@ pub enum Event {
 }
 
 impl Current {
-    /// The half-written video a stopped or crashed render of it leaves: beside the video it was being made into.
-    pub fn part(&self, output_dir: &str) -> std::path::PathBuf {
-        match &self.out {
-            Some(out) => std::path::Path::new(out).with_extension("part.mp4"),
-            None => std::path::Path::new(output_dir).join(format!("{}.part.mp4", self.title)),
-        }
+    /// What a render of it that stops now leaves, once the engine has said which video it is.
+    pub fn left(&self) -> Option<Left> {
+        let folder = waveform_engine::pieces::Unfinished::place(std::path::Path::new(self.out.as_ref()?));
+        let percent = if self.frames > 0.0 { (self.frame / self.frames * 100.0) as u32 } else { 0 };
+        Some(Left { folder, percent })
     }
+}
+
+/// What a stopped render of a song left: its next render goes on from there.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, Deserialize)]
+pub struct Left {
+    /// The folder with what was made, beside the video it was to be.
+    pub folder: std::path::PathBuf,
+    pub percent: u32,
 }
 
 pub struct Current {
@@ -353,7 +360,7 @@ pub struct Current {
     pub title: String,
     /// None while the engine listens to the song (between `song` and `look`).
     pub look: Option<String>,
-    /// The video it is made into, once the engine has said (`look`): its unfinished `.part.mp4` is beside it.
+    /// The video it is made into, once the engine has said (`look`).
     pub out: Option<String>,
     pub song_seconds: f64,
     pub frame: f64,
@@ -399,11 +406,26 @@ pub struct Queued {
     /// The colors its set asks for, over the song's own as they were.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colors: Option<Value>,
+    /// With `Redo::Part`: from and to, in seconds of the song.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<[f64; 2]>,
+    /// Its render was stopped: how far it got.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<Left>,
+}
+
+/// Seconds of picture drawn to make this part of a song again: a little more on either side, to go with the rest.
+pub fn part_seconds([from, to]: [f64; 2]) -> f64 {
+    to - from + 4.0
 }
 
 impl Queued {
     /// The engine job that makes it.
     pub fn job(&self) -> Value {
+        if let Some(part) = self.part {
+            // The quality and the look are the video's own.
+            return serde_json::json!({"songs": [self.title], "redo": self.redo.word(), "part": part, "settings": self.settings});
+        }
         let mut job = serde_json::json!({"songs": [self.title], "look": self.look, "redo": self.redo.word(), "quality": self.quality, "settings": self.settings});
         if let Some(drop) = &self.drop_look {
             job["drop_look"] = Value::from(drop.as_str());
@@ -415,6 +437,36 @@ impl Queued {
             job["colors"] = colors.clone();
         }
         job
+    }
+
+    /// What is made of the song, in the list of the queue.
+    pub fn words(&self) -> String {
+        let mut words = if self.part.is_some() { self.look_words.clone() } else { format!("{} · {}", self.look_words, self.quality) };
+        if let Some(left) = self.left.as_ref().filter(|left| left.percent > 0) {
+            words += &format!(" · {} % made", left.percent);
+        }
+        words
+    }
+
+    /// Seconds of picture still to be drawn, of a song this long.
+    pub fn seconds(&self, song: f64) -> f64 {
+        let made = self.left.as_ref().map_or(0.0, |left| f64::from(left.percent) / 100.0);
+        self.part.map_or(song, part_seconds) * (1.0 - made)
+    }
+
+    /// What its render leaves if it stops now. A part is begun again: it is short.
+    pub fn left_by(&self, current: &Current) -> Option<Left> {
+        let left = current.left()?;
+        Some(if self.part.is_some() { Left { percent: 0, ..left } } else { left })
+    }
+
+    /// Takes away what a stopped render of it left.
+    pub fn forget(&self) {
+        if let Some(left) = &self.left
+            && let Err(message) = waveform_engine::pieces::discard(&left.folder)
+        {
+            crate::engine::log(&format!("an unfinished video could not be removed: {message}"));
+        }
     }
 }
 
@@ -501,14 +553,15 @@ impl Run {
     }
 
     /// Seconds left for the song in progress and for it and the songs `waiting` after it, once the engine says.
-    pub fn time_left(&self, waiting: &[&str]) -> Option<(f64, f64)> {
+    pub fn time_left(&self, waiting: &[Queued]) -> Option<(f64, f64)> {
         let current = self.current.as_ref()?;
         if current.fps <= 0.0 {
             return None;
         }
         let song = (current.eta_s - current.at.elapsed().as_secs_f64()).max(0.0);
         // The songs after this one, at the speed this one renders, plus the analysis of each.
-        let rest: f64 = waiting.iter().map(|t| self.lengths.get(*t).copied().unwrap_or(180.0) * self.video_fps / current.fps + 15.0).sum();
+        let length = |song: &Queued| song.seconds(self.lengths.get(&song.title).copied().unwrap_or(180.0));
+        let rest: f64 = waiting.iter().map(|song| length(song) * self.video_fps / current.fps + 15.0).sum();
         Some((song, song + rest))
     }
 }
@@ -579,27 +632,36 @@ mod tests {
         ] {
             run.apply(serde_json::from_str(line).unwrap());
         }
-        let (song, all) = run.time_left(&["B"]).unwrap();
-        assert!((song - 190.0).abs() < 1.0 && (all - (190.0 + 200.0 * 60.0 / 30.0 + 15.0)).abs() < 1.0, "{song} {all}");
+        let waiting = |part, percent| Queued { title: "B".into(), part, left: Some(Left { folder: "B.part".into(), percent }), ..queued() };
+        for (after, seconds) in [(waiting(None, 0), 200.0), (waiting(None, 40), 120.0), (waiting(Some([10.0, 16.0]), 0), 10.0)] {
+            let (song, all) = run.time_left(&[after]).unwrap();
+            assert!((song - 190.0).abs() < 1.0 && (all - (190.0 + seconds * 60.0 / 30.0 + 15.0)).abs() < 1.0, "{song} {all}");
+        }
         run.apply(serde_json::from_str(r#"{"event":"failed","index":1,"title":"A","message":"no"}"#).unwrap());
         run.apply(serde_json::from_str(r#"{"event":"end","rendered":0,"skipped":0,"failed":1,"checks":0,"seconds":1}"#).unwrap());
         assert!(run.job_done && !run.ended && run.failed == 1 && run.finished[0].message.as_deref() == Some("no"));
     }
 
-    #[test]
-    fn a_queued_song_keeps_its_own_choices() {
-        let settings = serde_json::json!({"react": {"flash": 0.5}, "title": {"show": "off"}});
-        let queued = Queued {
+    fn queued() -> Queued {
+        Queued {
             title: "A".into(),
             look: "ocean".into(),
             look_words: "Ocean".into(),
             redo: crate::Redo::New,
             quality: "draft".into(),
-            settings: settings.clone(),
+            settings: serde_json::json!({"react": {"flash": 0.5}, "title": {"show": "off"}}),
             drop_look: None,
             parts: BTreeMap::new(),
             colors: None,
-        };
+            part: None,
+            left: None,
+        }
+    }
+
+    #[test]
+    fn a_queued_song_keeps_its_own_choices() {
+        let queued = queued();
+        let settings = queued.settings.clone();
         let job = queued.job();
         assert_eq!(job, serde_json::json!({"songs": ["A"], "look": "ocean", "redo": "new", "quality": "draft", "settings": settings}));
         // Kept across a restart (main.rs Saved.queue).
@@ -611,10 +673,14 @@ mod tests {
         assert_eq!((&job["drop_look"], &job["colors"]), (&serde_json::json!("voltage"), &serde_json::json!({"hue": 40.0})));
         let back: Queued = serde_json::from_str(&serde_json::to_string(&pair).unwrap()).unwrap();
         assert_eq!(back.job(), job);
+        // A part of it again: the look and the quality are its video's.
+        let part = Queued { redo: crate::Redo::Part, part: Some([70.0, 80.5]), look_words: "1:10.0 to 1:20.5 again".into(), ..pair };
+        assert_eq!(part.job(), serde_json::json!({"songs": ["A"], "redo": "part", "part": [70.0, 80.5], "settings": settings}));
+        assert_eq!(part.words(), "1:10.0 to 1:20.5 again");
     }
 
     #[test]
-    fn a_song_made_again_leaves_its_half_video_beside_the_new_name() {
+    fn a_song_that_is_stopped_goes_on_beside_the_new_name() {
         let mut run = Run {
             id: 1,
             quality: String::new(),
@@ -631,11 +697,28 @@ mod tests {
             video_fps: 60.0,
         };
         run.apply(serde_json::from_str(r#"{"event":"song","index":1,"of":1,"title":"A"}"#).unwrap());
-        let part = |run: &Run| run.current.as_ref().map(|c| c.part(&run.output_dir));
-        assert_eq!(part(&run), Some(std::path::PathBuf::from(r"C:\videos\A.part.mp4")), "before the engine has said");
+        let left = |run: &Run| run.current.as_ref().unwrap().left();
+        assert_eq!(left(&run), None, "before the engine has said");
         // A.mp4 is there already: the engine makes this one beside it, its look in its name.
         run.apply(serde_json::from_str(r#"{"event":"look","index":1,"title":"A","out":"C:\\videos\\A (Opal).mp4","text":"opal","seconds":100}"#).unwrap());
-        assert_eq!(part(&run), Some(std::path::PathBuf::from(r"C:\videos\A (Opal).part.mp4")), "a Stop removes this one, not A's");
+        let folder = std::path::PathBuf::from(r"C:\videos\A (Opal).part");
+        assert_eq!(left(&run), Some(Left { folder: folder.clone(), percent: 0 }));
+        run.apply(serde_json::from_str(r#"{"event":"progress","index":1,"frame":2599,"frames":6000}"#).unwrap());
+        assert_eq!(left(&run), Some(Left { folder: folder.clone(), percent: 43 }));
+        let part = Queued { part: Some([10.0, 16.0]), ..queued() };
+        assert_eq!(part.left_by(run.current.as_ref().unwrap()), Some(Left { folder, percent: 0 }));
+
+        // It waits in the queue, across a restart too. Taken out of it, what was made goes.
+        let dir = std::env::temp_dir().join(format!("waveform-left-{}", std::process::id()));
+        let folder = dir.join("A.part");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("0.mp4"), "x").unwrap();
+        let item = Queued { left: Some(Left { folder: folder.clone(), percent: 43 }), ..queued() };
+        let back: Queued = serde_json::from_str(&serde_json::to_string(&item).unwrap()).unwrap();
+        assert_eq!((back.words().as_str(), back.job()), ("Ocean · draft · 43 % made", queued().job()));
+        back.forget();
+        assert!(!folder.exists());
+        std::fs::remove_dir(&dir).unwrap();
     }
 
     #[test]

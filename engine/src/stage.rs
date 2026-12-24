@@ -278,8 +278,8 @@ impl Stage {
         self.draw.before(&act.show, main, &shot)
     }
 
-    /// Frame `i` on its own. A scene that reads its own past first draws the 150 frames before it.
-    pub fn still(&mut self, act: &Act, i: usize) -> Result<Vec<u8>, String> {
+    /// Get ready to draw frame `i` without those before it. A scene that reads its own past first draws 150 of them.
+    pub fn run_up(&mut self, act: &Act, i: usize) -> Result<(), String> {
         let scenes: Vec<&Scene> = act.cast.iter().filter_map(|(id, _)| self.scenes.get(id)).collect();
         if scenes.iter().any(|s| s.feedback) {
             scenes.iter().for_each(|s| self.draw.reset(s));
@@ -287,6 +287,12 @@ impl Stage {
                 self.frame(act, j, 1., 0.)?;
             }
         }
+        Ok(())
+    }
+
+    /// Frame `i` on its own.
+    pub fn still(&mut self, act: &Act, i: usize) -> Result<Vec<u8>, String> {
+        self.run_up(act, i)?;
         self.frame(act, i, 1., 0.)
     }
 }

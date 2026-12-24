@@ -5,10 +5,24 @@
 use eframe::egui::{self, Color32, RichText};
 use serde_json::json;
 
-use crate::model::{Run, clock, duration_words, size_words};
+use crate::model::{Run, clock, duration_words, part_seconds, size_words};
 use crate::theme::{self, CAUTION, ERROR, TEXT};
-use crate::views;
+use crate::views::{self, drops::player_clock};
 use crate::{App, LookMode, Redo, win};
+
+/// Seconds: a part of a song that is made again is at least this long.
+const SHORTEST: f64 = 0.5;
+
+/// "1:10.0 to 1:20.0 again".
+fn part_words([from, to]: [f64; 2]) -> String {
+    format!("{} to {} again", player_clock(from), player_clock(to))
+}
+
+/// "1:25.5", "85.5" or "1:01:25" in seconds.
+fn parse_clock(text: &str) -> Option<f64> {
+    let parts = text.trim().split(':').map(|part| part.trim().parse::<f64>().ok().filter(|x| x.is_finite() && *x >= 0.0));
+    parts.collect::<Option<Vec<f64>>>().filter(|parts| parts.len() <= 3).map(|parts| parts.iter().fold(0.0, |sum, x| sum * 60.0 + x))
+}
 
 impl App {
     /// The column keeps the same rows whether a render runs or not (the settings, two lines of summary, the "already
@@ -27,19 +41,21 @@ impl App {
         let made = chosen.iter().filter(|s| s.done).count();
         let redo = self.redo_in_force();
         let to_make: Vec<String> = chosen.iter().filter(|s| !s.done || redo != Redo::Skip).map(|s| s.title.clone()).collect();
+        let part = (redo == Redo::Part).then_some(self.again);
         let n = to_make.len();
         let songs = |n: usize| if n == 1 { "1 song".to_string() } else { format!("{n} songs") };
         let title = |text: String| RichText::new(text).font(theme::semibold(16.0)).color(TEXT);
         // What a list of songs takes, each at its own quality.
-        let estimate = |list: &[(&str, &str)]| {
-            let (mut minutes, mut need) = (0.0, 0.0);
-            for (song, quality) in list {
-                let seconds = info.songs.iter().find(|s| s.title == *song).map_or(180.0, |s| s.seconds);
+        let length = |song: &str| info.songs.iter().find(|s| s.title == song).map_or(180.0, |s| s.seconds);
+        // Each song, its quality and the seconds of it that are to be drawn.
+        let estimate = |list: &[(&str, &str, f64)]| {
+            let (mut time, mut need) = (0.0, 0.0);
+            for (song, quality, drawn) in list {
                 let est = info.estimate.get(*quality).copied().unwrap_or_default();
-                minutes += seconds * est.render_x + 15.0;
-                need += seconds * est.mb_per_s;
+                time += drawn * est.render_x + 15.0;
+                need += length(song) * est.mb_per_s;
             }
-            (minutes, need)
+            (time, need)
         };
         match self.run.as_ref().filter(|_| rendering) {
             Some(run) => {
@@ -51,19 +67,23 @@ impl App {
                 );
             }
             None => {
-                let list: Vec<(&str, &str)> = if self.queue.is_empty() {
-                    to_make.iter().map(|t| (t.as_str(), quality.as_str())).collect()
+                let list: Vec<(&str, &str, f64)> = if self.queue.is_empty() {
+                    to_make.iter().map(|t| (t.as_str(), quality.as_str(), part.map_or(length(t), part_seconds))).collect()
                 } else {
-                    self.queue.iter().map(|q| (q.title.as_str(), q.quality.as_str())).collect()
+                    self.queue.iter().map(|q| (q.title.as_str(), q.quality.as_str(), q.seconds(length(&q.title)))).collect()
                 };
                 if list.is_empty() {
                     ui.label(title("Nothing to make".into()));
                     views::quiet(ui, if chosen.is_empty() { "Pick songs on the left." } else { "Every song selected is made already." });
                 } else {
-                    let words = if self.queue.is_empty() { format!("{}, {quality} quality", songs(n)) } else { format!("Queue: {}", songs(list.len())) };
+                    let words = match part {
+                        _ if !self.queue.is_empty() => format!("Queue: {}", songs(list.len())),
+                        Some(part) => part_words(part),
+                        None => format!("{}, {quality} quality", songs(n)),
+                    };
                     ui.label(title(words));
-                    let (minutes, need) = estimate(&list);
-                    views::quiet(ui, format!("about {}, {}", size_words(need), duration_words(minutes)));
+                    let (time, need) = estimate(&list);
+                    views::quiet(ui, format!("about {}, {}", size_words(need), duration_words(time)));
                     if info.free_bytes > 0.0 && need * 1_048_576.0 > info.free_bytes {
                         ui.label(
                             RichText::new(format!("Only {} free on that drive: not all of them will fit.", size_words(info.free_bytes / 1_048_576.0)))
@@ -77,6 +97,9 @@ impl App {
 
         ui.add_space(8.0);
         self.redo_row(ui, made, redo, true);
+        if redo == Redo::Part {
+            self.part_row(ui, chosen[0].seconds);
+        }
         ui.add_space(8.0);
         let can_add = n > 0 && self.engine.is_some() && !self.installing;
         // A song in the queue already can take the choices made now in place of its own, or wait in it a second time
@@ -138,7 +161,7 @@ impl App {
         } else {
             let label = if self.stop_asked { "Stop the render?" } else { "Stop" };
             if views::primary_button(ui, label, true, true)
-                .on_hover_text("Stop after asking once; the song in progress is not saved and waits at the front of the queue")
+                .on_hover_text("Stop after asking once; the song in progress waits at the front of the queue, and goes on from there")
                 .clicked()
             {
                 // The second click of a double-click is not the answer to the question it raised.
@@ -239,7 +262,7 @@ impl App {
             });
         });
         if clear {
-            self.queue.clear();
+            self.queue.drain(..).for_each(|item| item.forget());
             return;
         }
         let mut remove = None;
@@ -252,12 +275,13 @@ impl App {
                         ui.add(egui::Label::new(RichText::new(&item.title).color(TEXT)).truncate()).on_hover_text(&item.title);
                         let made = self.info.as_ref().is_some_and(|i| i.songs.iter().any(|s| s.title == item.title && s.done));
                         let again = if (made || self.second_video(&item.title, i)) && item.redo != Redo::Skip { " · a new video beside its own" } else { "" };
-                        let detail = format!("{} · {}{again}", item.look_words, item.quality);
+                        let detail = format!("{}{again}", item.words());
                         ui.add(egui::Label::new(RichText::new(&detail).font(theme::small()).color(theme::QUIET)).truncate()).on_hover_text(&detail);
                     });
                 },
                 |ui| {
-                    if views::button(ui, "×").on_hover_text("Take it out of the queue").clicked() {
+                    let tip = if item.left.is_some() { "Take it out of the queue. What was made of it so far goes" } else { "Take it out of the queue" };
+                    if views::button(ui, "×").on_hover_text(tip).clicked() {
                         remove = Some(i);
                     }
                 },
@@ -265,7 +289,7 @@ impl App {
             ui.add_space(2.0);
         }
         if let Some(i) = remove {
-            self.queue.remove(i);
+            self.queue.remove(i).forget();
         }
         ui.add_space(10.0);
     }
@@ -274,7 +298,10 @@ impl App {
     /// in it already takes the new choices in place of its own (the last one added, when it waits more than once);
     /// else it waits in it once more, for another video of it.
     pub fn add_to_queue(&mut self, info: &crate::model::Info, titles: &[String], update: bool) {
+        let redo = self.redo_in_force();
+        let part = (redo == Redo::Part).then_some(self.again);
         let set = match self.mode {
+            _ if part.is_some() => None, // its video's own look
             LookMode::Fits | LookMode::Default => None,
             LookMode::Pick => Some(self.pick_set()),
             LookMode::Sets => match self.set_shown(info) {
@@ -290,7 +317,6 @@ impl App {
             None => "default".to_string(),
         };
         let name = |id: &str| info.visuals.iter().find(|v| v.id == id).map_or(id.to_string(), |v| v.title.clone());
-        let redo = self.redo_in_force();
         let quality = self.get_str(&["video", "quality"], &info.quality);
         let mut settings = self.settings.clone();
         if let Some(map) = settings.as_object_mut() {
@@ -309,8 +335,10 @@ impl App {
             let at = if update { self.queue.iter().rposition(|q| &q.title == title) } else { None };
             // Another video of a song made before it in this queue: made beside that one, with its look picked again.
             // "Skip" would find the first one's video and make nothing, "same look" would make the first one again.
-            let redo = if self.second_video(title, at.unwrap_or(self.queue.len())) { Redo::New } else { redo };
+            // A part is of its newest video, whichever that is by then.
+            let redo = if part.is_none() && self.second_video(title, at.unwrap_or(self.queue.len())) { Redo::New } else { redo };
             let look_words = match self.mode {
+                _ if part.is_some() => part.map(part_words).unwrap_or_default(),
                 // A saved look is kept unless a made song is made again with a new one.
                 LookMode::Fits => match song.and_then(|s| s.look.as_ref().map(|l| (s.done, l))) {
                     Some((done, l)) if !(done && redo == Redo::New) => format!("keeps {}", l.words(info)),
@@ -336,9 +364,13 @@ impl App {
                 drop_look: set.as_ref().and_then(|s| s.drop.clone()),
                 parts: set.as_ref().map(|s| s.parts.clone()).unwrap_or_default(),
                 colors,
+                part,
+                left: None,
             };
             match at {
-                Some(i) => self.queue[i] = item,
+                // Chosen as it was: it still goes on from where it was stopped.
+                Some(i) if self.queue[i].job() == item.job() => {}
+                Some(i) => std::mem::replace(&mut self.queue[i], item).forget(),
                 None => self.queue.push(item),
             }
             // Out of the selection: a click on the next song picks only that one, and this one keeps its choices.
@@ -417,7 +449,9 @@ impl App {
             Redo::Skip => "Skip them",
             Redo::New => "Make again, new look",
             Redo::Keep => "Make again, same look",
+            Redo::Part => "Make a part again",
         };
+        let one = self.one_made();
         ui.horizontal(|ui| {
             ui.label(RichText::new(if made > 0 { format!("Already made: {made}") } else { "Already made: none".into() }).color(TEXT));
             ui.add_enabled_ui(enabled && made > 0, |ui| {
@@ -425,7 +459,7 @@ impl App {
                 let mut shown = redo;
                 // Cut to the room left: "Make again, same look" is wider than that, and a row wider than the column
                 // pushed the Look column over it.
-                egui::ComboBox::from_id_salt("redo").selected_text(words(redo)).width(ui.available_width()).truncate().show_ui(ui, |ui| {
+                let list = egui::ComboBox::from_id_salt("redo").selected_text(words(redo)).width(ui.available_width()).truncate().show_ui(ui, |ui| {
                     ui.selectable_value(&mut shown, Redo::Skip, words(Redo::Skip)).on_hover_text("Leave them as they are");
                     ui.selectable_value(&mut shown, Redo::New, words(Redo::New)).on_hover_text("Make each a new video with a look picked again. It goes beside its video, the look in its name: \"Song (Opal).mp4\"");
                     ui.add_enabled_ui(self.mode == LookMode::Fits, |ui| {
@@ -433,7 +467,14 @@ impl App {
                             .on_hover_text("Make each a new video with the world, ring and seed it has, on today's engine. It goes beside its video, the look in its name")
                             .on_disabled_hover_text("Only with \"Fits each song\": another look was asked for");
                     });
+                    ui.add_enabled_ui(one, |ui| {
+                        ui.selectable_value(&mut shown, Redo::Part, words(Redo::Part))
+                            .on_hover_text("Make some seconds of its newest video again, with the look that video has and the drops, lyrics and settings of now. The rest is not drawn again, so it takes a minute or two. It becomes a new video beside the first")
+                            .on_disabled_hover_text("Select one song that has a video");
+                    });
                 });
+                let named = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Already made");
+                list.response.widget_info(|| egui::WidgetInfo { current_text_value: Some(words(redo).into()), ..named.clone() });
                 if shown != redo {
                     self.redo = shown;
                 }
@@ -441,9 +482,47 @@ impl App {
         });
     }
 
-    /// "Same look" only goes with "Fits each song" (the engine refuses a look with keep).
+    /// Which part of the song is made again, from and to.
+    fn part_row(&mut self, ui: &mut egui::Ui, seconds: f64) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let mut time = |label: &str, t: &mut f64, range: std::ops::RangeInclusive<f64>| {
+                views::quiet(ui, label);
+                let time = egui::DragValue::new(t)
+                    .speed(0.1)
+                    .range(range)
+                    .update_while_editing(false) // typing 1:25 does not go to 1 and 12 first
+                    .custom_formatter(|t, _| player_clock(t))
+                    .custom_parser(parse_clock);
+                let response = ui.add(time);
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::SpinButton, true, label));
+                response.on_hover_text("Minutes and seconds of the song, as the player's clock shows them: drag, or click and type");
+            };
+            let [from, to] = &mut self.again;
+            let long = (*to - *from).max(SHORTEST);
+            let last = (seconds - SHORTEST).max(0.0);
+            time("From", from, 0.0..=last);
+            // Moved past its end, it takes the end along.
+            if *to < *from + SHORTEST {
+                *to = *from + long;
+            }
+            time("to", to, *from + SHORTEST..=seconds.max(SHORTEST));
+        });
+    }
+
+    /// One song is selected, and it has a video.
+    fn one_made(&self) -> bool {
+        let made = |title: &String| self.info.as_ref().is_some_and(|info| info.songs.iter().any(|s| &s.title == title && s.done));
+        self.selected.len() == 1 && self.selected.iter().all(made)
+    }
+
+    /// "Same look" only goes with "Fits each song" (the engine refuses a look with keep), a part with one song.
     fn redo_in_force(&self) -> Redo {
-        if self.mode != LookMode::Fits && self.redo == Redo::Keep { Redo::New } else { self.redo }
+        match self.redo {
+            Redo::Keep if self.mode != LookMode::Fits => Redo::New,
+            Redo::Part if !self.one_made() => Redo::Skip,
+            redo => redo,
+        }
     }
 
     /// Starts making the queue, a song at a time.
@@ -554,7 +633,8 @@ impl App {
                     let (id, drop) = id.split_once(" -> ").map_or((id, None), |(id, drop)| (id, drop.strip_suffix(" on drops")));
                     let look = crate::model::SavedLook { main: id.to_string(), drop: drop.map(str::to_string), circle: Some(ring.to_string()), ..Default::default() };
                     let short = self.info.as_ref().map_or(id.to_string(), |i| look.words(i));
-                    views::quiet(ui, short).on_hover_text(text);
+                    let part = self.in_progress.as_ref().filter(|item| item.part.is_some());
+                    views::quiet(ui, part.map_or(short.clone(), |item| format!("{short} · {}", item.look_words))).on_hover_text(text);
                     let target = if current.frames > 0.0 { (current.frame / current.frames) as f32 } else { 0.0 };
                     let shown = ui.ctx().animate_value_with_time(egui::Id::unique(("bar", current.index)), target, 0.4);
                     ui.horizontal(|ui| {
@@ -564,9 +644,8 @@ impl App {
                         ui.allocate_ui(egui::Vec2::new(w, 12.0), |ui| views::progress_bar(ui, shown));
                         ui.label(RichText::new(pct).font(theme::small()).color(TEXT));
                     });
-                    let waiting: Vec<&str> = self.queue.iter().map(|q| q.title.as_str()).collect();
-                    match run.time_left(&waiting) {
-                        Some((song, all)) if !waiting.is_empty() => {
+                    match run.time_left(&self.queue) {
+                        Some((song, all)) if !self.queue.is_empty() => {
                             views::quiet(ui, format!("{:.0} fps · {} left · all: {}", current.fps, clock(song), clock(all)))
                         }
                         Some((song, _)) => views::quiet(ui, format!("{:.0} fps · {} left", current.fps, clock(song))),
@@ -715,6 +794,39 @@ mod tests {
         app.in_progress = app.queue.pop();
         app.add_to_queue(&info, &a, true);
         assert_eq!(looks(&app), [("crystal".to_string(), Redo::New)]);
+    }
+
+    #[test]
+    fn a_part_is_made_again_of_one_song_that_has_a_video() {
+        assert_eq!(["1:25.5", " 85.5 ", "1:01:25", "", "1:x", "-3", "1:2:3:4"].map(super::parse_clock), [Some(85.5), Some(85.5), Some(3685.0), None, None, None, None]);
+        let mut app = App::for_test();
+        let song = |title: &str, done| crate::model::Song { title: title.into(), done, seconds: 200.0, ..Default::default() };
+        let info = crate::model::Info { songs: vec![song("A", true), song("B", true), song("C", false)], ..Default::default() };
+        app.info = Some(info.clone());
+        (app.mode, app.redo, app.again) = (LookMode::Story, Redo::Part, [70.0, 80.0]);
+        // A choice that is only for one made song never makes whole songs again.
+        for (songs, redo) in [(vec![], Redo::Skip), (vec!["C"], Redo::Skip), (vec!["A", "B"], Redo::Skip), (vec!["A"], Redo::Part)] {
+            app.selected = songs.iter().map(|s| s.to_string()).collect();
+            assert_eq!(app.redo_in_force(), redo, "{songs:?}");
+        }
+        let a = ["A".to_string()];
+        app.add_to_queue(&info, &a, false);
+        assert_eq!((app.queue[0].part, app.queue[0].words().as_str()), (Some([70.0, 80.0]), "1:10.0 to 1:20.0 again"));
+        // Another part of the video with the first one in it.
+        app.selected = a.clone().into();
+        app.again = [90.0, 95.0];
+        app.add_to_queue(&info, &a, false);
+        assert_eq!(app.queue.iter().map(|q| (q.redo, q.part)).collect::<Vec<_>>(), [(Redo::Part, Some([70.0, 80.0])), (Redo::Part, Some([90.0, 95.0]))]);
+        // Stopped, it goes on where it was, unless it is to be another part now.
+        let left = crate::model::Left { folder: std::env::temp_dir().join("no such folder.part"), percent: 30 };
+        app.queue[1].left = Some(left.clone());
+        app.selected = a.clone().into();
+        app.add_to_queue(&info, &a, true);
+        assert_eq!(app.queue[1].left, Some(left));
+        app.selected = a.clone().into();
+        app.again = [90.0, 96.0];
+        app.add_to_queue(&info, &a, true);
+        assert_eq!((app.queue[1].part, &app.queue[1].left, app.queue.len()), (Some([90.0, 96.0]), &None, 2));
     }
 
     #[test]

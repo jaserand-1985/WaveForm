@@ -266,67 +266,58 @@ pub fn describe(gpu: Option<&GpuEncoder>, crf: i64, qp: i64) -> String {
     }
 }
 
-/// ffmpeg, waiting for the frames of `out`: `lead` seconds before the song and the `dur` seconds of it.
-#[allow(clippy::too_many_arguments)]
-pub fn open_encoder(
-    out: &Path,
-    w: u32,
-    h: u32,
-    fps: u32,
-    audio: &Path,
-    dur: f64,
-    lead: f64,
-    crf: i64,
-    preset: &str,
-    gpu: Option<&GpuEncoder>,
-    qp: i64,
-) -> std::io::Result<Child> {
-    // The coder is named because the one ffmpeg 9.1 takes by itself (nmr) can loop forever on the first sound after silence.
-    let acodec = if lead <= 0. && audio_codec(audio) == "aac" { vec!["copy"] } else { vec!["aac", "-b:a", "384k", "-aac_coder", "twoloop"] };
-    // Real silence before the song. A track that starts late is out of time in some players.
-    let silence = if lead > 0. { vec!["-af".to_string(), format!("adelay={:.3}:all=1", 1000. * lead)] } else { vec![] };
+/// For a video that is good up to its last whole block if ffmpeg is stopped (`pieces.rs`).
+pub const FRAGMENTS: &str = "+frag_keyframe+empty_moov+default_base_moof";
+
+/// ffmpeg, waiting for the frames of `out`, which has no sound.
+pub fn open_video(out: &Path, (w, h): (u32, u32), fps: u32, crf: i64, preset: &str, gpu: Option<&GpuEncoder>, qp: i64) -> std::io::Result<Child> {
     let (video, pix) = video_args(fps, crf, preset, gpu, qp);
+    let (size, rate) = (format!("{w}x{h}"), fps.to_string());
     let mut cmd = Command::new("ffmpeg");
     // The app has no console to share, so without the second flag Windows opens one for ffmpeg: a black window for as
     // long as the render lasts, and closing it stops the render.
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
-    cmd.args([
-        "-y",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "rgb24",
-        "-s",
-        &format!("{w}x{h}"),
-        "-r",
-        &fps.to_string(),
-        "-i",
-        "-",
-        "-i",
-    ])
-    .arg(audio)
-    .args([
-        "-map",
-        "0:v:0",
-        "-map",
-        "1:a:0",
-        "-vf",
-        &format!(
+    cmd.args(["-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &size, "-r", &rate, "-i", "-", "-vf"])
+        .arg(format!(
             "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format={pix},setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
-        ),
-    ])
-    .args(video)
-    .arg("-c:a")
-    .args(acodec)
-    .args(silence)
-    .args(["-t", &format!("{:.3}", lead + dur), "-movflags", "+faststart"])
-    .arg(out)
-    .stdin(Stdio::piped());
+        ))
+        .args(video)
+        .args(["-movflags", FRAGMENTS])
+        .arg(out)
+        .stdin(Stdio::piped());
     cmd.spawn()
+}
+
+/// ffmpeg, writing the sound of a video to `out`: `lead` seconds of silence and `dur` seconds of the song.
+pub fn open_sound(out: &Path, song: &Path, dur: f64, lead: f64) -> std::io::Result<Child> {
+    let mut cmd = Command::new("ffmpeg");
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+    cmd.args(["-y", "-hide_banner", "-loglevel", "error", "-i"]).arg(song).args(["-map", "0:a:0"]);
+    // The coder is named because the one ffmpeg 9.1 takes by itself (nmr) can loop forever on the first sound after silence.
+    if lead <= 0. && audio_codec(song) == "aac" {
+        cmd.args(["-c:a", "copy"]);
+    } else {
+        cmd.args(["-c:a", "aac", "-b:a", "384k", "-aac_coder", "twoloop"]);
+    }
+    // Real silence before the song. A track that starts late is out of time in some players.
+    if lead > 0. {
+        cmd.args(["-af", &format!("adelay={:.3}:all=1", 1000. * lead)]);
+    }
+    cmd.args(["-t", &format!("{:.3}", lead + dur)]).arg(out).stdin(Stdio::null());
+    cmd.spawn()
+}
+
+/// How a video's picture is stored: its size and what a player is told before the first frame. Pieces can be joined when
+/// they have this in common.
+pub fn format_of(video: &Path) -> Result<String, String> {
+    let mut cmd = quiet_command("ffprobe");
+    cmd.args(["-v", "error", "-select_streams", "v:0", "-show_data_hash", "md5"]);
+    cmd.args(["-show_entries", "stream=codec_name,width,height,pix_fmt,time_base,extradata_hash", "-of", "csv=p=0"]).arg(video);
+    let out = run_with_timeout(cmd, Duration::from_secs(60))?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if out.status.success() && !text.is_empty() { Ok(text) } else { Err("it could not be read".into()) }
 }
 
 struct PartFileGuard(PathBuf);
@@ -414,23 +405,17 @@ mod tests {
 
         // At 30 frames a second. All at once: each takes a moment, unless it takes forever.
         let made: Vec<_> = [60_u32, 81, 94, 102, 123, 144]
-            .map(|opening| {
-                let (sound, out) = (sound.clone(), dir.join(format!("{opening}.mp4")));
-                std::thread::spawn(move || {
-                    let mut ffmpeg = open_encoder(&out, 64, 36, 30, &sound, 2., f64::from(opening) / 30., 16, "ultrafast", None, 16).unwrap();
-                    let mut pipe = ffmpeg.stdin.take().unwrap();
-                    let frames = std::thread::spawn(move || (0..opening + 60).all(|_| pipe.write_all(&[0; 64 * 36 * 3]).is_ok()));
-                    let started = Instant::now();
-                    while ffmpeg.try_wait().unwrap().is_none() && started.elapsed() < Duration::from_secs(20) {
-                        std::thread::sleep(Duration::from_millis(20));
-                    }
-                    let done = ffmpeg.try_wait().unwrap().is_some_and(|status| status.success());
-                    let _ = ffmpeg.kill();
-                    (opening, done && frames.join().unwrap())
-                })
-            })
+            .map(|opening| (opening, open_sound(&dir.join(format!("{opening}.mp4")), &sound, 2., f64::from(opening) / 30.).unwrap()))
             .into_iter()
-            .map(|t| t.join().unwrap())
+            .map(|(opening, mut ffmpeg)| {
+                let started = Instant::now();
+                while ffmpeg.try_wait().unwrap().is_none() && started.elapsed() < Duration::from_secs(20) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                let done = ffmpeg.try_wait().unwrap().is_some_and(|status| status.success());
+                let _ = ffmpeg.kill();
+                (opening, done)
+            })
             .collect();
         assert!(made.iter().all(|(_, whole)| *whole), "{made:?}");
         fs::remove_dir_all(&dir).unwrap();

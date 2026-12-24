@@ -30,6 +30,7 @@ pub mod mood;
 pub mod muster;
 pub mod onsets;
 pub mod overlay;
+pub mod pieces;
 pub mod pillow;
 pub mod playback;
 pub mod projection;

@@ -98,6 +98,17 @@ with tempfile.TemporaryDirectory() as d:
     for wrong in ({"parts": {"chorus": "clouds"}}, {"parts": {"open": "no_such_look"}}, {"look": "random", "parts": parts}):
         code, out, _ = call("render", {**job, "look": "ocean", **wrong})
         assert code == 2 and out[0]["event"] == "error", (wrong, out)
+    # Two seconds of that video again: a new one beside it, in the same story, and only those seconds are drawn.
+    again = {"songs": "all", "redo": "part", "part": [9, 11], "settings": {**job["settings"], "timing": {"drops": True}}}
+    code, out, err = call("render", again)
+    done, drawn = next((e for e in out if e.get("event") == "done"), None), max(e["frames"] for e in out if e.get("event") == "progress")
+    print("a part again: exit", code, done, "|", drawn, "frames")
+    assert code == 0 and Path(done["path"]).name != "Api Test.mp4" and drawn <= 30 * 7, (out[-2:], err[-800:])
+    note = json.loads(Path(done["path"]).with_suffix(".look.json").read_text(encoding="utf-8"))
+    assert len(note["redone"]) == 1 and {p: r["look"] for p, r in note["parts"].items()} == parts and note["main"] == "ocean", note
+    for wrong, said in (({"part": [9]}, 2), ({"part": None}, 2), ({"look": "ocean"}, 2), ({"part": [11, 9]}, 1)):
+        code, out, _ = call("render", {**again, **wrong})
+        assert code == said and any(e.get("event") in ("error", "failed") for e in out), (wrong, code, out)
     items = [{"look": "ocean", "drop_look": "voltage", "parts": parts, "at": at, "out": str(d / "pic" / f"story_{at}.jpg")} for at in ("open", "verse", "drop", "last", "end")]
     code, out, err = call("still", {"song": str(d / "songs" / "Api Test.wav"), "width": 320, "height": 180, "items": items})
     assert code == 0 and all(o["path"] for o in out), (out, err[-800:])

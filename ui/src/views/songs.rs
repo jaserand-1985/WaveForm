@@ -200,7 +200,7 @@ impl App {
                 let (line, color) = match (making, waiting.as_slice()) {
                     (Some(q), []) => (format!("being made · {}", q.look_words), theme::CYAN),
                     (Some(q), more) => (format!("being made · {} · {} more in the queue", q.look_words, more.len()), theme::CYAN),
-                    (None, [q]) => (format!("in the queue · {} · {}", q.look_words, q.quality), theme::CYAN),
+                    (None, [q]) => (format!("in the queue · {}", q.words()), theme::CYAN),
                     (None, [_, ..]) => {
                         let looks: Vec<&str> = waiting.iter().map(|q| q.look_words.as_str()).collect();
                         (format!("in the queue {}× · {}", waiting.len(), looks.join(", ")), theme::CYAN)
@@ -373,12 +373,13 @@ impl App {
         }
     }
 
-    /// Clear: an empty list (no songs folder, no added songs) and an empty queue. Only settings change; no file does.
+    /// Clear: an empty list (no songs folder, no added songs) and an empty queue. Only settings change; no file does,
+    /// but what a stopped render left goes with the song it was of.
     pub fn clear_list(&mut self) {
         self.set_setting(&["songs_dir"], json!(""));
         self.set_setting(&["added_songs"], json!([]));
         self.save_settings_now();
-        self.queue.clear();
+        self.queue.drain(..).for_each(|song| song.forget());
         self.selected.clear();
         self.notice = Some(("The list is empty: drop songs or a folder on the window, or click Add songs…".into(), Instant::now()));
     }
@@ -394,7 +395,7 @@ impl App {
         list.retain(|kept| !files.iter().any(|f| same(kept, f)));
         if let Some(info) = &self.info {
             let titles: Vec<String> = info.songs.iter().filter(|s| files.iter().any(|f| same(&s.file, f))).map(|s| s.title.clone()).collect();
-            self.queue.retain(|q| !titles.contains(&q.title));
+            self.queue.extract_if(.., |q| titles.contains(&q.title)).for_each(|song| song.forget());
             self.selected.retain(|t| !titles.contains(t));
         }
         self.set_setting(&["added_songs"], json!(list));

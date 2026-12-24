@@ -118,6 +118,8 @@ pub enum Redo {
     Skip,
     New,
     Keep,
+    /// Some seconds of the song's newest video, with the rest as it is.
+    Part,
 }
 
 impl Redo {
@@ -127,6 +129,7 @@ impl Redo {
             Redo::Skip => "skip",
             Redo::New => "new",
             Redo::Keep => "keep",
+            Redo::Part => "part",
         }
     }
 }
@@ -183,6 +186,8 @@ pub struct App {
     pub deleting_set: Option<String>,
     pub moment: Moment,
     pub redo: Redo,
+    /// The part of a song to make again (`Redo::Part`), from and to in seconds.
+    pub again: [f64; 2],
     pub run: Option<Run>,
     /// Songs waiting to be made, each with what was chosen for it when it was added.
     pub queue: Vec<model::Queued>,
@@ -370,6 +375,7 @@ impl App {
             deleting_set: None,
             moment: saved.moment,
             redo: Redo::Skip,
+            again: [0.0, 10.0],
             run: None,
             queue: serde_json::from_str(&saved.queue).unwrap_or_default(),
             in_progress: None,
@@ -665,18 +671,24 @@ impl App {
                         report::remember(&format!("the engine stopped{song} ({how}): {last}"));
                     }
                     if let Some(current) = run.current.take().filter(|_| !run.job_done) {
-                        // A stopped or crashed song leaves a half-written video, often GBs: the engine is gone, so remove it here.
-                        if !run.output_dir.is_empty() {
-                            let _ = std::fs::remove_file(current.part(&run.output_dir));
+                        // What was made of it stays where it is: the next render of the song goes on from there.
+                        let left = self.in_progress.as_ref().and_then(|item| item.left_by(&current));
+                        let message = match (run.stopped, left.as_ref().map_or(0, |left| left.percent)) {
+                            (true, 0) => "Stopped before it was finished.".to_string(),
+                            (true, at) => format!("Stopped at {at} %. Render it again to go on from there."),
+                            (false, 0) => "Not finished: the engine stopped.".to_string(),
+                            (false, at) => format!("Not finished: the engine stopped at {at} %. Render it again to go on from there."),
+                        };
+                        if let Some(item) = self.in_progress.as_mut() {
+                            item.left = left;
                         }
-                        let message = if run.stopped { "Stopped before it was finished." } else { "Not finished: the engine stopped." };
                         run.finished.push(model::Finished {
                             title: current.title,
                             path: None,
                             seconds: 0.0,
                             flash: 0.0,
                             flash_over_s: 0.0,
-                            message: Some(message.into()),
+                            message: Some(message),
                             note: None,
                         });
                     }
@@ -1147,7 +1159,10 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        let queue: Vec<&model::Queued> = self.in_progress.iter().chain(self.queue.iter()).collect();
+        // The song being made waits first the next time, and goes on from where it is now.
+        let current = self.run.as_ref().filter(|run| !run.ended).and_then(|run| run.current.as_ref());
+        let making = self.in_progress.clone().map(|item| model::Queued { left: current.and_then(|c| item.left_by(c)).or(item.left.clone()), ..item });
+        let queue: Vec<&model::Queued> = making.iter().chain(self.queue.iter()).collect();
         let saved = Saved {
             engine_folder: self.engine_folder.clone(),
             mode: self.mode,
@@ -1187,19 +1202,6 @@ impl eframe::App for App {
         }
         if let Some(engine) = &self.engine {
             engine.shut_down();
-        }
-        // "Stop and close": the song in progress leaves a half-written video, often GBs. ffmpeg lets go of it a
-        // moment after it is killed.
-        if let Some(run) = self.run.as_ref().filter(|r| !r.ended && !r.output_dir.is_empty())
-            && let Some(current) = &run.current
-        {
-            let part = current.part(&run.output_dir);
-            for _ in 0..20 {
-                if std::fs::remove_file(&part).is_ok() || !part.exists() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
         }
     }
 
@@ -1515,6 +1517,38 @@ mod screen {
             assert_eq!(s.app.mode, m, "clicking {name}");
             assert_eq!(s.app.get_str(&["video", "quality"], ""), "draft", "clicking the look mode {name} changed the quality");
         }
+    }
+
+    /// Some seconds of a video again: chosen in the row about songs already made, their times typed as a clock shows them.
+    #[test]
+    fn a_part_of_a_video_is_chosen_and_timed() {
+        let mut s = Screen::sized(app(), Vec2::new(1180.0, 760.0));
+        s.app.info.as_mut().unwrap().songs[0].done = true;
+        s.settle();
+        assert!(s.find("From").is_none());
+        s.click("Already made");
+        s.settle();
+        s.click("Make a part again");
+        s.settle();
+        assert_eq!((s.app.redo, s.app.again), (Redo::Part, [0.0, 10.0]));
+        assert!(s.says("0:00.0 to 0:10.0 again") && s.clashes.is_empty(), "{:?} {:?}", s.words, s.clashes);
+        for (name, typed) in [("From", "1:25"), ("to", "95.5")] {
+            s.click(name);
+            let select = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
+            let key = |key, modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+            s.frame(vec![key(egui::Key::A, select)]);
+            s.frame(vec![Event::Text(typed.into())]);
+            s.frame(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+            s.settle();
+        }
+        assert_eq!(s.app.again, [85.0, 95.5]);
+        assert!(s.rect("to").right() < s.size.x, "the row is within the column");
+        let info = s.app.info.clone().unwrap();
+        s.app.add_to_queue(&info, &["A Song".to_string()], false);
+        s.settle();
+        assert_eq!(s.app.queue[0].part, Some([85.0, 95.5]));
+        assert!(s.words.iter().any(|w| w.starts_with("1:25.0 to 1:35.5 again")), "{:?}", s.words);
+        assert!(s.find("From").is_none(), "no song is selected now");
     }
 
     /// Glasswing is a look of its own, under Pick, not a version of Default (the owner, 2026-12-15); Default's versions

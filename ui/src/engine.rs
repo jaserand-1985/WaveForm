@@ -742,8 +742,8 @@ impl Engine {
         });
     }
 
-    /// Ends the render: the engine, ffmpeg and anything else in its job. The unfinished video stays
-    /// as a .part.mp4, which the next render of that song deletes.
+    /// Ends the render: the engine, ffmpeg and anything else in its job. What was made stays in a folder beside
+    /// the videos (`waveform_engine::pieces`), and the next render of that song goes on from there.
     pub fn stop(&self) {
         if let Some(job) = self.render_job.lock().ok().and_then(|slot| slot.clone()) {
             job.kill();
@@ -1140,11 +1140,11 @@ pub mod tests {
         assert!(kinds.iter().any(|k| k == "Progress") && kinds.iter().any(|k| k == "Done"));
         assert!(std::fs::metadata(dir.join("out").join("One.mp4")).unwrap().len() > 10_000);
 
-        // Stop in the middle: nothing of the engine may stay behind.
+        // Stop in the middle: nothing of the engine may stay behind, and what was made is kept.
         engine.render(1, job(&dir, &["Two"]));
         let mut stopped = false;
         let (kinds, code) = events_until_exit(&rx, |event| {
-            if !stopped && matches!(event, Event::Progress { frame, .. } if *frame > 120.0) {
+            if !stopped && matches!(event, Event::Progress { frame, .. } if *frame > 240.0) {
                 engine.stop();
                 stopped = true;
             }
@@ -1155,13 +1155,37 @@ pub mod tests {
         // The picture lane has its own process, ready for pictures.
         let left = engine_processes();
         assert!(left.len() <= 1, "the engine or ffmpeg left behind: {left:#?}");
-        assert!(dir.join("out").join("Two.part.mp4").exists(), "a stopped render leaves its .part.mp4");
+        let (video, left) = (dir.join("out").join("Two.mp4"), dir.join("out").join("Two.part"));
+        assert!(!video.exists() && left.join("0.mp4").exists(), "a stopped render leaves what it made");
 
-        // The next render of that song works (and clears the .part.mp4).
+        // The next render of that song goes on from there, and takes the folder away.
         engine.render(1, job(&dir, &["Two"]));
-        let (_, code) = events_until_exit(&rx, |_| {});
+        let mut first = None;
+        let (_, code) = events_until_exit(&rx, |event| {
+            if let Event::Progress { frame, .. } = event {
+                first.get_or_insert(*frame);
+            }
+        });
+        eprintln!("went on from frame {first:?}");
         assert_eq!(code, Some(0));
-        assert!(dir.join("out").join("Two.mp4").exists() && !dir.join("out").join("Two.part.mp4").exists());
+        assert!(first.is_some_and(|frame| frame > 60.0));
+        assert!(video.exists() && !left.exists());
+
+        // Three seconds of it again: a new video beside the first, which stays as it is.
+        let before = std::fs::metadata(&video).unwrap().modified().unwrap();
+        let settings = job(&dir, &[])["settings"].clone();
+        engine.render(1, json!({"songs": ["Two"], "redo": "part", "part": [20.0, 23.0], "settings": settings}));
+        let (mut made, mut drawn) = (None, 0.0);
+        let (kinds, code) = events_until_exit(&rx, |event| match event {
+            Event::Done { path, .. } => made = Some(PathBuf::from(path)),
+            Event::Progress { frames, .. } => drawn = *frames,
+            _ => {}
+        });
+        eprintln!("a part again: {kinds:?} exit {code:?}, {drawn} frames, {made:?}");
+        assert_eq!(code, Some(0));
+        assert!((180.0..=210.0).contains(&drawn), "{drawn} frames at 30 a second");
+        assert!(made.is_some_and(|made| made != video && made.exists() && made.with_extension("look.json").exists()));
+        assert_eq!(std::fs::metadata(&video).unwrap().modified().unwrap(), before);
         engine.shut_down(); // its picture process would be counted by the next test
         let _ = std::fs::remove_dir_all(&dir);
     }

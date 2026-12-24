@@ -10,13 +10,14 @@ use std::time::{Duration, Instant};
 
 use rand::rngs::ThreadRng;
 use rayon::prelude::*;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::api::{self, MB_PER_S, say};
 use crate::config;
 use crate::cover;
 use crate::encode;
 use crate::looks::{self, Look, Want};
+use crate::pieces;
 use crate::scenes;
 use crate::stage::Song;
 use crate::timing;
@@ -30,6 +31,8 @@ enum Redo {
     New,
     /// Again, with the look it has.
     Keep,
+    /// Only from one second of the song to another, with the look it has. The rest of its video stays as it is.
+    Part([f64; 2]),
 }
 
 pub fn render(root: &Path, job: &Value) -> Result<i32, String> {
@@ -69,10 +72,19 @@ pub fn render(root: &Path, job: &Value) -> Result<i32, String> {
             return Err("\"redo\": \"keep\" keeps each song's saved look; \"look\" asks for another. Use one of them.".into());
         }
         Some("keep") => Redo::Keep,
-        Some(_) => return Err("\"redo\" must be skip, new or keep".into()),
+        Some("part") if want.look.is_some() => return Err("\"redo\": \"part\" keeps the look the video has; \"look\" asks for another.".into()),
+        Some("part") if picked.len() != 1 => return Err("\"redo\": \"part\" is for one song at a time".into()),
+        Some("part") => {
+            let span: Option<[f64; 2]> = given("part").and_then(|span| serde_json::from_value(span.clone()).ok());
+            Redo::Part(span.ok_or("\"part\" must be two times in the song, in seconds: [from, to]")?)
+        }
+        Some(_) => return Err("\"redo\" must be skip, new, keep or part".into()),
     };
     cfg["video"]["quality"] = json!(quality);
-    Batch { root, cfg, quality, out_dir, done, man, want, redo }.run(picked)
+    // What makes this job's video of a song another one than the next job's.
+    let asked: Map<String, Value> =
+        ["look", "drop_look", "parts", "colors", "redo"].into_iter().filter_map(|key| Some((key.to_string(), given(key)?.clone()))).collect();
+    Batch { root, cfg, quality, out_dir, done, man, want, redo, asked: Value::Object(asked) }.run(picked)
 }
 
 /// The songs a job asks for: "all", "new" (those without a video) or a list of titles.
@@ -104,6 +116,8 @@ struct Batch<'a> {
     /// Without a look here each song gets one that fits it.
     want: Want,
     redo: Redo,
+    /// The job's own words for what it wants, kept with an unfinished video.
+    asked: Value,
 }
 
 impl Batch<'_> {
@@ -156,48 +170,113 @@ impl Batch<'_> {
         if self.cfg["video"]["encoder"] == "gpu" {
             scale *= of("gpu_size");
         }
-        songs.par_iter().map(|s| encode::duration(s)).collect::<Vec<_>>().iter().sum::<f64>() * MB_PER_S * 1024. * 1024. * scale
+        let lengths: Vec<f64> = songs.par_iter().map(|s| encode::duration(s)).collect();
+        // Each video is there twice for a moment, when it is put together from what it was made in.
+        let longest = lengths.iter().copied().fold(0., f64::max);
+        (lengths.iter().sum::<f64>() + longest) * MB_PER_S * 1024. * 1024. * scale
     }
 
     fn song(&self, index: usize, path: &Path, state: &mut Value, rng: &mut ThreadRng) -> Result<Made, String> {
         let (root, title) = (self.root, config::stem_str(path));
         let own_name = self.out_dir.join(format!("{title}.mp4"));
-        // A render that was killed leaves an unfinished file behind.
+        // What an older WaveForm left of a render that was stopped.
         clear(&own_name.with_extension("part.mp4"))?;
-        let song = Song::open(root, path, &self.cfg)?;
-        let look = self.look(&song, &own_name, state, rng)?;
-        looks::save_state(&root.join("state.json"), state)?;
-        // A song made again gets a new file beside the video that is there.
-        let out = looks::video_name(&own_name, &look, &self.man)?;
-        if out != own_name {
-            clear(&out.with_extension("part.mp4"))?;
+        if let Redo::Part(span) = self.redo {
+            return self.part(index, path, &own_name, span);
         }
-        let fps = self.cfg["quality"][&self.quality]["fps"].as_u64().ok_or("the settings give no fps")? as usize;
-        let mut told = json!({ "main": look.main, "drop": look.drop, "circle": look.circle, "palette": look.palette, "seed": look.seed, "mood": look.mood });
-        told.as_object_mut().expect("an object").extend(look.asked());
-        let duration = song.track.analysis.project(&song.events, fps)?.n as f64 / fps as f64;
-        say(&json!({
-            "event": "look", "index": index, "title": title, "out": out.to_string_lossy(), "text": describe(&look),
-            "drops": song.drops(), "rings": song.rings(), "seconds": duration,
-            "look": told,
-        }));
+        let left = self.left(&title);
+        let song = Song::open(root, path, &self.cfg)?;
+        let (look, out) = match left {
+            Some(left) => left,
+            None => {
+                let look = self.look(&song, &own_name, state, rng)?;
+                looks::save_state(&root.join("state.json"), state)?;
+                // A song made again gets a new file beside the video that is there.
+                let out = looks::video_name(&own_name, &look, &self.man)?;
+                (look, out)
+            }
+        };
+        let duration = self.tell(index, &song, &look, &self.quality, &out)?;
         let mut listening = |x: f64| say(&json!({ "event": "lyrics", "index": index, "title": title, "frac": timing::rounded(x, 3) }));
         if let Some(note) = timing::prepare(root, path, &self.cfg, duration, &mut listening) {
             eprintln!("{title}: {note}");
         }
 
-        let film = Film { root, cfg: &self.cfg, quality: &self.quality, song: &song, look: &look, out: &out };
+        let film = Film { root, cfg: &self.cfg, quality: &self.quality, song: &song, look: &look, out: &out, asked: &self.asked };
         let made = film.make(&mut progress(index))?;
         if let Err(e) = looks::remember(root, &look, &title) {
             eprintln!("warning: the look of {title} was not kept in looks.json: {e}");
         }
-        let bytes = fs::metadata(&out).map_err(|e| e.to_string())?.len();
+        self.done(index, &title, &out, &made)?;
+        Ok(made)
+    }
+
+    /// The look and the file of the video that a stopped render of this song began, if this job asks for the same one.
+    /// What others left of the song goes: nobody asks for it any more, and it takes as much room as a video.
+    fn left(&self, title: &str) -> Option<(Look, PathBuf)> {
+        let mut found = None;
+        for (dir, note) in pieces::left_of(&self.out_dir, title) {
+            let out = dir.with_extension("mp4");
+            let look: Option<Look> = serde_json::from_value(note["look"].clone()).ok();
+            let look = look.filter(|look| note["asked"] == self.asked && !out.exists() && !self.remembers(look));
+            match look {
+                Some(look) if found.is_none() => found = Some((look, out)),
+                _ => drop(pieces::discard(&dir).inspect_err(|e| eprintln!("warning: {e}"))),
+            }
+        }
+        found
+    }
+
+    /// Whether a scene of the look draws from its last frame. Such a video is made in one go or not at all.
+    fn remembers(&self, look: &Look) -> bool {
+        let scenes = [Some(&look.main), look.drop.as_ref()].into_iter().flatten().chain(look.parts.values().map(|role| &role.look));
+        scenes.into_iter().any(|scene| self.man.get(scene).is_some_and(|meta| meta["feedback"] == true))
+    }
+
+    /// Some seconds of the song's newest video again, and a new video with them in it beside that one.
+    fn part(&self, index: usize, path: &Path, own_name: &Path, span: [f64; 2]) -> Result<Made, String> {
+        let (root, title) = (self.root, config::stem_str(path));
+        let old = config::newest(root, &self.out_dir, path).ok_or("It has no video yet, so there is nothing to make a part of again.")?;
+        let note = fs::read_to_string(old.with_extension("look.json")).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        let quality = note.as_ref().and_then(|note| note["quality"].as_str()).filter(|q| self.cfg["quality"][q].is_object());
+        let look = note.as_ref().and_then(|_| looks::saved_look(root, &old)).filter(|look| self.man.contains_key(&look.main));
+        let (Some(quality), Some(look)) = (quality, look) else {
+            return Err("The .look.json beside its video is missing or older than this WaveForm, so its look is not known. Make the whole video again.".into());
+        };
+        if self.remembers(&look) {
+            return Err("Its look carries things over from one frame to the next, so a part of it cannot be made alone. Make the whole video again.".into());
+        }
+        let song = Song::open(root, path, &self.cfg)?;
+        let out = looks::video_name(own_name, &look, &self.man)?;
+        self.tell(index, &song, &look, quality, &out)?;
+        let film = Film { root, cfg: &self.cfg, quality, song: &song, look: &look, out: &out, asked: &self.asked };
+        let made = film.mend(&old, span, &mut progress(index))?;
+        self.done(index, &title, &out, &made)?;
+        Ok(made)
+    }
+
+    /// Tell the app what is made of a song. Returns its length in seconds.
+    fn tell(&self, index: usize, song: &Song, look: &Look, quality: &str, out: &Path) -> Result<f64, String> {
+        let fps = self.cfg["quality"][quality]["fps"].as_u64().ok_or("the settings give no fps")? as usize;
+        let mut told = json!({ "main": look.main, "drop": look.drop, "circle": look.circle, "palette": look.palette, "seed": look.seed, "mood": look.mood });
+        told.as_object_mut().expect("an object").extend(look.asked());
+        let duration = song.track.analysis.project(&song.events, fps)?.n as f64 / fps as f64;
+        say(&json!({
+            "event": "look", "index": index, "title": song.title, "out": out.to_string_lossy(), "text": describe(look),
+            "drops": song.drops(), "rings": song.rings(), "seconds": duration,
+            "look": told,
+        }));
+        Ok(duration)
+    }
+
+    fn done(&self, index: usize, title: &str, out: &Path, made: &Made) -> Result<(), String> {
+        let bytes = fs::metadata(out).map_err(|e| e.to_string())?.len();
         say(&json!({
             "event": "done", "index": index, "title": title, "path": out.to_string_lossy(), "seconds": tenths(made.seconds),
             "mb": tenths(bytes as f64 / 1024. / 1024.), "flash": (made.flash * 100.).round_ties_even() / 100.,
             "flash_over_s": tenths(made.flash_over), "encoder": made.encoder, "encoder_note": made.note,
         }));
-        Ok(made)
+        Ok(())
     }
 
     /// The song's saved look when it is to keep it, or when only its video is gone. Else a new one.
@@ -253,17 +332,19 @@ fn describe(look: &Look) -> String {
     format!("{}{drop}{ring} | {colors} | seed {:.4}{mood}", look.main, look.seed)
 }
 
-/// Tell the app how far a video is, at most four times a second. The clock starts after the first frame.
+/// Tell the app how far a video is, at most four times a second. The clock starts after the first frame that is made, which
+/// is a later one when a stopped render goes on.
 fn progress(index: usize) -> impl FnMut(usize, usize) {
-    let mut started = Instant::now();
+    let (mut first, mut started) = (usize::MAX, Instant::now());
     let mut last = started;
     move |frame, frames| {
         let now = Instant::now();
-        if frame == 1 {
-            (started, last) = (now, now);
+        // From the start again: the CPU makes a video that the graphics card did not.
+        if frame <= first {
+            (first, started, last) = (frame, now, now);
         } else if frame == frames || now - last >= Duration::from_millis(250) {
             last = now;
-            let fps = (frame - 1) as f64 / (now - started).as_secs_f64().max(1e-6);
+            let fps = (frame - first) as f64 / (now - started).as_secs_f64().max(1e-6);
             let left = (frames - frame) as f64 / fps.max(1e-6);
             say(&json!({ "event": "progress", "index": index, "frame": frame, "frames": frames, "fps": tenths(fps), "eta_s": tenths(left) }));
         }

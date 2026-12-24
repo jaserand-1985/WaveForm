@@ -73,13 +73,16 @@ A job:
      "parts": {"open": "<visual id>", ...},                    optional, with a "look": a story, the looks of the song's other parts
                                                                (open, build, break, last, end; docs/SCENES.md 1a)
      "colors": { ...as `colors` below saves them... },         optional, with a "look": in place of the song's own
-     "redo": "skip" | "new" | "keep",
+     "redo": "skip" | "new" | "keep" | "part",
+     "part": [70.0, 80.0],                                     with "redo": "part" only, and one song: from and to, in seconds of the song
      "quality": "draft" | "standard" | "high",
      "settings": { ...this run only, same shape as the settings object... }}
 
 `redo` is about songs that already have a video: leave them, make them again with a new look, or make them again
 exactly as they are (same worlds, rings, colors asked for and seed, today's engine). `look` other than random with `redo: "keep"` is
-refused.
+refused. `"part"` makes some seconds of the song's newest video again, with that video's look and quality and today's drops, lyrics,
+settings and engine, and joins them to the rest of it, which is copied and not encoded again. The result is a new video beside the old
+one. It goes without a `look` (`engine\src\pieces.rs`, `Film::mend`).
 
 Events of `render`, in order:
 
@@ -100,8 +103,9 @@ that long: show a caution on that song ("flashes up to N a second; make it again
 one").
 
 To stop: kill the process and its children. The engine starts `ffmpeg` as a child, so use a Windows Job Object
-(kill on close) or the stop is half done. The unfinished video is a `.part.mp4`; the next render of that song
-deletes it. Do not send Ctrl+C.
+(kill on close) or the stop is half done. Do not send Ctrl+C. What was made stays beside the videos in a folder,
+`Song.part`, and the same job sent again goes on from there. If the song, its look or a setting that shows has changed
+since, it begins again.
 
 The settings object (all optional; anything else is refused with a sentence that names the key):
 
@@ -232,7 +236,7 @@ with its size and frame rate from `info.qualities` on hover; `video.quality`) an
 The render queue: Add to the queue keeps each song with the look, redo, quality and the settings object of that
 moment (`model::Queued`, folders left out); Render makes one engine `render` job per song with those as the job's
 `look`, `redo`, `quality` and `settings`, in turn, and songs added meanwhile follow. Stop puts the unfinished song
-back at the front. The queue is kept in the app's saved state (`Saved.queue`). A song can be in it more than once
+back at the front, with how far it got (`model::Left`); taking it out of the queue takes the unfinished video away. The queue is kept in the app's saved state (`Saved.queue`). A song can be in it more than once
 (Add another: a video in another style). Update in queue changes the last one added; an entry after another of the
 same song, or added while that song is being made, goes with redo "new", so it is made beside the first, not
 skipped (`App::second_video`). The Look column and its pictures stay

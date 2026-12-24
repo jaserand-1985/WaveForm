@@ -2,20 +2,24 @@
 
 use std::fs;
 use std::io::{self, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
+use sha1::{Digest, Sha1};
 
 use crate::config;
 use crate::cover;
 use crate::encode::{self, GpuEncoder};
 use crate::flash::{self, CELLS};
-use crate::logo::Signs;
+use crate::logo::{self, Signs};
 use crate::looks::Look;
+use crate::lyrics;
 use crate::overlay::{title_alpha, title_card};
-use crate::stage::{Song, Stage};
+use crate::pieces::{Blocks, Unfinished};
+use crate::stage::{Act, Song, Stage};
 
 /// What to make: `song` with `look`, into `out` (an .mp4) and its .look.json. `cfg` is the merged settings.
 pub struct Film<'a> {
@@ -26,6 +30,8 @@ pub struct Film<'a> {
     pub song: &'a Song,
     pub look: &'a Look,
     pub out: &'a Path,
+    /// What the job asked for. It is kept with an unfinished video, so that the next job that asks for it goes on with it.
+    pub asked: &'a Value,
 }
 
 pub struct Made {
@@ -36,13 +42,15 @@ pub struct Made {
     pub flash_over: f64,
     /// What encoded it, in words.
     pub encoder: String,
-    /// Why the video was made twice.
+    /// Why the video was made twice, or what is wrong with the seconds that were made again.
     pub note: Option<String>,
 }
 
 enum Trouble {
     /// The graphics card's encoder stopped, or its video does not show what was drawn. The CPU can make it instead.
     Card(String),
+    /// ffmpeg stopped, most likely because the disk is full.
+    Encoder(String),
     Other(String),
 }
 
@@ -54,22 +62,127 @@ impl From<String> for Trouble {
 
 impl From<Trouble> for String {
     fn from(trouble: Trouble) -> Self {
-        let (Trouble::Card(message) | Trouble::Other(message)) = trouble;
+        let (Trouble::Card(message) | Trouble::Encoder(message) | Trouble::Other(message)) = trouble;
         message
     }
 }
 
-/// ffmpeg at work on a .part.mp4. Dropping it stops ffmpeg and takes the unfinished file away.
-struct Encoding {
-    ffmpeg: Child,
+/// ffmpeg at work. Dropping it stops it.
+struct Helper(Child);
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// What encodes the picture, and how well.
+struct Coder<'a> {
+    gpu: Option<&'static GpuEncoder>,
+    crf: i64,
+    qp: i64,
+    preset: &'a str,
+}
+
+impl Coder<'_> {
+    fn words(&self) -> String {
+        encode::describe(self.gpu, self.crf, self.qp)
+    }
+
+    /// Begin to write frames to `out`.
+    fn open(&self, out: &Path, reel: &Reel) -> Result<Helper, String> {
+        let ffmpeg = encode::open_video(out, reel.size, reel.fps, self.crf, self.preset, self.gpu, self.qp).map_err(|e| format!("ffmpeg: {e}"))?;
+        Ok(Helper(ffmpeg))
+    }
+
+    fn write(&self, ffmpeg: &mut Helper, frame: &[u8], i: usize) -> Result<(), Trouble> {
+        let sent = ffmpeg.0.stdin.as_mut().is_some_and(|pipe| pipe.write_all(frame).is_ok());
+        match self.gpu {
+            _ if sent => Ok(()),
+            Some(g) => Err(Trouble::Card(format!("the {} encoder stopped at frame {i}", g.maker))),
+            None => Err(Trouble::Encoder("ffmpeg stopped while encoding (disk full? see its message above)".into())),
+        }
+    }
+
+    /// Every frame is written.
+    fn close(&self, mut ffmpeg: Helper) -> Result<(), Trouble> {
+        drop(ffmpeg.0.stdin.take());
+        let status = ffmpeg.0.wait().map_err(|e| e.to_string())?;
+        let code = status.code().unwrap_or(-1);
+        match self.gpu {
+            _ if status.success() => Ok(()),
+            Some(g) => Err(Trouble::Card(format!("the {} encoder failed (exit code {:#x})", g.maker, code as u32))),
+            None => Err(Trouble::Encoder(format!("ffmpeg failed with exit code {code}"))),
+        }
+    }
+}
+
+/// The video's sound, written beside its picture while that is drawn.
+struct Sound {
+    /// `None` once it is whole.
+    ffmpeg: Option<Helper>,
+    whole: PathBuf,
     part: PathBuf,
 }
 
-impl Drop for Encoding {
-    fn drop(&mut self) {
-        let _ = self.ffmpeg.kill();
-        let _ = self.ffmpeg.wait();
-        let _ = fs::remove_file(&self.part);
+impl Sound {
+    fn begin(work: &Unfinished, song: &Path, duration: f64, lead: f64) -> Result<Self, String> {
+        let [whole, part] = work.sound();
+        let ffmpeg = if whole.exists() { None } else { Some(encode::open_sound(&part, song, duration, lead).map_err(|e| format!("ffmpeg: {e}"))?) };
+        Ok(Self { ffmpeg: ffmpeg.map(Helper), whole, part })
+    }
+
+    /// See whether it is whole, or `wait` until it is.
+    fn check(&mut self, wait: bool) -> Result<(), Trouble> {
+        let Some(Helper(ffmpeg)) = &mut self.ffmpeg else { return Ok(()) };
+        let status = if wait { ffmpeg.wait().map(Some) } else { ffmpeg.try_wait() };
+        match status.map_err(|e| e.to_string())? {
+            None => Ok(()),
+            Some(status) if status.success() => {
+                self.ffmpeg = None;
+                Ok(config::replace_retry(&self.part, &self.whole, 20).map_err(|e| format!("the song's sound: {e}"))?)
+            }
+            Some(status) => Err(Trouble::Encoder(format!("ffmpeg could not write the song's sound (exit code {})", status.code().unwrap_or(-1)))),
+        }
+    }
+}
+
+/// A video ready to be drawn, frame by frame.
+struct Reel<'a> {
+    stage: Stage,
+    act: Act<'a>,
+    curtain: Curtain,
+    /// The song's own colors, framing and reactions.
+    own: Option<Value>,
+    size: (u32, u32),
+    fps: u32,
+    /// Frames before the song: the video may begin before its music.
+    opening: usize,
+    /// Frames in all.
+    frames: usize,
+}
+
+impl Reel<'_> {
+    fn draw(&mut self, i: usize) -> Result<Vec<u8>, String> {
+        let Some(i) = i.checked_sub(self.opening) else { return self.stage.opening(&self.act, self.opening - i) };
+        let t = i as f64 / f64::from(self.fps);
+        let (fade, overlay) = self.curtain.at(t, self.stage.draw.lyrics_presence(t));
+        self.stage.frame(&self.act, i, fade, overlay)
+    }
+
+    /// Get ready to draw frame `i` without those before it.
+    fn run_up(&mut self, i: usize) -> Result<(), String> {
+        self.stage.run_up(&self.act, i.saturating_sub(self.opening))
+    }
+
+    fn light(&self, frame: &[u8]) -> [f32; CELLS] {
+        flash::luminance(frame, self.size.0 as usize, self.size.1 as usize)
+    }
+
+    /// How long the music is and how long the video goes on before it, in seconds.
+    fn lengths(&self) -> (f64, f64) {
+        (self.act.show.at(0).duration, self.opening as f64 / f64::from(self.fps))
     }
 }
 
@@ -157,137 +270,381 @@ impl Film<'_> {
         }
     }
 
-    fn encode(&self, gpu: Option<&'static GpuEncoder>, progress: &mut dyn FnMut(usize, usize)) -> Result<Made, Trouble> {
-        let started = Instant::now();
+    fn reel(&self) -> Result<Reel<'_>, String> {
         let Self { cfg, song, look, .. } = *self;
         let quality = &cfg["quality"][self.quality];
-        let number = |v: &Value, name: &str| v.as_f64().ok_or_else(|| format!("the settings give no {name}"));
-        let [w, h, fps, samples] = ["width", "height", "fps", "samples"].map(|k| number(&quality[k], k).map(|x| x as u32));
-        let (w, h, fps, samples) = (w?, h?, fps?, samples?);
-
-        let mut stage = Stage::new(self.root, w, h, samples as usize)?;
-        eprintln!("gpu: {} | {w}x{h} x{samples}", stage.draw.card());
+        let number = |k: &str| quality[k].as_f64().map(|x| x as u32).ok_or_else(|| format!("the settings give no {k}"));
+        let (size, fps, samples) = ((number("width")?, number("height")?), number("fps")?, number("samples")?);
+        let mut stage = Stage::new(self.root, size.0, size.1, samples as usize)?;
+        eprintln!("gpu: {} | {}x{} x{samples}", stage.draw.card(), size.0, size.1);
         let own = match &look.appearance {
             Some(asked) => cover::tuning(self.root, Some(asked))?,
             None => cover::song_tuning(self.root, cfg, &song.title),
         };
         let act = stage.prepare(cfg, song, look, own.as_ref(), fps as usize)?;
-        // The video may begin before its music.
-        let (opening, n) = (act.opening(), act.show.frames.n);
-        let lead = opening as f64 / f64::from(fps);
-        let duration = act.show.at(0).duration;
-        let curtain = Curtain::new(cfg, duration, stage.draw.sung(), act.signs());
+        let opening = act.opening();
+        let curtain = Curtain::new(cfg, act.show.at(0).duration, stage.draw.sung(), act.signs());
         curtain.hang(&mut stage, cfg, &song.title)?;
+        Ok(Reel { size, fps, opening, frames: opening + act.show.frames.n, stage, act, curtain, own })
+    }
 
-        let (crf, qp) = (cfg["video"]["crf"].as_i64().unwrap_or(16), quality["gpu_qp"].as_i64().unwrap_or(16));
-        let preset = cfg["video"]["preset"].as_str().unwrap_or("medium");
-        let part = self.out.with_extension("part.mp4");
-        let ffmpeg = encode::open_encoder(&part, w, h, fps, &song.path, duration, lead, crf, preset, gpu, qp).map_err(|e| format!("ffmpeg: {e}"))?;
-        let mut job = Encoding { ffmpeg, part };
-        let mut pipe = job.ffmpeg.stdin.take().ok_or_else(|| "ffmpeg has no input".to_string())?;
-        // Each frame's light, for the flash check and the check of a graphics card's video.
-        let mut light = Vec::with_capacity(opening + n);
-        for i in 0..opening + n {
-            let frame = match i.checked_sub(opening) {
-                Some(i) => {
-                    let t = i as f64 / f64::from(fps);
-                    let (fade, overlay) = curtain.at(t, stage.draw.lyrics_presence(t));
-                    stage.frame(&act, i, fade, overlay)?
-                }
-                None => stage.opening(&act, opening - i)?,
-            };
-            light.push(flash::luminance(&frame, w as usize, h as usize));
-            if pipe.write_all(&frame).is_err() {
-                return Err(match gpu {
-                    Some(g) => Trouble::Card(format!("the {} encoder stopped at frame {i}", g.maker)),
-                    None => Trouble::Other("ffmpeg stopped while encoding (disk full? see its message above)".into()),
-                });
+    fn coder(&self, gpu: Option<&'static GpuEncoder>) -> Coder<'_> {
+        let (video, quality) = (&self.cfg["video"], &self.cfg["quality"][self.quality]);
+        Coder {
+            gpu,
+            crf: video["crf"].as_i64().unwrap_or(16),
+            qp: quality["gpu_qp"].as_i64().unwrap_or(16),
+            preset: video["preset"].as_str().unwrap_or("medium"),
+        }
+    }
+
+    fn encode(&self, gpu: Option<&'static GpuEncoder>, progress: &mut dyn FnMut(usize, usize)) -> Result<Made, Trouble> {
+        let started = Instant::now();
+        let (mut reel, coder) = (self.reel()?, self.coder(gpu));
+        let mut work = Unfinished::open(self.out, &self.made_of(&reel, &coder), reel.fps)?;
+        let (video, light) = match self.draw(&mut reel, &coder, &mut work, progress) {
+            Ok(made) => made,
+            // Nobody goes on with these, and they take room.
+            Err(trouble @ (Trouble::Card(_) | Trouble::Encoder(_))) => {
+                work.discard()?;
+                return Err(trouble);
             }
-            progress(i + 1, opening + n);
-        }
-        drop(pipe);
-        let status = job.ffmpeg.wait().map_err(|e| e.to_string())?;
-        if !status.success() {
-            let code = status.code().unwrap_or(-1);
-            return Err(match gpu {
-                Some(g) => Trouble::Card(format!("the {} encoder failed (exit code {:#x})", g.maker, code as u32)),
-                None => Trouble::Other(format!("ffmpeg failed with exit code {code}")),
-            });
-        }
-        if gpu.is_some() {
-            shows(&job.part, &light, fps, (w, h)).map_err(Trouble::Card)?;
-        }
-
-        let flashes = flash::rate(&light, fps as usize, flash::CEILING);
-        let made = Made {
-            seconds: started.elapsed().as_secs_f64(),
-            flash: flashes.iter().copied().fold(0., f64::max),
-            flash_over: flashes.iter().filter(|&&f| f > flash::LIMIT).count() as f64 / f64::from(fps),
-            encoder: encode::describe(gpu, crf, qp),
-            note: None,
+            Err(other) => return Err(other),
         };
-        let name = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        config::replace_retry(&job.part, self.out, 20).map_err(|e| match e.kind() {
-            io::ErrorKind::PermissionDenied => format!("could not overwrite \"{}\": is it open in a video player?", name(self.out)),
-            _ => format!("{}: {e}", name(self.out)),
-        })?;
+        let flashes = flash::rate(&light, reel.fps as usize, flash::CEILING);
+        let made = made(started, &flashes, reel.fps, &coder, None);
+        self.publish(&video, work)?;
         let beside = self.out.with_extension("look.json");
-        // The video is made, so a look that cannot be written beside it is only a warning.
-        if let Err(e) = config::write_atomic(&beside, self.record(&beside, &made, &act.colors, own.as_ref(), duration, lead).to_string().as_bytes()) {
-            eprintln!("warning: {} was not written ({e}); looks.json still keeps the look", name(&beside));
-        }
+        let old: Map<String, Value> = fs::read_to_string(&beside).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        // The mood measures an older one holds stay.
+        self.record(old.into_iter().filter(|(key, _)| key == "measures").collect(), &made, &flashes, &reel);
         Ok(made)
     }
 
-    /// What the .look.json beside the video says. The mood measures an older one holds stay.
-    fn record(&self, beside: &Path, made: &Made, colors: &[String], own: Option<&Value>, duration: f64, lead: f64) -> Value {
-        let old: Map<String, Value> = fs::read_to_string(beside).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
-        let mut all: Map<String, Value> = old.into_iter().filter(|(key, _)| key == "measures").collect();
-        let look = self.look;
+    /// Draw the frames that are not there yet and put the video together. With it comes the light of all its frames.
+    fn draw(
+        &self,
+        reel: &mut Reel,
+        coder: &Coder,
+        work: &mut Unfinished,
+        progress: &mut dyn FnMut(usize, usize),
+    ) -> Result<(PathBuf, Vec<[f32; CELLS]>), Trouble> {
+        let (duration, lead) = reel.lengths();
+        let mut light = work.light()?;
+        if work.begun > 0 {
+            eprintln!("{}: goes on from frame {} of {}", self.song.title, work.begun, reel.frames);
+            reel.run_up(work.begun)?;
+        }
+        let mut sound = Sound::begin(work, &self.song.path, duration, lead)?;
+        let mut ffmpeg = coder.open(&work.next(), reel)?;
+        for i in work.begun..reel.frames {
+            let frame = reel.draw(i)?;
+            light.push(reel.light(&frame));
+            work.keep(&light[i])?;
+            coder.write(&mut ffmpeg, &frame, i)?;
+            sound.check(false)?;
+            progress(i + 1, reel.frames);
+        }
+        coder.close(ffmpeg)?;
+        sound.check(true)?;
+        let video = work.whole(reel.frames).map_err(Trouble::Encoder)?;
+        if coder.gpu.is_some() {
+            shows(&video, &light, reel.fps, reel.size).map_err(Trouble::Card)?;
+        }
+        Ok((video, light))
+    }
+
+    /// Make some seconds of the video `old` of this song again, from `span[0]` to `span[1]` of the song, and leave the rest
+    /// as it is. They grow to where blocks begin (`Blocks`), half a second at most at each end. `look` and `quality` have
+    /// to be those of `old`.
+    pub fn mend(&self, old: &Path, span: [f64; 2], progress: &mut dyn FnMut(usize, usize)) -> Result<Made, String> {
+        let started = Instant::now();
+        let again = "Make the whole video again";
+        let note: Map<String, Value> =
+            fs::read_to_string(old.with_extension("look.json")).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        let by_card = note.get("encoder").and_then(Value::as_str).is_some_and(|words| !words.starts_with("CPU"));
+        let coder = self.coder(if by_card { encode::gpu_encoder() } else { None });
+        let mut reel = self.reel()?;
+        let (fps, opening, frames) = (reel.fps, reel.opening, reel.frames);
+        let blocks = Blocks::read(old, fps)?;
+        if !blocks.complete || blocks.frames != frames {
+            return Err(format!(
+                "The video has {} frames and would have {frames} now: the song, its opening or the video's speed changed. {again}.",
+                blocks.frames
+            ));
+        }
+        let frame_at = |t: f64| (opening as f64 + t * f64::from(fps)).clamp(0., frames as f64);
+        let at = blocks.before(frame_at(span[0]).floor() as usize)..blocks.after(frame_at(span[1]).ceil() as usize);
+        if span[0] >= span[1] || at.is_empty() {
+            return Err("The part to make again ends before it begins, or the song is over by then.".into());
+        }
+
+        let work = Unfinished::open(self.out, &json!({ "title": self.song.title }), fps)?;
+        let replaced = self.replace(&mut reel, &coder, &work, (old, &blocks, at.clone()), progress);
+        let (video, light, seams) = match replaced {
+            Ok(made) => made,
+            Err(trouble) => {
+                work.discard()?;
+                return Err(trouble.into());
+            }
+        };
+        // Each frame's flashes are those of the second after it, so a second before the new frames changed as well.
+        let second = fps as usize;
+        let (drawn, first) = (at.start.saturating_sub(RUN_UP * second), at.start.saturating_sub(second));
+        let new = flash::rate(&light, second, flash::CEILING);
+        let new = &new[first - drawn..at.end - drawn];
+        let flashes = match note.get("flashes").and_then(|runs| unrolled(runs, frames)) {
+            Some(mut all) => {
+                all[first..at.end].copy_from_slice(new);
+                all
+            }
+            // An older video does not say where it flashes. What it says of itself as a whole stays true.
+            None => vec![],
+        };
+        let told = |key: &str| note.get(key).and_then(Value::as_f64).unwrap_or(0.);
+        let mut made = made(started, if flashes.is_empty() { new } else { &flashes }, fps, &coder, seams);
+        if flashes.is_empty() {
+            (made.flash, made.flash_over) = (made.flash.max(told("flash")), made.flash_over + told("flash_over_s"));
+        }
+        self.publish(&video, work)?;
+        let mut note = note;
+        let seconds = |frame: usize| ((frame as f64 - opening as f64) / f64::from(fps) * 1000.).round() / 1000.;
+        let redone = json!([seconds(at.start), seconds(at.end)]);
+        match note.get_mut("redone").and_then(Value::as_array_mut) {
+            Some(before) => before.push(redone),
+            None => drop(note.insert("redone".into(), json!([redone]))),
+        }
+        self.record(note, &made, &flashes, &reel);
+        Ok(made)
+    }
+
+    /// Draw the frames `at` of `old` again and set them in. With the video come the light of the frames that were drawn,
+    /// `RUN_UP` before them and a second after them included, and what is to be said about the seams.
+    fn replace(
+        &self,
+        reel: &mut Reel,
+        coder: &Coder,
+        work: &Unfinished,
+        (old, blocks, at): (&Path, &Blocks, Range<usize>),
+        progress: &mut dyn FnMut(usize, usize),
+    ) -> Result<Replaced, Trouble> {
+        // Another encoder's frames cannot stand between these. Better known before they are drawn.
+        let size = reel.size.0 as usize * reel.size.1 as usize * 3;
+        let mut trial = coder.open(&work.next(), reel)?;
+        for i in 0..3 {
+            coder.write(&mut trial, &vec![0; size], i)?;
+        }
+        coder.close(trial)?;
+        if encode::format_of(old)? != encode::format_of(&work.next())? {
+            let why = "The video was made with another size, encoder or ffmpeg than WaveForm would use now, so new seconds do not fit into it. Make the whole video again.";
+            return Err(Trouble::Other(why.into()));
+        }
+
+        let second = reel.fps as usize;
+        let drawn = at.start.saturating_sub(RUN_UP * second)..(at.end + second).min(reel.frames);
+        reel.run_up(drawn.start)?;
+        let (mut light, mut ffmpeg) = (Vec::with_capacity(drawn.len()), Some(coder.open(&work.next(), reel)?));
+        for i in drawn.clone() {
+            if i == at.end {
+                coder.close(ffmpeg.take().expect("open until here"))?;
+            }
+            let frame = reel.draw(i)?;
+            light.push(reel.light(&frame));
+            if at.contains(&i) {
+                coder.write(ffmpeg.as_mut().expect("open until the last"), &frame, i)?;
+            }
+            progress(light.len(), drawn.len());
+        }
+        if let Some(ffmpeg) = ffmpeg {
+            coder.close(ffmpeg)?;
+        }
+
+        // The frames next to the new ones, as they are in the video and as they would be now.
+        let mut seams = vec![];
+        for (frame, is_seam) in [(at.start.saturating_sub(1), at.start > 0), (at.end, at.end < reel.frames)] {
+            if is_seam {
+                let near = &light[frame.saturating_sub(drawn.start + 1)..(frame + 2 - drawn.start).min(light.len())];
+                let (mean, most) = gap(&decoded(old, frame, reel.fps, reel.size)?, near);
+                eprintln!("the seam at frame {frame}: {mean:.2} cd/m2 on average, {most:.1} at most");
+                if mean > SEAM.0 || most > SEAM.1 {
+                    seams.push(clock((frame as f64 - reel.opening as f64) / f64::from(reel.fps)));
+                }
+            }
+        }
+        let note = format!("The picture jumps at {}: what changed goes on beyond the part that was made again.", seams.join(" and at "));
+        let video = work.inserted(old, blocks, at).map_err(Trouble::Encoder)?;
+        Ok((video, light, (!seams.is_empty()).then_some(note)))
+    }
+
+    /// The video gets its name, and what it was made in goes.
+    fn publish(&self, video: &Path, work: Unfinished) -> Result<(), String> {
+        config::replace_retry(video, self.out, 20).map_err(|e| match e.kind() {
+            io::ErrorKind::PermissionDenied => format!("could not overwrite \"{}\": is it open in a video player?", name(self.out)),
+            _ => format!("{}: {e}", name(self.out)),
+        })?;
+        if let Err(e) = work.discard() {
+            eprintln!("warning: {e}");
+        }
+        Ok(())
+    }
+
+    /// Write the .look.json beside the video, over what `note` holds of an older one.
+    fn record(&self, mut note: Map<String, Value>, made: &Made, flashes: &[f64], reel: &Reel) {
+        let (look, (duration, lead)) = (self.look, reel.lengths());
         let new = json!({
             "main": look.main, "drop": look.drop, "circle": look.circle.as_deref().unwrap_or("circle_none"),
-            "palette": look.palette, "colors": colors, "own_colors": own, "seed": look.seed, "mood": look.mood,
+            "palette": look.palette, "colors": reel.act.colors, "own_colors": reel.own, "seed": look.seed, "mood": look.mood,
             "drops": self.song.drops(), "duration": duration, "quality": self.quality, "encoder": made.encoder,
             "flash": made.flash, "flash_over_s": made.flash_over,
         });
         if let Value::Object(new) = new {
-            all.extend(new);
+            note.extend(new);
+        }
+        if !flashes.is_empty() {
+            note.insert("flashes".into(), json!(runs(flashes)));
         }
         // The song's times are not the video's then.
         if lead > 0. {
-            all.insert("music_starts".into(), json!(lead));
+            note.insert("music_starts".into(), json!(lead));
         }
-        all.extend(look.asked());
-        Value::Object(all)
+        note.extend(look.asked());
+        let beside = self.out.with_extension("look.json");
+        // The video is made, so a look that cannot be written beside it is only a warning.
+        if let Err(e) = config::write_atomic(&beside, Value::Object(note).to_string().as_bytes()) {
+            eprintln!("warning: {} was not written ({e}); looks.json still keeps the look", name(&beside));
+        }
     }
+
+    /// All that the video's frames depend on. An unfinished one is gone on with only if it is made of the same: two halves
+    /// of two versions are no video.
+    fn made_of(&self, reel: &Reel, coder: &Coder) -> Value {
+        let (title, mut cfg) = (&self.song.title, self.cfg.clone());
+        if let Some(cfg) = cfg.as_object_mut() {
+            cfg.retain(|key, _| !["songs_dir", "output_dir", "added_songs"].contains(&key.as_str()));
+            // What was chosen for other songs may change meanwhile.
+            for table in ["drops", "colors", "lyrics_styles"] {
+                if let Some(songs) = cfg.get_mut(table).and_then(Value::as_object_mut) {
+                    songs.retain(|song, _| song == title);
+                }
+            }
+            if let Some(songs) = cfg.get_mut("lyrics_off").and_then(Value::as_array_mut) {
+                songs.retain(|song| song == title);
+            }
+        }
+        let mut files = vec![self.song.path.clone(), lyrics::path_for(self.root, title), self.root.join("palettes.json")];
+        files.extend(std::env::current_exe());
+        files.extend(logo::wanted(self.root, self.cfg));
+        let mut folders = vec![self.root.join("shaders")];
+        while let Some(folder) = folders.pop() {
+            for path in fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()) {
+                if path.is_dir() { folders.push(path) } else { files.push(path) }
+            }
+        }
+        files.sort();
+        let stamp = |file: &PathBuf| {
+            let about = fs::metadata(file).ok()?;
+            Some((file.to_string_lossy().into_owned(), about.len(), about.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_nanos() as u64))
+        };
+        let all = json!({
+            "cfg": cfg, "quality": self.quality, "encoder": coder.words(), "preset": coder.preset, "look": self.look, "frames": reel.frames,
+            "drops": format!("{:?}", self.song.events), "files": files.iter().filter_map(stamp).collect::<Vec<_>>(),
+            "cover": hex(&Sha1::digest(self.song.art.as_raw())),
+        });
+        json!({ "title": title, "asked": self.asked, "look": self.look, "frames": reel.frames, "key": hex(&Sha1::digest(all.to_string())) })
+    }
+}
+
+/// A video with new frames in it, the light of the frames that were drawn, and what is to be said about the seams.
+type Replaced = (PathBuf, Vec<[f32; CELLS]>, Option<String>);
+
+/// Seconds drawn before those that are made again. Whether the light rises or falls there is part of a flash.
+const RUN_UP: usize = 2;
+/// How far the light of a frame next to new ones may be from what it would be now, in cd/m2: on average, and in any cell.
+/// Encoding alone moves it by 0.1 on average and 0.5 in a cell; a camera and flashes set lower, by 0.2 and 3.5.
+const SEAM: (f32, f32) = (0.3, 2.);
+
+fn name(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A time in the song, for a message.
+fn clock(t: f64) -> String {
+    let tenths = (t.max(0.) * 10.).round() as u64;
+    format!("{}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10)
+}
+
+fn made(started: Instant, flashes: &[f64], fps: u32, coder: &Coder, note: Option<String>) -> Made {
+    let (flash, flash_over) = worst(flashes, fps);
+    Made { seconds: started.elapsed().as_secs_f64(), flash, flash_over, encoder: coder.words(), note }
+}
+
+/// The most flashes in a second, and for how many seconds there are too many.
+fn worst(flashes: &[f64], fps: u32) -> (f64, f64) {
+    (flashes.iter().copied().fold(0., f64::max), flashes.iter().filter(|&&f| f > flash::LIMIT).count() as f64 / f64::from(fps))
+}
+
+/// Each frame's number of flashes, short: the frames where it changes, and to what.
+fn runs(flashes: &[f64]) -> Vec<(usize, f64)> {
+    let mut runs: Vec<(usize, f64)> = vec![];
+    for (i, &f) in flashes.iter().enumerate() {
+        if runs.last().is_none_or(|(_, last)| *last != f) {
+            runs.push((i, f));
+        }
+    }
+    runs
+}
+
+/// The other way round, for a video of so many frames.
+fn unrolled(runs: &Value, frames: usize) -> Option<Vec<f64>> {
+    let runs: Vec<(usize, f64)> = serde_json::from_value(runs.clone()).ok()?;
+    if runs.first()?.0 != 0 || runs.last()?.0 >= frames || runs.windows(2).any(|w| w[0].0 >= w[1].0) {
+        return None;
+    }
+    let ends = runs.iter().skip(1).map(|(from, _)| *from).chain([frames]);
+    Some(runs.iter().zip(ends).flat_map(|(&(from, f), to)| std::iter::repeat_n(f, to - from)).collect())
+}
+
+/// The light of frame `i` of a video, or of the one beside it: seeking may land there.
+fn decoded(video: &Path, i: usize, fps: u32, (w, h): (u32, u32)) -> Result<[f32; CELLS], String> {
+    let mut cmd = encode::quiet_command("ffmpeg");
+    cmd.args(["-v", "error", "-ss", &format!("{:.4}", i as f64 / f64::from(fps)), "-i"]).arg(video).args([
+        "-frames:v",
+        "1",
+        "-vf",
+        "scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int,format=rgb24",
+        "-f",
+        "rawvideo",
+        "-",
+    ]);
+    let out = encode::run_with_timeout(cmd, Duration::from_secs(120)).map_err(|e| format!("its frame {i} could not be read ({e})"))?;
+    let bytes = w as usize * h as usize * 3;
+    if !out.status.success() || out.stdout.len() < bytes {
+        return Err(format!("its frame {i} could not be decoded"));
+    }
+    Ok(flash::luminance(&out.stdout[..bytes], w as usize, h as usize))
+}
+
+/// How far a frame's light is from the closest of `near`: on average, and in the cell where it is farthest.
+fn gap(cells: &[f32; CELLS], near: &[[f32; CELLS]]) -> (f32, f32) {
+    let away = |other: &[f32; CELLS]| {
+        let each = cells.iter().zip(other).map(|(a, b)| (a - b).abs());
+        (each.clone().sum::<f32>() / CELLS as f32, each.fold(0., f32::max))
+    };
+    near.iter().map(away).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((f32::INFINITY, f32::INFINITY))
 }
 
 /// Whether a video shows what was drawn: 12 frames spread over it, away from the fades, against the light measured from
 /// the frames that were sent. Encoding moves a cell by a cd/m2 or two, a green or garbled picture by tens.
-fn shows(video: &Path, light: &[[f32; CELLS]], fps: u32, (w, h): (u32, u32)) -> Result<(), String> {
+fn shows(video: &Path, light: &[[f32; CELLS]], fps: u32, size: (u32, u32)) -> Result<(), String> {
     let mut worst = 0_f32;
     for k in 0..12 {
         let i = (light.len() as f64 * (0.1 + 0.8 * f64::from(k) / 11.)) as usize;
-        let mut cmd = encode::quiet_command("ffmpeg");
-        cmd.args(["-v", "error", "-ss", &format!("{:.4}", i as f64 / f64::from(fps)), "-i"]).arg(video).args([
-            "-frames:v",
-            "1",
-            "-vf",
-            "scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int,format=rgb24",
-            "-f",
-            "rawvideo",
-            "-",
-        ]);
-        let out = encode::run_with_timeout(cmd, Duration::from_secs(120)).map_err(|e| format!("its frame {i} could not be read ({e})"))?;
-        let bytes = w as usize * h as usize * 3;
-        if !out.status.success() || out.stdout.len() < bytes {
-            return Err(format!("its frame {i} could not be decoded"));
-        }
-        let cells = flash::luminance(&out.stdout[..bytes], w as usize, h as usize);
-        // Seeking may land on a neighbor.
         let near = &light[i.saturating_sub(1)..(i + 2).min(light.len())];
-        let gap = |other: &[f32; CELLS]| cells.iter().zip(other).map(|(a, b)| (a - b).abs()).sum::<f32>() / CELLS as f32;
-        worst = worst.max(near.iter().map(gap).fold(f32::INFINITY, f32::min));
+        worst = worst.max(gap(&decoded(video, i, fps, size)?, near).0);
     }
     eprintln!("video check: the decoded frames are within {worst:.1} cd/m2 of the rendered ones");
     if worst < 12. { Ok(()) } else { Err(format!("its picture differs from the rendered one by {worst:.0} cd/m2")) }
@@ -366,7 +723,7 @@ mod tests {
         let track = Track::decode(&sound, true).unwrap();
         let song = Song::new(&sound, track, vec![], RgbImage::from_fn(64, 64, |x, y| Rgb([x as u8 * 3, y as u8 * 3, 90])));
         let look = Look { main: "ocean".into(), palette: "cover".into(), seed: 0.5, ..Look::default() };
-        let film = Film { root, cfg: &cfg, quality: "test", song: &song, look: &look, out: &dir.join("Tone.mp4") };
+        let film = Film { root, cfg: &cfg, quality: "test", song: &song, look: &look, out: &dir.join("Tone.mp4"), asked: &Value::Null };
         static MISSING: GpuEncoder = GpuEncoder { maker: "Test", codec: "h264_missing", args: &[] };
         let made = film.make_with(Some(&MISSING), &mut |_, _| {}).unwrap();
         assert!(made.note.unwrap().ends_with("made again on the CPU.") && made.encoder.starts_with("CPU"));
@@ -394,7 +751,7 @@ mod tests {
         let song = Song::new(&sound, Track::decode(&sound, true).unwrap(), vec![], RgbImage::from_pixel(64, 64, Rgb([90, 40, 160])));
         // A look with no circle that the logo would stay in.
         let look = Look { main: "aurora".into(), palette: "cover".into(), seed: 0.5, ..Look::default() };
-        Film { root, cfg: &cfg, quality: "test", song: &song, look: &look, out: &out }.make_with(None, &mut |_, _| {}).unwrap();
+        Film { root, cfg: &cfg, quality: "test", song: &song, look: &look, out: &out, asked: &Value::Null }.make_with(None, &mut |_, _| {}).unwrap();
 
         let beside: Value = serde_json::from_str(&fs::read_to_string(dir.join("Tone.look.json")).unwrap()).unwrap();
         let (lead, video, stdout) = (beside["music_starts"].as_f64().unwrap(), out.to_str().unwrap(), Path::new("-"));
@@ -407,6 +764,111 @@ mod tests {
         let at = |t: f64| seen[(t * 30.).round() as usize];
         assert_eq!(seen.len(), ((lead + beside["duration"].as_f64().unwrap_or(9.)) * 30.).round() as usize);
         assert!(at(0.) < 24 && at(lead - 1.) > 150 && at(lead + 0.04) < 40 && at(lead + 4.) > 60, "{seen:?}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn flashes_are_kept_short_and_read_back() {
+        let flashes = [0., 0., 0.5, 0.5, 1.5, 0.];
+        assert_eq!(runs(&flashes), [(0, 0.), (2, 0.5), (4, 1.5), (5, 0.)]);
+        assert_eq!(unrolled(&json!(runs(&flashes)), 6).unwrap(), flashes);
+        assert_eq!([json!([]), json!([[1, 0.]]), json!([[0, 0.], [6, 1.]]), json!("no")].map(|runs| unrolled(&runs, 6)), [const { None }; 4]);
+        assert_eq!([0., 59.96, 70.04, -1.].map(clock), ["0:00.0", "1:00.0", "1:10.0", "0:00.0"]);
+    }
+
+    /// A render that was stopped goes on where it was, and some seconds of a video can be made again. Both give the video
+    /// that a render without a break gives.
+    #[test]
+    #[ignore = "needs ffmpeg and OpenGL 3.3"]
+    fn a_stopped_video_goes_on_and_a_part_is_made_again() {
+        let dir = std::env::temp_dir().join(format!("waveform-mend-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (sound, sign, whole) = (dir.join("Tone.wav"), dir.join("sign.png"), dir.join("Whole.mp4"));
+        ffmpeg(&["-f", "lavfi", "-i", "aevalsrc=0.5*sin(400*t)*exp(-12*mod(t\\,0.5)):s=48000:d=9"], &sound);
+        let bars = |x: u32, y: u32| if x % 50 < 40 && (10..50).contains(&y) { Rgba([240, 245, 255, 255]) } else { Rgba([0; 4]) };
+        RgbaImage::from_fn(240, 60, bars).save(&sign).unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut cfg = config::load(None, root, false).unwrap();
+        cfg["quality"]["test"] = json!({ "width": 320, "height": 180, "fps": 30, "samples": 1 });
+        cfg["logo"]["picture"] = json!(sign);
+        let song = Song::new(&sound, Track::decode(&sound, true).unwrap(), vec![], RgbImage::from_fn(64, 64, |x, y| Rgb([x as u8 * 3, y as u8 * 3, 90])));
+        let look = Look { main: "aurora".into(), palette: "cover".into(), seed: 0.5, ..Look::default() };
+        type Of<'a> = (&'a Path, &'a Song, &'a Look);
+        fn film<'a>(cfg: &'a Value, (root, song, look): Of<'a>, out: &'a Path) -> Film<'a> {
+            Film { root, cfg, quality: "test", song, look, out, asked: &Value::Null }
+        }
+        let of: Of = (root, &song, &look);
+        let note = |video: &Path| serde_json::from_str::<Value>(&fs::read_to_string(video.with_extension("look.json")).unwrap()).unwrap();
+        let light = |video: &Path| -> Vec<[f32; CELLS]> {
+            let raw = ffmpeg(&["-i", video.to_str().unwrap(), "-f", "rawvideo", "-pix_fmt", "rgb24"], Path::new("-"));
+            raw.chunks_exact(320 * 180 * 3).map(|f| flash::luminance(f, 320, 180)).collect()
+        };
+        let heard = |video: &Path| ffmpeg(&["-i", video.to_str().unwrap(), "-map", "0:a", "-c", "copy", "-f", "framemd5"], Path::new("-"));
+        let farthest = |a: &[[f32; CELLS]], b: &[[f32; CELLS]]| a.iter().zip(b).map(|(a, b)| gap(a, &[*b]).0).fold(0., f32::max);
+
+        film(&cfg, of, &whole).make(&mut |_, _| {}).unwrap();
+        let (shown, frames) = (light(&whole), light(&whole).len());
+
+        // Stopped at frame 260, as the app does it: at once.
+        let out = dir.join("Tone.mp4");
+        let stop = |cfg: &Value| {
+            let stopped = std::panic::AssertUnwindSafe(|| film(cfg, of, &out).make(&mut |i, _| assert!(i < 260, "stopped here")));
+            assert!(std::panic::catch_unwind(stopped).is_err());
+            assert!(!out.exists() && Unfinished::place(&out).is_dir());
+        };
+        let first_made = |cfg: &Value| {
+            let mut first = 0;
+            film(cfg, of, &out).make(&mut |i, _| first = if first == 0 { i } else { first }).unwrap();
+            first
+        };
+        stop(&cfg);
+        let first = first_made(&cfg);
+        assert!((61..=260).contains(&first), "it went on from {first}");
+        assert!(!Unfinished::place(&out).exists());
+        assert_eq!(light(&out).len(), frames);
+        assert!(farthest(&light(&out), &shown) < 1., "{}", farthest(&light(&out), &shown));
+        assert_eq!((heard(&out), &note(&out)["flashes"]), (heard(&whole), &note(&whole)["flashes"]));
+
+        // Something else would be drawn now: it begins again.
+        fs::remove_file(&out).unwrap();
+        stop(&cfg);
+        let mut bluer = cfg.clone();
+        bluer["colors"]["Tone"] = json!({ "stops": ["#000010", "#002060", "#0050ff", "#60a0ff", "#ffffff"] });
+        assert_eq!(first_made(&bluer), 1);
+
+        // A part again, with nothing changed: the same picture, the same sound, and the rest is a copy.
+        let mended = dir.join("Mended.mp4");
+        let mut told = vec![];
+        let made = film(&cfg, of, &mended).mend(&whole, [3.2, 4.1], &mut |i, n| told.push((i, n))).unwrap();
+        assert_eq!(made.note, None);
+        let [from, to] = serde_json::from_value::<[[f64; 2]; 1]>(note(&mended)["redone"].clone()).unwrap()[0];
+        assert!((2.7..=3.2).contains(&from) && (4.1..=4.6).contains(&to), "{from} to {to}");
+        assert_eq!(told.last().unwrap(), &(told.len(), told.len()));
+        assert_eq!(told.len(), ((to - from) * 30.).round() as usize + 90);
+        let now = light(&mended);
+        let lead = note(&whole)["music_starts"].as_f64().unwrap();
+        let at = ((from + lead) * 30.).round() as usize..((to + lead) * 30.).round() as usize;
+        assert_eq!(now.len(), frames);
+        assert_eq!((&now[..at.start], &now[at.end..]), (&shown[..at.start], &shown[at.end..]));
+        assert!(farthest(&now, &shown) < 1.);
+        assert_eq!((heard(&mended), &note(&mended)["flashes"]), (heard(&whole), &note(&whole)["flashes"]));
+
+        // To the very end, with other colors: the video says where they begin, and there is no other seam.
+        let made = film(&bluer, of, &out).mend(&mended, [7., 99.], &mut |_, _| {}).unwrap();
+        assert!(made.note.as_ref().is_some_and(|n| n.contains("jumps at 0:0") && !n.contains(" and at ")), "{:?}", made.note);
+        assert_eq!((light(&out).len(), note(&out)["redone"].as_array().unwrap().len()), (frames, 2));
+
+        // What cannot fit is refused before anything is drawn, and leaves nothing behind.
+        let refused = |cfg: &Value, span| film(cfg, of, &dir.join("No.mp4")).mend(&whole, span, &mut |_, _| panic!("drawn")).err().unwrap();
+        assert!(refused(&cfg, [5., 4.]).contains("ends before it begins"));
+        let mut wider = cfg.clone();
+        wider["quality"]["test"]["width"] = json!(336);
+        assert!(refused(&wider, [3., 4.]).contains("another size"));
+        let mut faster = cfg.clone();
+        faster["quality"]["test"]["fps"] = json!(60);
+        assert!(refused(&faster, [3., 4.]).contains("frames"));
+        assert!(!dir.join("No.mp4").exists() && !dir.join("No.part").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

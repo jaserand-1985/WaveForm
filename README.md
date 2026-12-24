@@ -185,11 +185,15 @@ Pick a song, set its look and quality, and press **Add to the queue**: the song 
 of Settings as they are then), and leaves the selection so the next click picks only the next song. Change what the
 next song needs, add it, and so on. **Render** makes them one after another; songs you add while it runs are made
 after it. The Songs list shows which songs are queued and with what, **×** takes one out, and **Stop** puts the song
-in progress back at the front. The queue is still there after WaveForm closes.
+in progress back at the front, to go on from there the next time. The queue is still there after WaveForm closes.
 
 A song can wait in the queue more than once, a video in another style each time. Select a song that is queued,
 choose another look and press **Add another**: it is made again after the first, beside it, the look in its name
 (`Song (Opal).mp4`). **Update in queue** gives the song waiting in the queue the choices made now instead.
+
+To change a few seconds of a video, select its song, choose **Make a part again** beside *Already made*, and set from when
+to when. Only that part is drawn again, with the look the video has and the drops, lyrics and settings of now; the rest is
+copied as it is. Ten seconds take a minute or two. The result is a new video beside the first.
 
 A draft takes about a minute a song; at High, a 3-minute song takes about 6 minutes on a recent graphics card, and at
 4K about twice that. The

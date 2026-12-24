@@ -356,6 +356,21 @@ pub fn made(root: &Path, out_dir: &Path, songs: &[PathBuf]) -> HashMap<PathBuf, 
     out
 }
 
+/// The newest video of a song in `out_dir`, by its own name or with a look's.
+pub fn newest(root: &Path, out_dir: &Path, song: &Path) -> Option<PathBuf> {
+    let stem = stem_str(song).to_lowercase();
+    let suffix_num = Regex::new(r" \d+$").expect("valid regex");
+    let names = look_names(root);
+    let of_song = |video: &Path| {
+        let name = stem_str(video).to_lowercase();
+        let look = name.strip_prefix(&format!("{stem} (")).and_then(|rest| rest.strip_suffix(')'));
+        name == stem || look.is_some_and(|look| names.contains(look) || names.contains(suffix_num.replace(look, "").as_ref()))
+    };
+    let videos = fs::read_dir(out_dir).ok()?.flatten().map(|entry| entry.path());
+    let videos = videos.filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")) && of_song(p));
+    videos.max_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH))
+}
+
 /// Join `output_dir` relative to `root` (matching Python `config.ROOT / cfg["output_dir"]`).
 pub fn resolve_output_dir(root: &Path, output_dir: &str) -> PathBuf {
     let p = Path::new(output_dir);

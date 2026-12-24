@@ -35,6 +35,27 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Still Python: `tests\api_test.py` (it asks `WaveForm.exe` what the app asks), scripts in `tools\`, CI's `reference` job.
   `tools\drop_score.py` scores the Python drop finder only: before the Rust finder is changed it needs a Rust counterpart.
 
+## A part again, and a stopped render that goes on (2026-12-23; not released)
+
+- The owner of this copy, asked whether WaveForm should render only the seconds that changed: yes.
+- A video is made in a folder beside it, `Song.part`: the picture (`0.mp4`, in fragments of one block, so it can be read up to where it
+  was cut off), the sound, the light of each frame (what the flash is counted from) and `made of.json`, which names all that the picture
+  depends on. A render that finds the folder goes on after the last whole block if that is the same, and begins again if it is not.
+  At the end ffmpeg joins the pieces without encoding them again (`engine/src/pieces.rs`).
+- `"redo": "part"` (`Film::mend`) draws from the block before the first second to the block after the last one, and two seconds before and one
+  after for the flash count and the check of the seams, then joins old, new and old. The other frames are the old video's own, bit for bit,
+  and so is the sound. `flashes` in the `.look.json` holds the flash count along the video, so that a part changes only its own.
+- `-copyts` belongs to the join: without it the picture moves by 21 ms against the sound.
+- The seams: the light of the last old frame is compared with the same frame drawn now, in the flash count's grid. With nothing
+  changed it is within 0.1 cd/m2 on average and 0.5 in any cell; with a calmer camera and flashes 3.5. From `SEAM` on (0.3 and 2) the
+  app says where the picture jumps.
+- Every look draws a frame from its time alone, so a part is what a whole render gives. One with `feedback` in its meta does not: it is made in
+  one go, and a part of it is refused. No look that is offered has it.
+- Ten seconds at 1440p with 4 samples took 96 s on an RTX 2060 SUPER, the whole song 27 minutes. Outside them every frame was the old
+  one, at its own time, and the sound was the same to the last packet.
+- A draft stopped at frame 5009 of 8279 went on from 4996. Beside one made in one go: 131 frames after that point encoded a little
+  differently (46.6 dB and up), all others and the sound the same bit for bit.
+
 ## Shieldwall, a new look under Pick (2026-12-23; not released)
 
 - The owner of this copy brought a rock song about the sons of Helaman (Alma 53, 56 to 58) and a written brief for its pictures, scene by
@@ -1247,8 +1268,7 @@ draft of Deep Territory to look at. (Other models' answers to the same brief: `e
   again after the first song list of a run (not in a screenshot run).
 - Videos made again (2026-12-11, the owner: "instead of overwriting it needs to append the new look to the name if an
   existing already exists"): `__main__._video_name` gives `Song (<look title>).mp4`, then `(<title> 2)`, when
-  `Song.mp4` is there; the engine says the name in its `look` event (`out`), and the app removes the right
-  `.part.mp4` on a Stop (`model::Current::part`). `done`, the song list's `video` and its look are still those of
+  `Song.mp4` is there; the engine says the name in its `look` event (`out`). `done`, the song list's `video` and its look are still those of
   `Song.mp4`. Tested in `tests/api_test.py` (three renders of one song).
 - Screenshots need songs: the dev folder's songs folder is empty (they moved to `D:\Music\Music\Static Trapeze`); a
   scratch engine folder with its own `user.json` pointing there works (copy `stviz`, `config.toml`, `palettes.json`,
@@ -1369,7 +1389,8 @@ A visual keeps its number in `all_visuals.py` (01 default ... 15 skyline, 16 def
 ridgeline), so a new file replaces the old one in the shared folder. Copy as `<song> - NN name.mp4`.
 
 While a render runs: edit no existing shader and add no scene whose name does not start with `_` (the renderer
-reads the shaders and every scene's meta again for each song). A render that is stopped leaves a `.part.mp4`.
+reads the shaders and every scene's meta again for each song). A render that is stopped leaves a folder, `Song.part`, that the next
+render of the song goes on from.
 
 ## How it fits together
 
