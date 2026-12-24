@@ -199,6 +199,13 @@ A draft takes about a minute a song; at High, a 3-minute song takes about 6 minu
 4K about twice that. The
 Render column estimates the time and the disk space before you start.
 
+## A video from another program
+
+The look **Footage** (Look, **Pick**) shows a video you made elsewhere, in Unreal Engine or Blender for instance, in place of a
+picture WaveForm draws. Pick it, press **Choose…** under the gallery and take the file. It has to start where the song starts and
+last as long; its own sound is not used. The video comes out with the song's sound, your logo at its beginning and end if you have
+one, and the check for flashes. [docs/FOOTAGE.md](docs/FOOTAGE.md) says how such a video is made to move with the music.
+
 ## Drops
 
 <p align="center">

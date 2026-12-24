@@ -111,6 +111,11 @@ impl Analysis {
         drops::placed(&self.music, pins.as_array().ok_or("expected a drop list")?, &kept)
     }
 
+    /// Each drum hit: when, how strong, and how much of a kick drum it is, both 0 to 1.
+    pub fn drums(&self) -> impl Iterator<Item = (f64, f32, f32)> {
+        self.hits.iter().map(|h| (f64::from(h[0]) / FINE as f64, h[1], h[3]))
+    }
+
     /// The beats a metronome swings to in this song (`BeatMap::swings`).
     pub fn swings(&self, lead: f64, seconds: f64) -> Vec<f64> {
         self.picture_beats().swings(lead, seconds)

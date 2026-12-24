@@ -35,6 +35,16 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Still Python: `tests\api_test.py` (it asks `WaveForm.exe` what the app asks), scripts in `tools\`, CI's `reference` job.
   `tools\drop_score.py` scores the Python drop finder only: before the Rust finder is changed it needs a Rust counterpart.
 
+## Footage: the look that shows a video from another program (2026-12-24; not released)
+
+- The owner of this copy, on videos that Unreal Engine draws: "Yes, plan it", then "Build it".
+- `docs/FOOTAGE.md` is the whole of it: the look, the `footage` and `score` commands, and what a program that makes footage has to keep to.
+- `engine/src/footage.rs` reads the file with one ffmpeg that runs ahead by three frames, and starts it again after a jump. Every frame
+  comes through as in the file: at most 8 of 255 off at hard edges (the sampling of a half-float target), none off on average.
+- The song's own post effects are off in this look: glow, vignette, grain, the flash of a drop and the darkening before one belong to the
+  program that drew the picture. The glass logo's opening and ending lie over it as in every look.
+- A video of it is made again when the file has changed (`made of.json` names it with its size and time), and `Make a part again` works.
+
 ## A part again, and a stopped render that goes on (2026-12-23; not released)
 
 - The owner of this copy, asked whether WaveForm should render only the seconds that changed: yes.

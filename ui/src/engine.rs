@@ -78,6 +78,11 @@ pub enum Msg {
         song: String,
         result: Result<Value, String>,
     },
+    /// What a song's footage is, asked for or just set (`footage`).
+    Footage {
+        song: String,
+        result: Result<Box<crate::model::Footage>, String>,
+    },
     /// The graphics card encoder a render here would use (`encoders`): its maker, or None when no card's works.
     Encoders(Result<Option<String>, String>),
     /// The covers command has ended (every song answered, or it stopped part way).
@@ -382,7 +387,7 @@ impl Engine {
         // in turn too, so that the saves arrive in order and flush_saves waits for them. Timing by listening takes
         // minutes, so that runs on its own.
         let writes_user = matches!(api_command, "settings" | "drops")
-            || (api_command == "colors" && request.as_ref().is_some_and(|r| r.get("set").is_some()))
+            || (matches!(api_command, "colors" | "footage") && request.as_ref().is_some_and(|r| r.get("set").is_some()))
             || (api_command == "lyrics"
                 && request.as_ref().is_some_and(|r| {
                     ["on", "style", "skip_parens", "timing", "forget_timing"].iter().any(|k| r.get(*k).is_some())
@@ -396,7 +401,7 @@ impl Engine {
         };
         if writes_user {
             let _ = self.writer.send(Box::new(task));
-        } else if matches!(api_command, "timeline" | "lyrics" | "colors") {
+        } else if matches!(api_command, "timeline" | "lyrics" | "colors" | "footage") {
             // It reads user.json, so it waits for the saves asked for before it; but a first analysis takes 10 to
             // 20 s, so it runs beside the writer, not in it, and never holds up a save. So do the lyrics asked for
             // (a read right after a timing was saved by hand must see it) and given or timed by listening (minutes),
@@ -537,6 +542,20 @@ impl Engine {
     pub fn save_colors(&self, song: &str, own: Option<Value>) {
         let title = song.to_string();
         self.ask("colors", json!({"song": song, "set": own}), move |result| Msg::ColorsSaved { song: title, result });
+    }
+
+    /// What the video is that a song has for its picture in the look "Footage" (`footage`); with `set` it gets this one,
+    /// or none any more.
+    pub fn footage(&self, song: &str, set: Option<Option<&std::path::Path>>) {
+        let mut request = json!({"song": song});
+        if let Some(file) = set {
+            request["set"] = json!(file);
+        }
+        let title = song.to_string();
+        self.ask("footage", request, move |result| Msg::Footage {
+            song: title,
+            result: result.and_then(|v| serde_json::from_value(v).map(Box::new).map_err(|e| format!("The engine's answer was not understood: {e}"))),
+        });
     }
 
     /// Which graphics card encoder works on this PC, for Settings' Encoding choice (`encoders`: a test encode each).

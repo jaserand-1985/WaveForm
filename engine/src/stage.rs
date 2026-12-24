@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::config;
 use crate::cover::{self, Closet, Dress, Middle};
+use crate::footage;
 use crate::logo::{self, Logo, Signs};
 use crate::looks::Look;
 use crate::lyric_track::{self, Style as Singing};
@@ -101,12 +102,20 @@ pub struct Act<'a> {
     pub cues: Vec<Cue>,
     /// What the owner's logo does in it.
     logo: Option<logo::Show>,
+    /// Why no video can be made of it: the footage it shows is missing or too short.
+    pub unfilmed: Option<String>,
+    filmed: bool,
 }
 
 impl Act<'_> {
     /// Where the owner's logo is in it.
     pub fn signs(&self) -> Signs {
         self.logo.as_ref().map(|l| l.signs).unwrap_or_default()
+    }
+
+    /// Whether one of its looks shows the song's own footage.
+    pub fn films(&self) -> bool {
+        self.filmed
     }
 
     /// Frames of the video before the song, in the dark, with the logo.
@@ -231,8 +240,15 @@ impl Stage {
                 self.draw.layout = lyrics::LAYOUT;
             }
         }
+        let filmed = cast.iter().any(|(id, _)| self.scenes[id].reads("u_footage"));
+        let footage = footage::of(cfg, &song.title).filter(|_| filmed);
+        self.draw.set_footage(footage.as_deref())?;
+        let unfilmed = match filmed && footage.is_none() {
+            true => Some("The look \"Footage\" shows a video of your own, and this song has none yet. Choose it under the look.".to_string()),
+            false => self.draw.footage_ends(duration),
+        };
         let logo = self.logo(cfg)?.map(|logo| logo::Show::new(cfg, logo, duration, song.track.analysis.swings(logo::AHEAD, duration)));
-        Ok(Act { show, colors, look: look.clone(), palette, climax, cast, cues, logo })
+        Ok(Act { show, colors, look: look.clone(), palette, climax, cast, cues, logo, unfilmed, filmed })
     }
 
     /// The owner's logo, on the graphics card. One that cannot be used is left out, and the log says why.

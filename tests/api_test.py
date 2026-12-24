@@ -324,6 +324,34 @@ if True:
         assert code == 2 and out[0]["event"] == "error", (bad, out)
     code, out, _ = call("colors", {"song": title, "set": {"hue": 0, "vivid": 1}})      # changes nothing: none kept
     assert code == 0 and out[0]["colors"] is None and "colors" not in json.loads(USER.read_text(encoding="utf-8")), out
+    # A song's footage: none at first, a file that is not a video refused and not kept, a video taken, told how long it is
+    # against the song, listed, kept by a settings save, shown by the look "Footage", let go.
+    code, out, err = call("footage", {"song": title})
+    assert code == 0 and out[0]["footage"] is None and out[0]["problem"] is None, (out, err[-800:])
+    with tempfile.TemporaryDirectory() as d:
+        code, out, _ = call("footage", {"song": title, "set": str(ROOT / "songs" / "no such film.mp4")})
+        assert code == 2 and out[0]["event"] == "error" and "footage" not in json.loads(USER.read_text(encoding="utf-8")), out
+        film, long = Path(d) / "film.mp4", next(s for s in call("info")[1][0]["songs"] if s["title"] == title)["seconds"]
+        for seconds, short in ((2.0, True), (long + 1.0, False)):
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=0xc02040:s=320x180:r=30:d={seconds}", "-pix_fmt", "yuv420p", str(film)], check=True)
+            code, out, err = call("footage", {"song": title, "set": str(film)})
+            print("footage:", code, out[0].get("about"), out[0].get("problem"))
+            assert code == 0 and Path(out[0]["footage"]) == film and out[0]["about"]["width"] == 320 and (out[0]["problem"] is not None) == short, (out, err[-800:])
+        call("settings", {"react": {"camera": 0.9}})
+        code, out, _ = call("info")
+        assert Path(next(s for s in out[0]["songs"] if s["title"] == title)["footage"]) == film, "a settings save dropped the song's footage"
+        pics = [{"look": "footage", "at": "drop", "out": str(Path(d) / "film.png")}]
+        code, out, err = call("still", {"song": str(ROOT / "songs" / "Api Song.wav"), "width": 320, "height": 180, "items": pics})
+        assert code == 0 and out[0]["path"], (out, err[-800:])
+        from PIL import Image
+        seen = np.asarray(Image.open(Path(d) / "film.png").convert("RGB"), np.float32).mean((0, 1))
+        assert np.abs(seen - (0xc0, 0x20, 0x40)).max() < 6, f"the picture is not the footage: {seen}"
+        # The song written down for the program that makes footage: a row for each frame.
+        code, out, err = call("score", {"song": title, "fps": 30, "out": str(Path(d) / "score.json")})
+        score = json.loads((Path(d) / "score.json").read_text(encoding="utf-8"))
+        assert code == 0 and score["fps"] == 30 and len(score["curves"]["bass"]) == score["frames"] == round(score["seconds"] * 30), (out, err[-800:])
+    code, out, _ = call("footage", {"song": title, "set": None})
+    assert code == 0 and out[0]["footage"] is None and "footage" not in json.loads(USER.read_text(encoding="utf-8")), out
     # The arithmetic the app's swatches repeat (ui/src/colors.rs tests the same example).
     from stviz import cover as C
     tuned = C.tune(["#05061a", "#1b2f8f", "#19c8ff", "#8a4dff", "#ff4de1"], {"hue": 40, "vivid": 1.5, "stops": [None, None, None, "#123456", None]})

@@ -451,6 +451,17 @@ song has no room for is left out. A scene that wants these declares them itself.
 - **A distance that looks at a thing only from near by has to say how far its surroundings are.** Else the ray steps into the thing and stops
   inside. The picture still looks right; only its shadow falls the wrong way, as the letter's did.
 
+## 1e. A song's footage
+
+`footage.glsl` shows a video from another program (`docs/FOOTAGE.md`). A scene that declares `uniform sampler2D u_footage;
+uniform float u_has_footage;` itself is handed the frame of the song's footage that belongs to its moment, as wide and high as the
+picture, first row at the top, sRGB as in the file; `u_has_footage` is 0 when the song has none. The song needs one that is long enough
+before such a look can make a video. Three things in it are of use elsewhere:
+
+- `#define WF_LEAST -4.0`: a scene's light may go below 0 (1 without it), down to this. The tone map takes pure colors there.
+- `"build": 0.0` in the header's `post`: the darkening before a drop, times this.
+- `undeveloped()`: the light that the tone map turns into a given color.
+
 ## 1d. Optional ribbons
 
 For shapes that lie over each other, such as feathers, petals or panes of glass, the engine draws ribbons: strips of 40 steps, over the

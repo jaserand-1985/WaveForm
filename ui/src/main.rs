@@ -229,6 +229,8 @@ pub struct App {
     /// A song's drop list, and the finder's drops it kept as found (`{"list", "kept"}`), as they were when its drops were
     /// switched off in the Look column: switched on, they come back.
     pub drops_kept: HashMap<String, Value>,
+    /// The song's footage as the Look column shows it.
+    footage: views::looks::FootageRow,
     /// A song's Drops or Lyrics switch just flipped in the Look column ((title, "drops" or "lyrics") -> on, when): shown
     /// so until the song list agrees, a few seconds at most (the save and the list's new read take a second or two).
     pub song_switch: HashMap<(String, &'static str), (bool, Instant)>,
@@ -406,6 +408,7 @@ impl App {
             lyrics: views::lyrics::Sheet::default(),
             colors: views::colors::Sheet::default(),
             drops_kept: HashMap::new(),
+            footage: Default::default(),
             song_switch: HashMap::new(),
             was_typing: false,
             unsaved_sent: false,
@@ -717,6 +720,7 @@ impl App {
             Msg::Drops { song, result } => self.drops_saved(song, result),
             Msg::Colors { song, result } => self.colors_arrived(song, result),
             Msg::ColorsSaved { song, result } => self.colors_saved(song, result),
+            Msg::Footage { song, result } => self.footage_told(song, result),
             Msg::Encoders(result) => {
                 self.gpu = match result {
                     Ok(Some(maker)) => GpuCheck::Found(maker),
@@ -1081,7 +1085,7 @@ impl App {
         let render_rect = egui::Rect::from_min_max(egui::pos2(split, sheet_rect.top()), sheet_rect.max);
         let look_rect = egui::Rect::from_min_max(sheet_rect.min, egui::pos2(split, sheet_rect.bottom()));
         self.column(ui, render_rect, egui::Margin { left: 8, right: 16, top: 8, bottom: 16 }, covered, |app, ui| app.render_panel(ui, window));
-        self.column(ui, look_rect, egui::Margin { left: 8, right: 8, top: 8, bottom: 16 }, covered, |app, ui| app.looks(ui));
+        self.column(ui, look_rect, egui::Margin { left: 8, right: 8, top: 8, bottom: 16 }, covered, |app, ui| app.looks(ui, window));
         self.settings_sheet(ui, sheet_rect, window);
         self.drops_sheet(ui, sheet_rect);
         self.lyrics_sheet(ui, sheet_rect, window);
@@ -1963,6 +1967,48 @@ mod screen {
 
     /// A story: a click on a part of the song shows it and lets the gallery pick its look, the changed story is kept under
     /// a name, and it goes into the queue with every part.
+    #[test]
+    fn a_song_says_what_its_footage_is() {
+        let mut app = app();
+        if let Some(info) = app.info.as_mut() {
+            info.visuals.push(model::Visual { id: "footage".into(), title: "Footage".into(), kind: "pick".into(), rings: vec!["none".into()], ..Default::default() });
+        }
+        app.mode = LookMode::Pick;
+        let mut s = Screen::sized(app, Vec2::new(1280.0, 1200.0));
+        s.settle();
+        assert!(!s.says("Its video:"), "only the look Footage has one");
+        s.click("Footage (new)");
+        s.settle();
+        assert!(s.says("Its video:"));
+        assert!(s.says("none picked yet"));
+        assert!(s.find("Remove").is_none());
+        let song = s.app.info.as_ref().unwrap().songs[0].clone();
+        let before = (s.app.still(&song, "footage", Moment::Drop), s.app.still(&song, "ocean", Moment::Drop));
+
+        // The engine took a file that is shorter than the song.
+        let told = model::Footage {
+            title: song.title.clone(),
+            footage: Some("D:\\films\\flight.mp4".into()),
+            about: Some(model::FootageAbout { width: 2560, height: 1440, fps: 60.0, seconds: 65.2 }),
+            problem: Some("The footage lasts 1:05 and the song 3:18.".into()),
+        };
+        s.app.info.as_mut().unwrap().songs[0].footage = told.footage.clone();
+        s.app.footage_told(song.title.clone(), Ok(Box::new(told)));
+        s.settle();
+        assert!(s.says("flight.mp4  \u{b7}  2560 \u{d7} 1440, 60 a second, 1:05") && s.find("Remove").is_some());
+        assert!(s.says("The footage lasts 1:05 and the song 3:18."));
+        let now = s.app.info.as_ref().unwrap().songs[0].clone();
+        assert_ne!(s.app.still(&now, "footage", Moment::Drop), before.0, "its picture is another one with this footage");
+        assert_eq!(s.app.still(&now, "ocean", Moment::Drop), before.1, "and no other look's is");
+        assert!(s.clashes.is_empty(), "{:?}", s.clashes);
+
+        // One that cannot be read says why, and an answer about another song says nothing.
+        s.app.footage_told("Another Song".into(), Err("no".into()));
+        s.app.footage_told(song.title.clone(), Err("This is not a video.".into()));
+        s.settle();
+        assert!(s.says("This is not a video."));
+    }
+
     #[test]
     fn a_story_is_changed_part_by_part_and_kept() {
         use sets::Part;

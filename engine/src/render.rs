@@ -1,7 +1,7 @@
 //! Draws one frame: the scenes, the ring layer, bloom and the final pass, to RGB bytes ready for ffmpeg (`Engine` in
 //! `stviz/gl.py`). The look itself lives in `shaders/`. This file moves data in and pixels out.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::f64::consts::TAU;
 use std::path::{Path, PathBuf};
 
@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::cover::Middle;
+use crate::footage::Footage;
 use crate::gpu::{Blend, Context, Format, Hide, Program, Running, Target, Texture};
 use crate::growth;
 use crate::logo::{self, Logo};
@@ -37,11 +38,26 @@ struct Post {
     punch: f64,
     punch_impact: f64,
     flash: f64,
+    /// How much darker and duller it gets before a drop.
+    build: f64,
 }
 
 impl Default for Post {
     fn default() -> Self {
-        Self { bloom: 0.9, threshold: 0.7, exposure: 1., vignette: 0.35, ca: 1., grain: 1., sat: 1., contrast: 1., punch: 1., punch_impact: 1., flash: 1. }
+        Self {
+            bloom: 0.9,
+            threshold: 0.7,
+            exposure: 1.,
+            vignette: 0.35,
+            ca: 1.,
+            grain: 1.,
+            sat: 1.,
+            contrast: 1.,
+            punch: 1.,
+            punch_impact: 1.,
+            flash: 1.,
+            build: 1.,
+        }
     }
 }
 
@@ -60,6 +76,7 @@ impl Post {
             punch: at(self.punch, to.punch),
             punch_impact: at(self.punch_impact, to.punch_impact),
             flash: at(self.flash, to.flash),
+            build: at(self.build, to.build),
         }
     }
 }
@@ -149,7 +166,7 @@ impl Scene {
         [Some(&self.program), ribbons.map(|r| &r.program), ribbons.and_then(|r| r.hiding.as_ref())].into_iter().flatten()
     }
 
-    fn reads(&self, uniform: &str) -> bool {
+    pub fn reads(&self, uniform: &str) -> bool {
         self.programs().any(|p| p.uniforms.contains_key(uniform))
     }
 }
@@ -255,6 +272,9 @@ pub struct Renderer {
     land: Texture,
     /// Whose land that is (`Record::id`).
     landed: Cell<u64>,
+    /// The song's own video, for the look that shows it (`footage.rs`), and its frame of this moment.
+    footage: RefCell<Option<Footage>>,
+    film: Texture,
     noise: Texture,
     black: Texture,
     /// Behind the scenes, and behind those that show another picture (`channel`).
@@ -332,6 +352,8 @@ impl Renderer {
             memory: context.texture(growth::COLS as u32, growth::ROWS as u32, Format::Grey, None)?,
             land: context.texture(record::COLS as u32, record::ROWS as u32, Format::Rgba, None)?,
             landed: Cell::new(0),
+            footage: RefCell::new(None),
+            film: context.texture(1, 1, Format::Rgba, Some(&[0; 4]))?,
             noise: context.cube(64, &Stream::noise().bytes(4 * 64 * 64 * 64))?,
             black: context.texture(1, 1, Format::Rgba, Some(&[0; 4]))?,
             art: [None; 2],
@@ -368,7 +390,7 @@ impl Renderer {
         let (program, ribbons, hiding) = self.context.scene(&self.root, &meta)?;
         for program in [Some(&program), ribbons.as_ref(), hiding.as_ref()].into_iter().flatten() {
             let running = self.context.start(program);
-            for (unit, name) in ["u_spec", "u_wave", "u_prev", "u_art", "u_noise", "u_ring", "u_memory", "u_land"].into_iter().enumerate() {
+            for (unit, name) in ["u_spec", "u_wave", "u_prev", "u_art", "u_noise", "u_ring", "u_memory", "u_land", "u_footage"].into_iter().enumerate() {
                 running.set(name, unit as i32);
             }
         }
@@ -397,6 +419,28 @@ impl Renderer {
             next: 0,
             meta,
         })
+    }
+
+    /// The song's own video for the look that shows it, or none.
+    pub fn set_footage(&mut self, path: Option<&Path>) -> Result<(), String> {
+        let have = self.footage.get_mut();
+        match path {
+            None => *have = None,
+            Some(path) if have.as_ref().is_some_and(|f| f.is(path, self.size)) => {}
+            Some(path) => {
+                *have = None;
+                let footage = Footage::open(path, self.size)?;
+                self.context.free(self.film);
+                self.film = self.context.texture(self.size.0, self.size.1, Format::Rgba, None)?;
+                *have = Some(footage);
+            }
+        }
+        Ok(())
+    }
+
+    /// Why the footage cannot be the picture of a song this long.
+    pub fn footage_ends(&self, song: f64) -> Option<String> {
+        self.footage.borrow().as_ref()?.about.too_short(song)
     }
 
     /// Forget a feedback scene's past, for when it comes back on screen.
@@ -657,6 +701,15 @@ impl Renderer {
                 gpu.mipmap(self.land);
             }
         }
+        let filmed = scene.reads("u_footage").then(|| self.footage.borrow().is_some());
+        if filmed.is_some() {
+            gpu.bind(8, self.film); // first, as above
+            if let Some(footage) = &mut *self.footage.borrow_mut()
+                && let Some(frame) = footage.at(now.time)?
+            {
+                gpu.write(self.film, self.size.0, self.size.1, Format::Rgba, &frame);
+            }
+        }
         let climax = scene.reads("u_rise").then(|| show.climax());
         let strokes = scene.reads("u_strokes").then(|| show.wingbeat().at(now.time));
         let page = ["u_quill", "u_weather", "u_banner"].iter().any(|name| scene.reads(name)).then(|| show.quill().at(now.index, show.frames.fps));
@@ -701,6 +754,9 @@ impl Renderer {
                 let at = record.at(now.index, fps);
                 run.set("u_spin", at.spin).set("u_shot", at.shot).set("u_lean", at.lean);
             }
+            if let Some(filmed) = filmed {
+                run.set("u_has_footage", f64::from(u8::from(filmed)));
+            }
             if let Some(climax) = climax {
                 run.set("u_rise", climax.at(now.index, fps)).set("u_again", climax.again(now.index, fps)).set("u_next", climax.next_ball(now.index, fps));
                 run.set("u_soar", climax.soar(now.index, fps)).set("u_woken", climax.woken(now.index, fps));
@@ -719,7 +775,8 @@ impl Renderer {
         gpu.blend(Blend::Add);
         gpu.sized_points(scene.particles > 0);
         // Sub-frames apart in space and time, averaged by adding them up. A feedback scene is smooth in time already.
-        let samples = if scene.feedback { 1 } else { self.samples };
+        // Footage is what it is.
+        let samples = if scene.feedback || filmed == Some(true) { 1 } else { self.samples };
         for s in 0..samples {
             let off = ((s as f64 + 0.5) / samples as f64 - 0.5) * SHUTTER;
             let jitter = if samples > 1 { [halton(s + 1, 2) - 0.5, halton(s + 1, 3) - 0.5] } else { [0.; 2] };
@@ -846,7 +903,7 @@ impl Renderer {
             gpu.bind(unit as u32, texture);
         }
         let [kick, zoom, impact, build, big] = [now.kick, now.zoom, now.impact, now.build, now.big].map(f64::from);
-        let song = f64::from(now.song);
+        let (song, build) = (f64::from(now.song), build * post.build);
         let React { camera, flash, .. } = self.react;
         let kick = kick_light * kick;
         let hit = flash * impact;

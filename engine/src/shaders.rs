@@ -116,7 +116,10 @@ void main(){
     vec2 fc = gl_FragCoord.xy + u_jitter;
     vec4 c = scene((fc - 0.5 * u_res) / (0.5 * u_res.y), fc / u_res);
     if (any(isnan(c)) || any(isinf(c))) c = vec4(0.0);   // one NaN pixel is a black square after bloom
-    o_color = clamp(c, 0.0, 64.0) * u_weight;            // cap fireflies
+#ifndef WF_LEAST
+#define WF_LEAST 0.0
+#endif
+    o_color = clamp(c, WF_LEAST, 64.0) * u_weight;       // cap fireflies
 }";
 
 /// The two stages of one program.

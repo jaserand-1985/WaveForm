@@ -19,8 +19,26 @@ use crate::views::{
 };
 use crate::{App, LookMode, Moment};
 
+/// The look that shows the song's footage (`shaders/scenes/footage.glsl`).
+const FOOTAGE: &str = "footage";
+
+/// What the Look column knows of the footage of the song shown.
+#[derive(Default)]
+pub struct FootageRow {
+    /// The song and the file the engine was asked about, or told to take.
+    asked: Option<(String, Option<String>)>,
+    about: Option<String>,
+    problem: Option<String>,
+    saving: bool,
+}
+
+/// Whether a look, a set or a story shows the song's footage somewhere.
+fn shows_footage(set: &Set) -> bool {
+    set.look == FOOTAGE || set.drop.as_deref() == Some(FOOTAGE) || set.parts.values().any(|look| look == FOOTAGE)
+}
+
 impl App {
-    pub fn looks(&mut self, ui: &mut egui::Ui) {
+    pub fn looks(&mut self, ui: &mut egui::Ui, window: Option<&eframe::Frame>) {
         let Some(info) = self.info.clone() else { return };
         theme::column_label(ui, "LOOK");
         let options = [
@@ -160,6 +178,9 @@ impl App {
                     self.settings_open = true;
                 }
             });
+        }
+        if let Some(song) = song.as_ref().filter(|_| chosen.as_ref().is_some_and(shows_footage)) {
+            self.footage_row(ui, song, window);
         }
         self.song_switches(ui);
         ui.add_space(4.0);
@@ -636,6 +657,68 @@ impl App {
         });
     }
 
+    /// Which video a song shows in the look "Footage", and the way to pick one.
+    fn footage_row(&mut self, ui: &mut egui::Ui, song: &Song, window: Option<&eframe::Frame>) {
+        let key = (song.title.clone(), song.footage.clone());
+        if self.footage.asked.as_ref() != Some(&key) {
+            // What it is, once for each song and file.
+            self.footage = FootageRow { asked: Some(key), ..Default::default() };
+            if let Some(engine) = self.engine.as_ref().filter(|_| song.footage.is_some()) {
+                engine.footage(&song.title, None);
+            }
+        }
+        let mut set: Option<Option<PathBuf>> = None;
+        ui.horizontal(|ui| {
+            views::quiet(ui, "Its video:");
+            let name = song.footage.as_deref().map_or("none picked yet".to_string(), |f| std::path::Path::new(f).file_name().map_or(f.to_string(), |n| n.to_string_lossy().to_string()));
+            let buttons = if song.footage.is_some() { 164.0 } else { 90.0 };
+            ui.allocate_ui_with_layout(egui::Vec2::new((ui.available_width() - buttons).max(60.0), 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let about = self.footage.about.as_ref().map_or(String::new(), |a| format!("  ·  {a}"));
+                let color = if song.footage.is_some() { theme::TEXT } else { QUIET };
+                ui.add(egui::Label::new(egui::RichText::new(format!("{name}{about}")).font(theme::small()).color(color)).truncate())
+                    .on_hover_text(song.footage.as_deref().unwrap_or("A video made in another program, such as Unreal Engine or Blender, that starts where the song starts"));
+            });
+            let choose = ui.add_enabled(!self.footage.saving, egui::Button::new(if self.footage.saving { "Reading…" } else { "Choose…" }));
+            if choose.on_hover_text("The video this song shows, full frame. It has to start with the song and last as long. Its own sound is not used").clicked()
+                && let Some(file) = views::dialog(window).set_title("The video this song shows").add_filter("Videos", &["mp4", "mov", "mkv", "webm", "avi", "m4v"]).pick_file()
+            {
+                set = Some(Some(file));
+            }
+            if song.footage.is_some() && views::button(ui, "Remove").on_hover_text("This song shows no video any more. The file itself stays where it is").clicked() {
+                set = Some(None);
+            }
+        });
+        if let Some(why) = &self.footage.problem {
+            ui.label(egui::RichText::new(why).font(theme::small()).color(theme::CAUTION));
+        }
+        if let (Some(file), Some(engine)) = (set, &self.engine) {
+            engine.footage(&song.title, Some(file.as_deref()));
+            (self.footage.saving, self.footage.problem) = (true, None);
+        }
+    }
+
+    /// The engine told what a song's footage is, or could not take the file picked.
+    pub fn footage_told(&mut self, song: String, result: Result<Box<crate::model::Footage>, String>) {
+        let changed = match &result {
+            Ok(told) => self.info.as_ref().and_then(|i| i.songs.iter().find(|s| s.title == song)).is_some_and(|s| s.footage != told.footage),
+            Err(_) => false,
+        };
+        if changed {
+            self.refresh(); // it is part of the key of the song's pictures
+        }
+        if self.footage.asked.as_ref().is_none_or(|(title, _)| *title != song) {
+            return;
+        }
+        self.footage.saving = false;
+        match result {
+            Ok(told) => {
+                self.footage.asked = Some((song, told.footage.clone()));
+                (self.footage.about, self.footage.problem) = (told.about.map(|a| a.words()), told.problem);
+            }
+            Err(message) => self.footage.problem = Some(message),
+        }
+    }
+
     /// A switch as just flipped, until the song list says the same (or 6 s have passed: the save failed, and the list
     /// is the truth). It flipped back for a second or two before, and a second click then undid the first.
     fn switch_shown(&self, title: &str, which: &'static str, listed: bool) -> bool {
@@ -727,6 +810,9 @@ impl App {
         );
         if let Some(drop) = &set.drop {
             look += &format!("|{drop}|{}", ring_of(drop, set.drop_ring.as_ref()));
+        }
+        if let Some(film) = song.footage.as_deref().filter(|_| shows_footage(set)) {
+            look += &format!("|{film}|{}", crate::cache::file_age(film));
         }
         for (part, id) in &set.parts {
             look += &format!("|{}={id}|{}", part.word(), ring_of(id, None));

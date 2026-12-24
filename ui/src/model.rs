@@ -62,6 +62,36 @@ pub struct Song {
     pub lyrics_style: Option<String>,
     /// Its own colours (the Colours sheet, `colors::Own`); none: each look's own. Part of a still's key.
     pub colors: Option<Value>,
+    /// The video that is its picture in the look "Footage" (`engine/src/footage.rs`). Part of a still's key.
+    pub footage: Option<String>,
+}
+
+/// What a song's footage is, as the engine's `footage` command tells it.
+#[derive(Deserialize, Default, Clone, Debug)]
+#[serde(default)]
+pub struct Footage {
+    pub title: String,
+    pub footage: Option<String>,
+    /// Its size, frames a second and length; none when there is none or it cannot be read.
+    pub about: Option<FootageAbout>,
+    /// Why no video can be made with it.
+    pub problem: Option<String>,
+}
+
+#[derive(Deserialize, Default, Clone, Debug)]
+#[serde(default)]
+pub struct FootageAbout {
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+    pub seconds: f64,
+}
+
+impl FootageAbout {
+    pub fn words(&self) -> String {
+        let s = self.seconds.round() as u64;
+        format!("{} × {}, {} a second, {}:{:02}", self.width, self.height, (self.fps * 100.0).round() / 100.0, s / 60, s % 60)
+    }
 }
 
 /// One song's lyrics as the engine's `lyrics` command tells them.

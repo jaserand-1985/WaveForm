@@ -13,6 +13,7 @@ use crate::config;
 use crate::cover;
 use crate::drops::{self, Mark};
 use crate::encode;
+use crate::footage;
 use crate::gpu;
 use crate::listener;
 use crate::live;
@@ -22,14 +23,16 @@ use crate::lyrics;
 use crate::pillow;
 use crate::run;
 use crate::scenes;
+use crate::score;
 use crate::speech;
+use crate::stage::Song;
 use crate::still;
 
 pub const API: i64 = 1;
 pub const RATE: i64 = 60;
 pub const MB_PER_S: f64 = 4.5;
 
-const KEPT_USER_KEYS: [&str; 6] = ["drops", "found_drops", "lyrics_off", "lyrics_styles", "lyrics_no_parens", "colors"];
+const KEPT_USER_KEYS: [&str; 7] = ["drops", "found_drops", "lyrics_off", "lyrics_styles", "lyrics_no_parens", "colors", "footage"];
 
 fn render_x(quality: &str) -> f64 {
     match quality {
@@ -667,6 +670,7 @@ pub fn cmd_info(root: &Path) -> Result<i32, String> {
             "lyrics_on": !lyrics_off.contains(title.as_str()),
             "lyrics_style": cfg.get("lyrics_styles").and_then(|m| m.get(&title)).cloned().unwrap_or(Value::Null),
             "colors": cfg.get("colors").and_then(|m| m.get(&title)).cloned().unwrap_or(Value::Null),
+            "footage": footage::of(&cfg, &title),
         }));
     }
 
@@ -856,6 +860,57 @@ pub fn cmd_colors(root: &Path, req: &Value) -> Result<i32, String> {
     Ok(0)
 }
 
+/// The video that is a song's picture in the look "Footage": which it is, or with "set" which it shall be (null: none).
+pub fn cmd_footage(root: &Path, req: &Value) -> Result<i32, String> {
+    let asked = req.get("song").and_then(Value::as_str).ok_or("missing: 'song'")?;
+    let song = find_song_path(root, asked)?;
+    let title = config::stem_str(&song);
+    let cfg = config::load(None, root, true)?;
+    let file = match req.get("set") {
+        None => footage::of(&cfg, &title),
+        Some(Value::Null) => None,
+        Some(set) => Some(config::norm_path(Path::new(set.as_str().ok_or("\"set\" must be a file or null")?))),
+    };
+    let about = file.as_deref().map(footage::About::read);
+    if let Some(set) = req.get("set") {
+        // One that cannot be read is not kept.
+        if let Some(Err(why)) = &about {
+            return Err(why.clone());
+        }
+        let mut user = read_user(root)?;
+        let table = user.entry("footage").or_insert_with(|| json!({})).as_object_mut().ok_or("footage must be a table")?;
+        match (&file, set) {
+            (Some(file), _) => drop(table.insert(title.clone(), json!(file))),
+            (None, _) => drop(table.remove(&title)),
+        }
+        if table.is_empty() {
+            user.remove("footage");
+        }
+        write_user(root, &user)?;
+    }
+    let problem = match &about {
+        Some(Err(why)) => Some(why.clone()),
+        Some(Ok(about)) => about.too_short(encode::duration(&song)),
+        None => None,
+    };
+    say(&json!({ "title": title, "footage": file, "about": about.and_then(Result::ok).map(|a| a.told()), "problem": problem }));
+    Ok(0)
+}
+
+/// Write a song down for another program that makes footage for it (`score.rs`), into the file "out".
+pub fn cmd_score(root: &Path, req: &Value) -> Result<i32, String> {
+    let asked = req.get("song").and_then(Value::as_str).ok_or("missing: 'song'")?;
+    let out = PathBuf::from(req.get("out").and_then(Value::as_str).ok_or("missing: 'out'")?);
+    let fps = req.get("fps").and_then(Value::as_u64).unwrap_or(RATE as u64) as usize;
+    let cfg = config::load(None, root, true)?;
+    let path = if Path::new(asked).is_file() { PathBuf::from(asked) } else { find_song_path(root, asked)? };
+    let song = Song::open(root, &path, &cfg)?;
+    let score = score::write(&song.title, &song.track.analysis, &song.events, fps)?;
+    config::write_atomic(&out, score.to_string().as_bytes()).map_err(|e| format!("{}: {e}", out.display()))?;
+    say(&json!({ "path": out.to_string_lossy(), "fps": fps, "frames": score["frames"], "seconds": score["seconds"] }));
+    Ok(0)
+}
+
 fn drop_entry(value: &Value, seconds: f64, last_ms: i64) -> Result<(i64, Value), String> {
     let (ms, kind) = drops::entry(value).ok_or_else(|| format!("{value} is not a drop: a time in seconds, \"<seconds> soft\" or \"<seconds> climax\""))?;
     let t = ms as f64 / 1000.;
@@ -981,6 +1036,8 @@ pub fn dispatch(root: &Path, cmd: &str, req: &Value) -> i32 {
         "covers" => cmd_covers(root, req),
         "audio" => cmd_audio(root, req),
         "colors" => cmd_colors(root, req),
+        "footage" => cmd_footage(root, req),
+        "score" => cmd_score(root, req),
         "encoders" => Ok(cmd_encoders()),
         "checks" => return cmd_checks(root),
         "drops" => cmd_drops(root, req),
@@ -992,7 +1049,7 @@ pub fn dispatch(root: &Path, cmd: &str, req: &Value) -> i32 {
         "lyrics" => lyric_sheet::command(root, req),
         "speech" => speech::command(req),
         listener::COMMAND => listener::command(req),
-        _ => Err("say what to do: info, render, still, stills, play, covers, settings, timeline, drops, audio, lyrics, speech, colors, encoders or checks"
+        _ => Err("say what to do: info, render, still, stills, play, covers, settings, timeline, drops, audio, lyrics, speech, colors, footage, score, encoders or checks"
             .to_string()),
     };
     match res {

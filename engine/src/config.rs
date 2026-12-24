@@ -169,6 +169,7 @@ pub fn defaults() -> Value {
         "lyrics_styles": {},
         "lyrics_no_parens": [],
         "colors": {},
+        "footage": {},
         "found_drops": {}
     })
 }

@@ -14,6 +14,7 @@ use crate::config;
 use crate::cover;
 use crate::encode::{self, GpuEncoder};
 use crate::flash::{self, CELLS};
+use crate::footage;
 use crate::logo::{self, Signs};
 use crate::looks::Look;
 use crate::lyrics;
@@ -282,6 +283,9 @@ impl Film<'_> {
             None => cover::song_tuning(self.root, cfg, &song.title),
         };
         let act = stage.prepare(cfg, song, look, own.as_ref(), fps as usize)?;
+        if let Some(why) = &act.unfilmed {
+            return Err(why.clone());
+        }
         let opening = act.opening();
         let curtain = Curtain::new(cfg, act.show.at(0).duration, stage.draw.sung(), act.signs());
         curtain.hang(&mut stage, cfg, &song.title)?;
@@ -503,6 +507,12 @@ impl Film<'_> {
         if !flashes.is_empty() {
             note.insert("flashes".into(), json!(runs(flashes)));
         }
+        // Its picture is this file.
+        if reel.act.films()
+            && let Some(file) = footage::of(self.cfg, &self.song.title)
+        {
+            note.insert("footage".into(), json!(file));
+        }
         // The song's times are not the video's then.
         if lead > 0. {
             note.insert("music_starts".into(), json!(lead));
@@ -522,7 +532,7 @@ impl Film<'_> {
         if let Some(cfg) = cfg.as_object_mut() {
             cfg.retain(|key, _| !["songs_dir", "output_dir", "added_songs"].contains(&key.as_str()));
             // What was chosen for other songs may change meanwhile.
-            for table in ["drops", "colors", "lyrics_styles"] {
+            for table in ["drops", "colors", "lyrics_styles", "footage"] {
                 if let Some(songs) = cfg.get_mut(table).and_then(Value::as_object_mut) {
                     songs.retain(|song, _| song == title);
                 }
@@ -534,6 +544,7 @@ impl Film<'_> {
         let mut files = vec![self.song.path.clone(), lyrics::path_for(self.root, title), self.root.join("palettes.json")];
         files.extend(std::env::current_exe());
         files.extend(logo::wanted(self.root, self.cfg));
+        files.extend(footage::of(self.cfg, title));
         let mut folders = vec![self.root.join("shaders")];
         while let Some(folder) = folders.pop() {
             for path in fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()) {
@@ -764,6 +775,59 @@ mod tests {
         let at = |t: f64| seen[(t * 30.).round() as usize];
         assert_eq!(seen.len(), ((lead + beside["duration"].as_f64().unwrap_or(9.)) * 30.).round() as usize);
         assert!(at(0.) < 24 && at(lead - 1.) > 150 && at(lead + 0.04) < 40 && at(lead + 4.) > 60, "{seen:?}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Footage is shown as it is, a frame for each of the video's, also in a part that is made again.
+    #[test]
+    #[ignore = "needs ffmpeg and OpenGL 3.3"]
+    fn a_song_shows_its_own_footage() {
+        let dir = std::env::temp_dir().join(format!("waveform-film-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (sound, clip, short, out) = (dir.join("Tone.wav"), dir.join("clip.mkv"), dir.join("short.mkv"), dir.join("Tone.mp4"));
+        ffmpeg(&["-f", "lavfi", "-i", "aevalsrc=0.5*sin(400*t)*exp(-12*mod(t\\,0.5)):s=48000:d=9"], &sound);
+        ffmpeg(&["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=9", "-pix_fmt", "gbrp", "-c:v", "libx264rgb", "-crf", "0"], &clip);
+        ffmpeg(&["-i", clip.to_str().unwrap(), "-t", "5", "-c", "copy"], &short);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut cfg = config::load(None, root, false).unwrap();
+        cfg["quality"]["test"] = json!({ "width": 320, "height": 180, "fps": 30, "samples": 2 });
+        cfg["title"]["show"] = json!("off");
+        cfg["video"]["crf"] = json!(4);
+        (cfg["timing"]["fade_in"], cfg["timing"]["fade_out"]) = (json!(0.), json!(0.));
+        let song = Song::new(&sound, Track::decode(&sound, false).unwrap(), vec![], RgbImage::from_pixel(64, 64, Rgb([90, 40, 160])));
+        let look = Look { main: "footage".into(), palette: "cover".into(), seed: 0.5, ..Look::default() };
+        let made = |cfg: &Value, out: &Path| {
+            Film { root, cfg, quality: "test", song: &song, look: &look, out, asked: &Value::Null }.make(&mut |_, _| {}).map(|_| ()).map_err(|e| e.to_string())
+        };
+        assert!(made(&cfg, &out).unwrap_err().contains("has none yet"));
+        cfg["footage"]["Tone"] = json!(short);
+        assert!(made(&cfg, &out).unwrap_err().contains("lasts 0:05 and the song 0:09"));
+        cfg["footage"]["Tone"] = json!(clip);
+        made(&cfg, &out).unwrap();
+        let note: Value = serde_json::from_str(&fs::read_to_string(dir.join("Tone.look.json")).unwrap()).unwrap();
+        assert_eq!(note["footage"], json!(clip));
+
+        let film = Film { root, cfg: &cfg, quality: "test", song: &song, look: &look, out: &out, asked: &Value::Null };
+        let pictures = |video: &Path| ffmpeg(&["-i", video.to_str().unwrap(), "-f", "rawvideo", "-pix_fmt", "rgb24"], Path::new("-"));
+        let own = pictures(&clip);
+        // What the engine draws is the footage, to the last bit but its dither.
+        let mut reel = film.reel().unwrap();
+        for i in [0, 1, 2, 100, 40, 269] {
+            let (drawn, at) = (reel.draw(i).unwrap(), i * 320 * 180 * 3);
+            let off: Vec<u8> = drawn.iter().zip(&own[at..]).map(|(a, b)| a.abs_diff(*b)).collect();
+            let (most, some) = (off.iter().max().unwrap(), off.iter().filter(|&&d| d > 2).count());
+            assert!(*most <= 8 && some * 200 < off.len(), "frame {i} is {most} off, {some} times more than 2");
+        }
+        drop(reel);
+        let mended = dir.join("Mended.mp4");
+        Film { out: &mended, ..film }.mend(&out, [3.2, 4.1], &mut |_, _| {}).unwrap();
+        // The same frames are in the same places.
+        let (before, after) = (pictures(&out), pictures(&mended));
+        assert_eq!((before.len(), after.len()), (own.len(), own.len()));
+        let frames =
+            |video: &[u8]| video.chunks_exact(320 * 180 * 3).map(|f| f.iter().map(|&v| u64::from(v)).sum::<u64>() as f64 / f.len() as f64).collect::<Vec<_>>();
+        assert!(frames(&before).iter().zip(frames(&after)).all(|(a, b)| (a - b).abs() < 0.2));
         fs::remove_dir_all(&dir).unwrap();
     }
 
