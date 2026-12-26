@@ -27,8 +27,9 @@ every picture; `docs/UI_PLAN.md` is the plan for the desktop app.
   there from the repository's secrets on 2026-12-09, owner's yes); never replace it (installed copies trust only its
   public half).
 - **Never delete videos, sidecars (`*.look.json`) or `looks.json`.** They hold each song's look.
-- **At most 3 flashes a second** over a quarter of the picture. Every render measures it; `preview qa` measures it
-  before one.
+- **No limit on flashes** (the user of this fork, 2026-12-26: "Remove that limiter for flashes"; it was 3 a second over a quarter
+  of the picture). Light goes with the music as hard as the look asks. Every render still counts them: when a video goes over 3 a second
+  for a while, say so in one line, because it can set off seizures in some viewers.
 - The owner's email address and name are private: never put them in a request to an outside service.
 - Keep what you say to the owner short.
 

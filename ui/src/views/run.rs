@@ -209,11 +209,12 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 views::quiet(ui, words);
             });
-            // Every video is measured for flashing; those over 3 flashes a second are marked amber in the list.
+            // Every video's flashes are counted, not limited: over 3 a second is worth a line under a video that others watch.
             let flashy = run.finished.iter().filter(|f| f.path.is_some() && f.flash_over_s > 0.0).count();
             if flashy > 0 {
-                let words = if flashy == 1 { "1 video flashes too much: marked amber below.".to_string() } else { format!("{flashy} videos flash too much: marked amber below.") };
-                ui.label(RichText::new(words).font(theme::small()).color(theme::CAUTION));
+                let words = if flashy == 1 { "1 video flashes".to_string() } else { format!("{flashy} videos flash") };
+                let words = format!("{words} more than 3 times a second. That can set off seizures in some viewers, so you may want to say so in the description.");
+                ui.add(egui::Label::new(RichText::new(words).font(theme::small()).color(theme::QUIET)).wrap());
             }
             if let Some(error) = &run.error {
                 ui.label(RichText::new(error).font(theme::small()).color(ERROR));
@@ -685,14 +686,8 @@ impl App {
     /// `key`: the render and the row, so a row of the next render does not open as this one was left.
     fn finished_row(&self, ui: &mut egui::Ui, key: (u64, usize), done: &crate::model::Finished) {
         let ok = done.path.is_some();
-        // A dot: quiet when made, amber when it flashes too much, red when it failed.
-        let color = if !ok {
-            ERROR
-        } else if done.flash_over_s > 0.0 {
-            CAUTION
-        } else {
-            theme::CYAN.gamma_multiply(0.8)
-        };
+        // A dot: quiet when made, red when it failed.
+        let color = if ok { theme::CYAN.gamma_multiply(0.8) } else { ERROR };
         let id = egui::Id::unique(("finished", key));
         let open = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
         let response = ui
@@ -716,7 +711,7 @@ impl App {
             response
         } else if done.flash_over_s > 0.0 {
             response.on_hover_text(format!(
-                "Flashes up to {:.1} a second for {:.1} s; make it again with another look for a calmer one.",
+                "Click for Play and Show in folder. It flashes up to {:.1} times a second, over 3 for {:.1} s.",
                 done.flash, done.flash_over_s
             ))
         } else {

@@ -24,8 +24,8 @@
 - **A world for every song.** Each song gets a scene that fits its mood (an ocean, an aurora, an eclipse, a city of
   cubes and more), built around the song's own cover art, in the cover's colors.
 - **It moves with the music.** Kicks, bass and the song's drops drive the picture: a ring and a flash where a drop
-  lands, a build-up before it. Every video is measured for flashing, and one that flashes more than 3 times a second
-  over a quarter of the picture is marked for you to check.
+  lands, a build-up before it. How much a video flashes is counted, not limited: the app tells you when it is
+  more than 3 times a second.
 - **See and hear it first.** Press Play on the large picture and the look plays live to your song. Jump to a drop, or
   switch looks while the music goes on, before you make a video.
 - **Your name in glass.** Give it your logo and every video opens with it, alone in the dark, before the music starts.

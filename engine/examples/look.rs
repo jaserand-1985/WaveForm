@@ -20,7 +20,7 @@
 //!        luma    brightness 0 to 255 while the song is heard: mean, 5th and 95th percentile
 //!        dark%   of those frames, nearly black (under 6)
 //!        fog%    more than a third of the picture over 200
-//!        flash   the worst second, and the share of the song over 3 a second, which must be 0
+//!        flash   the worst second, and the share of the song over 3 a second: no limit, but good to know
 //!        red     the same count for saturated red
 //!        jump    the largest change of the whole picture from one frame to the next, away from the drop's own flash. Look at over 15
 //!        drop/x  brightness in the drops over brightness outside them: a drop has to be more

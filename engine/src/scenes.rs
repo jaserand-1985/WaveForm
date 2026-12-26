@@ -8,6 +8,9 @@ use std::sync::{Mutex, OnceLock};
 use regex::Regex;
 use serde_json::{Map, Value};
 
+use crate::flight::FIELDS;
+use crate::render::MAPS;
+
 pub const ROLES: [&str; 7] = ["main", "drop", "pick", "test", "optin", "legacy", "circle"];
 pub const DISC: [f64; 3] = [0.0, 0.0, 0.36];
 pub const RINGS: [&str; 5] = ["bars", "wave", "dots", "scope", "spikes"];
@@ -161,8 +164,22 @@ pub fn checked_scene(root: &Path, stem: &str, pals: &Map<String, Value>) -> (Opt
             bad.push(format!("{stem}: {key} must be a whole number from 0 to {most}"));
         }
     }
-    if obj.get("hides").is_some_and(|v| !v.is_boolean()) {
-        bad.push(format!("{stem}: hides must be true or false"));
+    for key in ["hides", "veil"] {
+        if obj.get(key).is_some_and(|v| !v.is_boolean()) {
+            bad.push(format!("{stem}: {key} must be true or false"));
+        }
+    }
+    if let Some(field) = obj.get("solids") {
+        if !field.as_str().is_some_and(|name| FIELDS.contains(&name)) {
+            bad.push(format!("{stem}: solids must be one of {}", FIELDS.join(", ")));
+        }
+        if obj.contains_key("ribbons") || obj.contains_key("feedback") {
+            bad.push(format!("{stem}: a look with solids has no ribbons and no feedback"));
+        }
+    }
+    let size = |v: &Value| v.as_array().is_some_and(|v| v.len() == 2 && v.iter().all(|n| n.as_u64().is_some_and(|n| (4..=8192).contains(&n))));
+    if obj.get("maps").is_some_and(|v| !v.as_array().is_some_and(|v| v.len() <= MAPS && v.iter().all(size))) {
+        bad.push(format!("{stem}: maps must be up to {MAPS} sizes, each [width, height] from 4 to 8192"));
     }
     if let Some(mood) = obj.get("mood") {
         let ok = mood.as_array().map(|a| a.len() == 2 && a.iter().all(|x| x.as_f64().map(|v| (0.0..=1.0).contains(&v)).unwrap_or(false))).unwrap_or(false);

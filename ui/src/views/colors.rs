@@ -403,16 +403,16 @@ impl App {
                 });
             }
         });
-        // The looks were made and flash-tested with these lightnesses: picked by hand, a colour can go past them.
+        // The looks were made with these lightnesses: picked by hand, a colour can go past them.
         let house = if start.lightness.len() == 5 { start.lightness.clone() } else { HOUSE_L.to_vec() };
         let bright = (0..5).any(|i| self.colors.own.stops[i].as_deref().is_some_and(|h| colors::lightness(h) > house[i] + 0.12));
         let light_back = tuned.first().is_some_and(|h| colors::lightness(h) > 0.30);
         if bright || light_back {
             ui.add_space(6.0);
             let words = if light_back {
-                "A light background: the looks were made for a dark one, and may wash out or flash more. Every video is measured; one that flashes too much is marked amber."
+                "A light background: the looks were made for a dark one, and may wash out or flash more."
             } else {
-                "Brighter than the looks were made for: a video may flash more. Every video is measured; one that flashes too much is marked amber."
+                "Brighter than the looks were made for: a video may flash more."
             };
             ui.add(egui::Label::new(RichText::new(words).font(theme::small()).color(CAUTION)).wrap());
         }

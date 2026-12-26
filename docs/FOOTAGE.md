@@ -38,7 +38,7 @@ The drops are the ones the song's other looks use, those set by ear in the Drops
 
 ## What such a video needs
 
-- **At most three flashes a second** over a quarter of the picture. WaveForm counts them in the finished video, but by then the other
-  program has done its work: let what lights up much of the picture follow hits that are 0.4 s apart or more.
+- **Light on the beat.** Flashes have no limit. WaveForm counts them in the finished video and says when there are more than three a
+  second over a quarter of the picture, which can set off seizures in some viewers.
 - **Motion that comes from the song's time**, not from frame to frame, so that any part can be drawn again on its own.
 - **How far the song is**, shown by one thing in the picture's own world, as every look does (`docs/ART_DIRECTION.md`).

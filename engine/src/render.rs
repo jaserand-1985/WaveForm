@@ -10,8 +10,9 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::cover::Middle;
+use crate::flight::{self, Flight};
 use crate::footage::Footage;
-use crate::gpu::{Blend, Context, Format, Hide, Program, Running, Target, Texture};
+use crate::gpu::{Blend, Context, Format, Hide, Models, Program, Running, Target, Texture};
 use crate::growth;
 use crate::logo::{self, Logo};
 use crate::lyric_track::{Now, Track};
@@ -20,7 +21,9 @@ use crate::record;
 use crate::sampling::Stream;
 use crate::scenes;
 use crate::shaders::{self, FULL, RIBBON, STRIPS, Source};
+use crate::solid;
 use crate::story::Way;
+use crate::tape;
 
 /// A scene's settings for the passes after it. Its meta "post" overrides any of these.
 #[derive(Clone, Copy, Deserialize)]
@@ -105,6 +108,11 @@ mod house {
 /// The share of a frame its sub-frames are spread over.
 const SHUTTER: f64 = 0.5;
 
+/// The most maps a scene can have, and the first texture unit of theirs. The song's tape comes after them.
+pub const MAPS: usize = 4;
+const MAPS_AT: u32 = 9;
+const TAPE_AT: u32 = MAPS_AT + MAPS as u32;
+
 /// The strength of the house reactions, 1 as WaveForm has them (`config.toml` [react], or the song's own).
 #[derive(Clone, Copy, Deserialize)]
 #[serde(default)]
@@ -133,6 +141,9 @@ pub struct Scene {
     fx: [f64; 7],
     particles: usize,
     ribbons: Option<Ribbons>,
+    solids: Option<Solids>,
+    /// What it drew once, before anything else.
+    maps: Vec<Texture>,
     pace: Pace,
     eye: Option<Eye>,
     /// The scene reads its own last frame, so it has two pictures and draws into them in turn.
@@ -162,8 +173,16 @@ impl Scene {
     }
 
     fn programs(&self) -> impl Iterator<Item = &Program> {
-        let ribbons = self.ribbons.as_ref();
-        [Some(&self.program), ribbons.map(|r| &r.program), ribbons.and_then(|r| r.hiding.as_ref())].into_iter().flatten()
+        let (ribbons, solids) = (self.ribbons.as_ref(), self.solids.as_ref());
+        [
+            Some(&self.program),
+            ribbons.map(|r| &r.program),
+            ribbons.and_then(|r| r.hiding.as_ref()),
+            solids.map(|s| &s.program),
+            solids.and_then(|s| s.veil.as_ref()),
+        ]
+        .into_iter()
+        .flatten()
     }
 
     pub fn reads(&self, uniform: &str) -> bool {
@@ -178,6 +197,18 @@ struct Ribbons {
     hiding: Option<Program>,
     count: usize,
     /// One sub-frame. A ribbon is before what is behind it at that moment only, so each is finished here before it is added up.
+    sheet: Target,
+}
+
+/// The solid models of a scene. They are drawn first, each hiding what is behind it, then its full-screen pass and its particles where none
+/// of them is, and at last its veil over all of it.
+struct Solids {
+    program: Program,
+    veil: Option<Program>,
+    models: Models,
+    shapes: usize,
+    levels: usize,
+    /// One sub-frame, as with ribbons.
     sheet: Target,
 }
 
@@ -272,6 +303,9 @@ pub struct Renderer {
     land: Texture,
     /// Whose land that is (`Record::id`).
     landed: Cell<u64>,
+    /// The whole song, for a scene that shows what was (`tape.rs`), and which song's it is.
+    tape: Texture,
+    taped: Cell<u64>,
     /// The song's own video, for the look that shows it (`footage.rs`), and its frame of this moment.
     footage: RefCell<Option<Footage>>,
     film: Texture,
@@ -304,6 +338,21 @@ pub struct Renderer {
     pub channel: Option<bool>,
     /// The song's own framing (`cover::framing`): how much of the cover shows behind a look, its vignette, its light.
     pub framing: (f64, f64, f64),
+}
+
+/// Tell a program in use where the flight is. `middle` is where it is in the middle of the frame.
+fn fly(run: &Running, view: &flight::View, middle: &flight::View) {
+    let with = |v: [f64; 3], w: f64| [v[0], v[1], v[2], w];
+    run.set("u_eye", view.eye.at)
+        .set("u_right", view.eye.right)
+        .set("u_up", view.eye.up)
+        .set("u_ahead", view.eye.ahead)
+        .set("u_focal", view.eye.focal)
+        .set("u_near", flight::NEAR)
+        .set("u_moved", Flight::moved(middle, view))
+        .set("u_sun", with(view.sun, view.out))
+        .set("u_shade", with(view.shade, view.flood))
+        .set("u_dawn", [view.since, view.size, view.flown, view.past]);
 }
 
 fn lerp(a: f64, b: f64, k: f64) -> f64 {
@@ -352,6 +401,8 @@ impl Renderer {
             memory: context.texture(growth::COLS as u32, growth::ROWS as u32, Format::Grey, None)?,
             land: context.texture(record::COLS as u32, record::ROWS as u32, Format::Rgba, None)?,
             landed: Cell::new(0),
+            tape: context.texture(tape::COLS as u32, tape::ROWS as u32, Format::Rgba, None)?,
+            taped: Cell::new(0),
             footage: RefCell::new(None),
             film: context.texture(1, 1, Format::Rgba, Some(&[0; 4]))?,
             noise: context.cube(64, &Stream::noise().bytes(4 * 64 * 64 * 64))?,
@@ -388,11 +439,10 @@ impl Renderer {
         let meta = scenes::scene_meta(&self.root, id)?;
         let (disc, _, fx) = scenes::disc_spec(&self.root, &meta)?;
         let (program, ribbons, hiding) = self.context.scene(&self.root, &meta)?;
-        for program in [Some(&program), ribbons.as_ref(), hiding.as_ref()].into_iter().flatten() {
-            let running = self.context.start(program);
-            for (unit, name) in ["u_spec", "u_wave", "u_prev", "u_art", "u_noise", "u_ring", "u_memory", "u_land", "u_footage"].into_iter().enumerate() {
-                running.set(name, unit as i32);
-            }
+        let solids = self.solids(id, &meta)?;
+        let more = solids.iter().flat_map(|s| [Some(&s.program), s.veil.as_ref()]).flatten();
+        for program in [Some(&program), ribbons.as_ref(), hiding.as_ref()].into_iter().flatten().chain(more) {
+            self.units(program);
         }
         let ask = |key: &str| meta.get(key).filter(|v| !v.is_null()).cloned();
         let wrong = |key: &str, e: serde_json::Error| format!("{id}: meta '{key}': {e}");
@@ -412,6 +462,8 @@ impl Renderer {
                     Ok::<_, String>(Ribbons { program, hiding, count: shaders::ribbons(&meta), sheet: sheet? })
                 })
                 .transpose()?,
+            solids,
+            maps: self.maps(id, &meta)?,
             pictures: (0..if feedback { 2 } else { 1 }).map(|_| self.context.target(w, h, Format::Light)).collect::<Result<_, _>>()?,
             disc,
             program,
@@ -419,6 +471,46 @@ impl Renderer {
             next: 0,
             meta,
         })
+    }
+
+    /// Tell a scene's program which texture is where.
+    fn units(&self, program: &Program) {
+        let running = self.context.start(program);
+        let names =
+            ["u_spec", "u_wave", "u_prev", "u_art", "u_noise", "u_ring", "u_memory", "u_land", "u_footage", "u_map0", "u_map1", "u_map2", "u_map3", "u_tape"];
+        for (unit, name) in names.into_iter().enumerate() {
+            running.set(name, unit as i32);
+        }
+    }
+
+    fn solids(&self, id: &str, meta: &Value) -> Result<Option<Solids>, String> {
+        let made = |source: Source| self.context.program(&source).map_err(|e| format!("scene '{id}' failed to compile (line numbers are for {id}.glsl):\n{e}"));
+        let Some(source) = Source::solids(&self.root, meta)? else { return Ok(None) };
+        let (program, veil) = (made(source)?, Source::veil(&self.root, meta)?.map(made).transpose()?);
+        let (cuts, (w, h)) = (solid::cuts(self.size.1), self.size);
+        let shapes = solid::ice(cuts);
+        let models = self.context.models(&shapes)?;
+        Ok(Some(Solids { program, veil, models, shapes: shapes.len(), levels: cuts, sheet: self.context.deep_target(w, h, Format::Light)? }))
+    }
+
+    /// Draw a scene's maps. A small picture has smaller ones.
+    fn maps(&self, id: &str, meta: &Value) -> Result<Vec<Texture>, String> {
+        let less = match self.size.1 {
+            0..400 => 4,
+            400..1080 => 2,
+            _ => 1,
+        };
+        let sizes = shaders::maps(meta).into_iter().enumerate();
+        sizes
+            .map(|(k, (w, h))| {
+                let source = Source::map(&self.root, meta, k)?;
+                let program =
+                    self.context.program(&source).map_err(|e| format!("scene '{id}': its map {k} failed to compile (line numbers are for {id}.glsl):\n{e}"))?;
+                self.units(&program);
+                self.context.bind_cube(4, self.noise);
+                self.context.map(&program, (w / less).max(4), (h / less).max(4))
+            })
+            .collect()
     }
 
     /// The song's own video for the look that shows it, or none.
@@ -701,6 +793,16 @@ impl Renderer {
                 gpu.mipmap(self.land);
             }
         }
+        for (k, map) in scene.maps.iter().enumerate() {
+            gpu.bind(MAPS_AT + k as u32, *map);
+        }
+        let tape = scene.reads("u_tape").then(|| show.tape());
+        if let Some(tape) = tape {
+            gpu.bind(TAPE_AT, self.tape); // first, as above
+            if self.taped.replace(tape.id) != tape.id {
+                gpu.write(self.tape, tape::COLS as u32, tape::ROWS as u32, Format::Rgba, &tape.told);
+            }
+        }
         let filmed = scene.reads("u_footage").then(|| self.footage.borrow().is_some());
         if filmed.is_some() {
             gpu.bind(8, self.film); // first, as above
@@ -754,6 +856,9 @@ impl Renderer {
                 let at = record.at(now.index, fps);
                 run.set("u_spin", at.spin).set("u_shot", at.shot).set("u_lean", at.lean);
             }
+            if let Some(tape) = tape {
+                run.set("u_tape_pace", tape.pace);
+            }
             if let Some(filmed) = filmed {
                 run.set("u_has_footage", f64::from(u8::from(filmed)));
             }
@@ -776,7 +881,19 @@ impl Renderer {
         gpu.sized_points(scene.particles > 0);
         // Sub-frames apart in space and time, averaged by adding them up. A feedback scene is smooth in time already.
         // Footage is what it is.
-        let samples = if scene.feedback || filmed == Some(true) { 1 } else { self.samples };
+        let mut samples = if scene.feedback || filmed == Some(true) { 1 } else { self.samples };
+        // The ice that the eye sees in the middle of the frame. What moves within the frame are the eye and all of the ice together.
+        let aspect = f64::from(self.size.0) / f64::from(self.size.1);
+        let flown = scene.solids.as_ref().map(|solids| {
+            let flight = show.flight();
+            let view = flight.at(now.time, aspect);
+            let moved = Flight::moved(&view, &flight.at(now.time + SHUTTER * now.step, aspect));
+            samples = Flight::pictures(&view, moved, self.size.1, samples);
+            let step = moved.map(|v| if samples > 1 { v / samples as f64 } else { 0. });
+            let (copies, batches) = solid::seen(&view.eye, self.size, (solids.shapes, solids.levels), flight::NEAR, step, flight.ice(&view, now.time));
+            gpu.place(&solids.models, &copies);
+            (flight, view, batches)
+        });
         for s in 0..samples {
             let off = ((s as f64 + 0.5) / samples as f64 - 0.5) * SHUTTER;
             let jitter = if samples > 1 { [halton(s + 1, 2) - 0.5, halton(s + 1, 3) - 0.5] } else { [0.; 2] };
@@ -786,7 +903,10 @@ impl Renderer {
                 run.set("u_time", now.time + off * now.step)
                     .set("u_flow", now.flow.0 + off * now.flow.1)
                     .set("u_jitter", jitter)
-                    .set("u_weight", if scene.ribbons.is_some() { 1. } else { weight });
+                    .set("u_weight", if scene.ribbons.is_some() || flown.is_some() { 1. } else { weight });
+                if let Some((flight, middle, _)) = &flown {
+                    fly(&run, &flight.at(now.time + off * now.step, aspect), middle);
+                }
                 if let Some(clock) = &clock {
                     let ago: [f32; CLOCKS] = clock.behind.map(|v| (v + off * clock.step) as f32);
                     run.set("u_clock", clock.now + off * clock.step).set("u_clock_ago", &ago[..]);
@@ -801,6 +921,16 @@ impl Renderer {
                     gpu.hide(Hide::Behind);
                 }
             }
+            if let (Some(solids), Some((.., batches))) = (&scene.solids, &flown) {
+                gpu.clear(&solids.sheet);
+                begin(&solids.program);
+                gpu.blend(Blend::Off);
+                gpu.hide(Hide::Solid);
+                gpu.solids(&solids.models, batches);
+                gpu.flush();
+                gpu.blend(Blend::Add);
+                gpu.hide(Hide::Behind);
+            }
             begin(&scene.program);
             self.in_pieces(0, FULL, |r| gpu.triangles(r));
             if let Some(ribbons) = &scene.ribbons {
@@ -814,9 +944,20 @@ impl Renderer {
             if scene.particles > 0 {
                 self.in_pieces(FULL, scene.particles, |r| gpu.points(r));
             }
-            if let Some(ribbons) = &scene.ribbons {
+            if let Some(solids) = &scene.solids {
+                if let Some(veil) = &solids.veil {
+                    begin(veil);
+                    gpu.hide(Hide::Before);
+                    gpu.blend(Blend::Glass);
+                    self.in_pieces(0, FULL, |r| gpu.triangles(r));
+                    gpu.blend(Blend::Add);
+                }
+                gpu.hide(Hide::Off);
+            }
+            let sheet = scene.ribbons.as_ref().map(|r| &r.sheet).or(scene.solids.as_ref().map(|s| &s.sheet));
+            if let Some(sheet) = sheet {
                 gpu.aim(picture);
-                gpu.bind(0, ribbons.sheet.texture);
+                gpu.bind(0, sheet.texture);
                 gpu.start(&self.add).set("u_weight", weight);
                 gpu.triangles(0..FULL);
                 gpu.bind(0, self.spectrum);

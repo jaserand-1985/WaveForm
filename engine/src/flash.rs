@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 /// The picture in 16 x 9 cells.
 pub const CELLS: usize = 144;
-/// More flashes than this in a second is too many.
+/// More flashes than this in a second are told of: they can set off seizures in some viewers. Nothing is held back for them.
 pub const LIMIT: f64 = 3.;
 /// Flashes whose darker side is brighter than this do not count, in cd/m2.
 pub const CEILING: f32 = 160.;

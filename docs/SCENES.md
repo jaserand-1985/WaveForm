@@ -54,8 +54,7 @@ Asked for with a job's `drop_look`; the app has it in Pick (*On drops*) and in i
 - How a drop lands is what the second look asks (`ring_soft`, `soft_rise`; the longer `ring_hold` of the two); how kicks
   land is the main look's (`hit_soft`).
 - The app's ready-made sets are in `ui/src/sets.json`. Before adding a pair: look at it calm, 2 frames into a drop, in the
-  drop and half a second after it; it must not get darker on the drop; and count its flashes on a hard song (3 a second at
-  most, `preview.flash_rate`). A bright outline of the first look may not cover the second one: that is what
+  drop and half a second after it; it must not get darker on the drop. A bright outline of the first look may not cover the second one: that is what
   `drop_circle` is for.
 
 ### A story: a look for each part of the song
@@ -524,13 +523,12 @@ void ribbon(out vec3 light, out vec3 through){
    not `u_kick_acc`: a step on every bass onset reads as the camera jolting in a calm part (the owner, of Nebula and
    Cubes). Cubes takes no step at all, and no house zoom on a kick
    (`post.punch` 0).
-4. **The frame may not flash.** These songs have a low onset 4 to 6 times a second. Anything
-   that covers more than a quarter of the picture and follows `u_kick`, `u_bass` or the live
-   spectrum is therefore a strobe: unpleasant, a photosensitivity risk, and expensive to encode.
-   `preview qa` measures it with the broadcast guideline (column `flash`, limit 3 per second;
-   `over%` must be 0) on the hardest-hitting of the 38 songs (`stress_song` in `config.toml`:
-   up to 5 strong kicks a second in its drum rolls). What tripped it while the catalog was
-   built, and the fix each time:
+4. **Know when the frame flashes.** There is no limit on it (the user, 2026-12-26: light that goes with
+   the music stays). These songs have a low onset 4 to 6 times a second, so anything that covers
+   more than a quarter of the picture and follows `u_kick`, `u_bass` or the live spectrum is a
+   strobe: let it be one on purpose. `look -- qa` counts it with the broadcast guideline (columns
+   `flash` and `over%`, more than 3 a second), and a look that goes over is named as one that does:
+   it can set off seizures in some viewers. How the catalog was made calmer when there was a limit:
    - Wide things lit by a pulsing thing (fog glow, wall reflections): light them from a steady
      level and let only the thin source snap (`tunnel`: `react`).
    - A subject that fills the frame riding a fast envelope (`aurora` on `u_mid`): take most of
@@ -601,8 +599,8 @@ A scene is done when:
 - it compiles, and calm, groove and drop look clearly different and good on several songs and covers;
 - there is a good frame at every one of 16 moments across the song (`--step 12`), on three seeds;
 - there is no palette it cannot carry (`--palette all`);
-- `qa` gives `dark%` 0, `fog%` under 2, `flash` 3 or less with `over%` 0, `jump` under 15 and
-  `drop/x` above 1.2. Measure the hardest-hitting song you have for the flashes, and a gentle one for `dark%` and `drop/x`;
+- `qa` gives `dark%` 0, `fog%` under 2, `jump` under 15 and
+  `drop/x` above 1.2, and says how much it flashes. Measure the hardest-hitting song you have for the flashes, and a gentle one for `dark%` and `drop/x`;
 - it is inside the budget.
 
 Stills lie about motion. The three defects that reached review in finished-looking scenes

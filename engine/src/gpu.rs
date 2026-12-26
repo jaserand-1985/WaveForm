@@ -7,7 +7,8 @@ use std::path::Path;
 use glow::HasContext;
 use serde_json::Value;
 
-use crate::shaders::Source;
+use crate::shaders::{FULL, Source};
+use crate::solid::{Batch, Copy, Shape};
 
 pub use glow::Texture;
 
@@ -17,6 +18,8 @@ pub struct Context {
     pub gl: glow::Context,
     pub renderer: String,
     pub version: String,
+    /// Without points of its own, for the shaders that make theirs.
+    vertices: glow::VertexArray,
     _window: wgl::Window,
 }
 
@@ -38,7 +41,7 @@ impl Context {
             // Rows of pixels follow each other without padding, both ways.
             gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
             gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
-            Ok(Self { gl, renderer, version, _window: window })
+            Ok(Self { gl, renderer, version, vertices, _window: window })
         }
     }
 
@@ -99,6 +102,8 @@ pub enum Format {
     Pair,
     /// Four half floats, for light.
     Light,
+    /// Two numbers from 0 to 1 in 65,535 steps, for a look's own maps.
+    Fine,
 }
 
 impl Format {
@@ -109,6 +114,7 @@ impl Format {
             Self::Rgba => (glow::RGBA8, glow::RGBA, glow::UNSIGNED_BYTE),
             Self::Pair => (glow::RG32F, glow::RG, glow::FLOAT),
             Self::Light => (glow::RGBA16F, glow::RGBA, glow::HALF_FLOAT),
+            Self::Fine => (glow::RG16, glow::RG, glow::UNSIGNED_SHORT),
         }
     }
 }
@@ -135,7 +141,7 @@ pub enum Blend {
 }
 
 /// What a pass has to do with the marks of a deep target.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Hide {
     /// Nothing.
     Off,
@@ -143,6 +149,18 @@ pub enum Hide {
     Mark,
     /// It stays off the marked places: its shader is not even run there.
     Behind,
+    /// It is solid: it shows where it is nearer than what is there, and hides what is farther.
+    Solid,
+    /// It shows where it is nearer than what is solid, and hides nothing.
+    Before,
+}
+
+/// Solid models on the graphics card, and where their copies are.
+pub struct Models {
+    array: glow::VertexArray,
+    copies: glow::Buffer,
+    /// Of each shape: the number of its first point, and where each fineness begins in the list of triangles and how long it is.
+    shapes: Vec<(i32, Vec<(i32, i32)>)>,
 }
 
 // SAFETY for every block below: the context is current on this thread for as long as `self` lives, the objects were made
@@ -299,16 +317,17 @@ impl Context {
         }
     }
 
-    /// Everything here is drawn at one depth, so a mark is that depth, and only what lies before it can be drawn on it: nothing.
+    /// Whatever fills the picture is drawn at one depth, so a mark is that depth, and only what lies before it can be drawn on it:
+    /// nothing but solid models, which are all nearer (`shaders::SOLID_VERTEX`).
     pub fn hide(&self, how: Hide) {
-        let (light, marks) = (!matches!(how, Hide::Mark), !matches!(how, Hide::Behind));
+        let (light, marks) = (how != Hide::Mark, !matches!(how, Hide::Behind | Hide::Before));
         unsafe {
             self.gl.color_mask(light, light, light, light);
             self.gl.depth_mask(marks);
             match how {
                 Hide::Off => return self.gl.disable(glow::DEPTH_TEST),
                 Hide::Mark => self.gl.depth_func(glow::ALWAYS),
-                Hide::Behind => self.gl.depth_func(glow::LESS),
+                Hide::Behind | Hide::Solid | Hide::Before => self.gl.depth_func(glow::LESS),
             }
             self.gl.enable(glow::DEPTH_TEST);
         }
@@ -325,6 +344,120 @@ impl Context {
 
     pub fn points(&self, vertices: Range<usize>) {
         unsafe { self.gl.draw_arrays(glow::POINTS, vertices.start as i32, vertices.len() as i32) }
+    }
+
+    pub fn models(&self, shapes: &[Shape]) -> Result<Models, String> {
+        let gl = &self.gl;
+        let (mut points, mut triangles, mut told) = (Vec::<[f32; 6]>::new(), Vec::<u32>::new(), vec![]);
+        for shape in shapes {
+            let first = points.len() as i32;
+            points.extend(&shape.points);
+            let mut levels = vec![];
+            for level in &shape.levels {
+                assert!(level.iter().all(|&k| (k as usize) < shape.points.len()), "a triangle has a point that is not there");
+                levels.push((4 * triangles.len() as i32, level.len() as i32));
+                triangles.extend(level);
+            }
+            told.push((first, levels));
+        }
+        // Little-endian, as the graphics card reads them.
+        let points: Vec<u8> = points.as_flattened().iter().flat_map(|c| c.to_le_bytes()).collect();
+        let triangles: Vec<u8> = triangles.iter().flat_map(|k| k.to_le_bytes()).collect();
+        unsafe {
+            let array = gl.create_vertex_array()?;
+            gl.bind_vertex_array(Some(array));
+            let buffer = |kind: u32, bytes: &[u8]| -> Result<glow::Buffer, String> {
+                let buffer = gl.create_buffer()?;
+                gl.bind_buffer(kind, Some(buffer));
+                gl.buffer_data_u8_slice(kind, bytes, glow::STATIC_DRAW);
+                Ok(buffer)
+            };
+            buffer(glow::ARRAY_BUFFER, &points)?;
+            for at in 0..2 {
+                gl.enable_vertex_attrib_array(at);
+                gl.vertex_attrib_pointer_f32(at, 3, glow::FLOAT, false, 24, 12 * at as i32);
+            }
+            buffer(glow::ELEMENT_ARRAY_BUFFER, &triangles)?;
+            let copies = gl.create_buffer()?;
+            for at in 2..4 {
+                gl.enable_vertex_attrib_array(at);
+                gl.vertex_attrib_divisor(at, 1);
+            }
+            gl.bind_vertex_array(Some(self.vertices));
+            match gl.get_error() {
+                glow::NO_ERROR => Ok(Models { array, copies, shapes: told }),
+                code => Err(format!("the graphics card has no room for the models (error {code:#x})")),
+            }
+        }
+    }
+
+    /// Say where the models' copies are.
+    pub fn place(&self, models: &Models, copies: &[Copy]) {
+        let bytes: Vec<u8> = copies.as_flattened().iter().flat_map(|c| c.to_le_bytes()).collect();
+        unsafe {
+            self.gl.bind_buffer(glow::ARRAY_BUFFER, Some(models.copies));
+            self.gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, &bytes, glow::STREAM_DRAW);
+        }
+    }
+
+    /// Draw copies that `place` was told of, with the program in use: their outsides only.
+    pub fn solids<'a>(&self, models: &Models, batches: impl IntoIterator<Item = &'a Batch>) {
+        unsafe {
+            self.gl.bind_vertex_array(Some(models.array));
+            self.gl.bind_buffer(glow::ARRAY_BUFFER, Some(models.copies));
+            // What a camera has to its right is y when it looks along x with z up (`solid::Eye`): a mirror image of OpenGL's own way.
+            self.gl.cull_face(glow::FRONT);
+            self.gl.enable(glow::CULL_FACE);
+            for batch in batches {
+                let (first, levels) = &models.shapes[batch.shape];
+                let (from, count) = levels[batch.level];
+                // OpenGL 3.3 has no way to say which copy is the first, so the list is read from there on.
+                for at in 0..2 {
+                    self.gl.vertex_attrib_pointer_f32(2 + at, 4, glow::FLOAT, false, 32, (32 * batch.copies.start) as i32 + 16 * at as i32);
+                }
+                self.gl.draw_elements_instanced_base_vertex(glow::TRIANGLES, count, glow::UNSIGNED_INT, from, batch.copies.len() as i32, *first);
+            }
+            self.gl.disable(glow::CULL_FACE);
+            self.gl.bind_vertex_array(Some(self.vertices));
+        }
+    }
+
+    /// Fill a texture with what a full-screen program draws, once, with all its smaller sizes. It goes on past its right edge from its left
+    /// one. It is drawn twice as fine if the card has room for that, and the card gets it in pieces, so the desktop stays responsive.
+    pub fn map(&self, program: &Program, width: u32, height: u32) -> Result<Texture, String> {
+        const PIECE: u32 = 512;
+        let made = self.target(width, height, Format::Fine)?;
+        let finer = if 2 * width.max(height) <= 8192 { Some(self.target(2 * width, 2 * height, Format::Fine)?) } else { None };
+        let drawn = finer.as_ref().unwrap_or(&made);
+        self.aim(drawn);
+        self.blend(Blend::Off);
+        self.start(program).set("u_map_size", [f64::from(drawn.width), f64::from(drawn.height)]);
+        unsafe {
+            self.gl.enable(glow::SCISSOR_TEST);
+            for y in (0..drawn.height).step_by(PIECE as usize) {
+                for x in (0..drawn.width).step_by(PIECE as usize) {
+                    self.gl.scissor(x as i32, y as i32, PIECE as i32, PIECE as i32);
+                    self.triangles(0..FULL);
+                    self.gl.finish();
+                }
+            }
+            self.gl.disable(glow::SCISSOR_TEST);
+            if let Some(finer) = finer {
+                let [w, h] = [width as i32, height as i32];
+                self.gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(finer.framebuffer));
+                self.gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(made.framebuffer));
+                self.gl.blit_framebuffer(0, 0, 2 * w, 2 * h, 0, 0, w, h, glow::COLOR_BUFFER_BIT, glow::LINEAR);
+                self.gl.delete_framebuffer(finer.framebuffer);
+                self.gl.delete_texture(finer.texture);
+            }
+            self.gl.delete_framebuffer(made.framebuffer);
+            self.mipmap(made.texture);
+            self.gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::REPEAT as i32);
+            match self.gl.get_error() {
+                glow::NO_ERROR => Ok(made.texture),
+                code => Err(format!("the graphics card could not draw a map of {width}x{height} (error {code:#x})")),
+            }
+        }
     }
 
     /// Hand the work so far to the graphics card without waiting for it.
@@ -356,7 +489,7 @@ impl Context {
 fn check(width: u32, height: u32, format: Format, data: Option<&[u8]>) {
     let bytes = match format {
         Format::Grey => 1,
-        Format::Rgba => 4,
+        Format::Rgba | Format::Fine => 4,
         Format::Pair | Format::Light => 8,
     };
     assert!(data.is_none_or(|d| d.len() == bytes * width as usize * height as usize), "a {width}x{height} picture's size");
@@ -583,7 +716,7 @@ mod wgl {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shaders::{FULL, RIBBON, STRIPS};
+    use crate::shaders::{RIBBON, STRIPS};
 
     /// Run with `cargo test -- --ignored`.
     #[test]

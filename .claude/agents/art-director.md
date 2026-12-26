@@ -16,7 +16,7 @@ How to add a style:
 - A style is one file, `shaders/scenes/<id>.glsl`, with a `/* meta {...} */` header. Nothing else in the engine or the app needs changing.
 - Give a new world `"roles": ["pick"]`. The owner can then try it from the app's Pick gallery, and "Fits each song" does not choose it by itself. Change it to `"main"` (with a `mood`) only when the owner says so.
 - Never rename or delete a scene that already exists. Songs' `*.look.json` sidecars name their scenes. Retire a scene with `"roles": ["legacy"]` instead.
-- At most 3 flashes a second over a quarter of the picture. `cargo run --example look -- qa <id> --song <file>` in `engine\` measures it.
+- Flashes have no limit (2026-12-26). `cargo run --example look -- qa <id> --song <file>` in `engine\` counts them: say in your report when a look goes over 3 a second.
 
 Checking your work:
 - Look at what you made, not only at numbers: the `look` tool's `sheet` and `qa` (docs/SCENES.md section 4), including full-size frames.

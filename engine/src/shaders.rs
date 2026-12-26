@@ -99,6 +99,61 @@ void main(){
     o_none = vec4(0.0);
 }";
 
+/// What a look with solid models knows of its camera, in every one of its stages.
+const CAMERA: &str = "
+uniform vec3 u_eye, u_right, u_up, u_ahead;   // where it is, and its three directions
+uniform float u_focal, u_near;                // the ray through p goes along u_focal * u_ahead + p.x * u_right + p.y * u_up; nothing is nearer than u_near
+";
+
+/// Places a point of a solid model. What is `far` ahead has the depth 0.5 - 0.5 * u_near / far, which is always less than the 0.5 of what
+/// fills the picture.
+const SOLID_VERTEX: &str = "
+layout(location = 0) in vec3 wfOn;
+layout(location = 1) in vec3 wfOut;
+layout(location = 2) in vec4 wfPlace;         // of the copy: where it is from the eye, and how large
+layout(location = 3) in vec4 wfTurn;
+uniform vec3 u_moved;                         // how far what is solid has moved since the middle of the frame, seen from the eye
+out vec3 wfAt, wfNormal, wfModel;
+flat out float wfSize;
+vec3 wfTurned(vec3 v){ return v + 2.0 * cross(wfTurn.xyz, cross(wfTurn.xyz, v) + wfTurn.w * v); }
+void main(){
+    wfModel = wfOn;
+    wfSize = wfPlace.w;
+    wfNormal = wfTurned(wfOut);
+    wfAt = wfPlace.xyz + u_moved + wfTurned(wfOn * wfPlace.w);
+    vec3 c = vec3(dot(wfAt, u_right), dot(wfAt, u_up), dot(wfAt, u_ahead));
+    gl_Position = vec4((u_focal * c.xy * u_res.y - 2.0 * u_jitter * c.z) / u_res, -u_near, c.z);
+}";
+
+const SOLID_FOOT: &str = "
+in vec3 wfAt, wfNormal, wfModel;
+flat in float wfSize;
+out vec4 o_color;
+void main(){
+    vec3 c = solid(wfAt, normalize(wfNormal), wfModel, wfSize);
+    if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
+    o_color = vec4(clamp(c, 0.0, 64.0), 0.0);
+}";
+
+/// The fragment stage of what a look has before and between its solid models without being solid.
+const VEIL_FOOT: &str = "
+layout(location = 0, index = 0) out vec4 o_light;
+layout(location = 0, index = 1) out vec4 o_through;
+void main(){
+    vec3 light = vec3(0.0), through = vec3(1.0);
+    float far = veil((gl_FragCoord.xy + u_jitter - 0.5 * u_res) / (0.5 * u_res.y), light, through);
+    if(!(far > u_near) || any(isnan(light)) || any(isinf(light)) || any(isnan(through))) discard;
+    gl_FragDepth = 0.5 - 0.5 * u_near / far;
+    o_light = vec4(clamp(light, 0.0, 64.0), 0.0);
+    through = clamp(through, 0.0, 1.0);
+    o_through = vec4(through, dot(through, vec3(1.0 / 3.0)));
+}";
+
+const MAP_FOOT: &str = "
+uniform vec2 u_map_size;
+out vec4 o_color;
+void main(){ o_color = vec4(clamp(map(gl_FragCoord.xy / u_map_size), 0.0, 1.0), 0.0, 1.0); }";
+
 /// Follows a scene's own source: calls its `scene()` and guards the result.
 const FOOT: &str = "
 #ifdef WF_PARTICLES
@@ -139,7 +194,7 @@ impl Source {
     pub fn scene(root: &Path, meta: &Value) -> Result<Self, String> {
         let id = meta.get("id").and_then(Value::as_str).ok_or("a scene's meta has no id")?;
         let body = read(root, "scenes", id)?;
-        let mut head = format!("{VERSION}{}\n", read(root, "lib", "common")?);
+        let mut head = format!("{VERSION}{}\n{}", read(root, "lib", "common")?, if solids(meta).is_some() { CAMERA } else { "" });
         let vertex = if particles(meta) == 0 {
             screen_vertex()
         } else {
@@ -158,6 +213,35 @@ impl Source {
     /// WF_HIDE defined as well.
     pub fn hiding(root: &Path, meta: &Value) -> Result<Option<Self>, String> {
         if ribbons(meta) == 0 || !hides(meta) { Ok(None) } else { Self::of_ribbons(root, meta, "#define WF_HIDE\n", HIDE_FOOT).map(Some) }
+    }
+
+    /// A scene's solid models, if it has some: its file once more, with WF_SOLID defined.
+    pub fn solids(root: &Path, meta: &Value) -> Result<Option<Self>, String> {
+        if solids(meta).is_none() {
+            return Ok(None);
+        }
+        let head = format!("{VERSION}{}\n{CAMERA}", read(root, "lib", "common")?);
+        Ok(Some(Self { vertex: format!("{head}{SOLID_VERTEX}"), fragment: Self::more(root, meta, "#define WF_SOLID\n", SOLID_FOOT)? }))
+    }
+
+    /// What it has before and between them that is not solid, if it says so: its file with WF_VEIL defined.
+    pub fn veil(root: &Path, meta: &Value) -> Result<Option<Self>, String> {
+        if solids(meta).is_none() || !is(meta, "veil") {
+            return Ok(None);
+        }
+        Ok(Some(Self { vertex: screen_vertex(), fragment: Self::more(root, meta, "#define WF_VEIL\n", VEIL_FOOT)? }))
+    }
+
+    /// One of the maps that a scene draws once, before anything else: its file with WF_MAP defined as the map's number.
+    pub fn map(root: &Path, meta: &Value, number: usize) -> Result<Self, String> {
+        Ok(Self { vertex: screen_vertex(), fragment: Self::more(root, meta, &format!("#define WF_MAP {number}\n"), MAP_FOOT)? })
+    }
+
+    /// A scene's file with something more defined, and another end.
+    fn more(root: &Path, meta: &Value, defined: &str, foot: &str) -> Result<String, String> {
+        let id = meta.get("id").and_then(Value::as_str).ok_or("a scene's meta has no id")?;
+        let camera = if solids(meta).is_some() { CAMERA } else { "" };
+        Ok(format!("{VERSION}{}\n{camera}{defined}#line 1\n{}{foot}", read(root, "lib", "common")?, read(root, "scenes", id)?))
     }
 
     fn of_ribbons(root: &Path, meta: &Value, more: &str, foot: &str) -> Result<Self, String> {
@@ -181,7 +265,22 @@ pub fn ribbons(meta: &Value) -> usize {
 
 /// Whether its ribbons say where they hide the full-screen pass, which then is not drawn there.
 fn hides(meta: &Value) -> bool {
-    meta.get("hides").and_then(Value::as_bool).unwrap_or(false)
+    is(meta, "hides")
+}
+
+fn is(meta: &Value, key: &str) -> bool {
+    meta.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Which solid models a scene has, if any (`flight::FIELDS`).
+pub fn solids(meta: &Value) -> Option<&str> {
+    meta.get("solids").and_then(Value::as_str)
+}
+
+/// How wide and high each of a scene's maps is for a picture of 1080 rows and more.
+pub fn maps(meta: &Value) -> Vec<(u32, u32)> {
+    let side = |v: &Value, k: usize| v[k].as_u64().unwrap_or(0) as u32;
+    meta.get("maps").and_then(Value::as_array).into_iter().flatten().map(|v| (side(v, 0), side(v, 1))).collect()
 }
 
 fn count(meta: &Value, key: &str) -> usize {

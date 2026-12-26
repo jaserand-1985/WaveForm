@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::analyze::{RATE, SR, mono};
 use crate::badge::Motion;
 use crate::climax::{Climax, Heard};
+use crate::flight::{self, Flight};
 use crate::growth::Growth;
 use crate::hits::ease;
 use crate::muster::{self, Muster};
@@ -18,7 +19,9 @@ use crate::projection::{EXACT, ExactEvent, Frames, Track, frame_at};
 use crate::quill::Quill;
 use crate::record::Record;
 use crate::rings::{HitTable, Style};
+use crate::story::{self, Part};
 use crate::structure::BANDS;
+use crate::tape::Tape;
 use crate::voltage::Discharge;
 use crate::wingbeat::Wingbeat;
 
@@ -56,6 +59,8 @@ pub struct Playback<'a> {
     wingbeat: OnceCell<Wingbeat>,
     quill: OnceCell<Quill>,
     muster: OnceCell<Muster>,
+    flight: OnceCell<Flight>,
+    tape: OnceCell<Tape>,
     clocks: Clocks,
 }
 
@@ -132,6 +137,8 @@ impl<'a> Playback<'a> {
             wingbeat: OnceCell::new(),
             quill: OnceCell::new(),
             muster: OnceCell::new(),
+            flight: OnceCell::new(),
+            tape: OnceCell::new(),
             clocks: Clocks::default(),
         })
     }
@@ -241,6 +248,47 @@ impl<'a> Playback<'a> {
             let hits: Vec<_> = self.table.rows.iter().map(|row| (f64::from(row[0]) / f.fps as f64, f64::from(row[5]))).collect();
             let [bass, level] = [&analysis.levels.bass, &analysis.levels.curve].map(|c| c.iter().copied().map(f64::from).collect::<Vec<_>>());
             Muster::new(&muster::Heard { long, drops: &self.drops(), beats: &analysis.swings(0., long), hits: &hits, bass: &bass, level: &level })
+        })
+    }
+
+    /// The flight through the rings for this song, worked out on first use.
+    pub fn flight(&self) -> &Flight {
+        let f = &self.frames;
+        self.flight.get_or_init(|| {
+            let (long, at) = (f.n as f64 / f.fps as f64, |frame: usize| frame as f64 / f.fps as f64);
+            let body = story::spans(f).iter().find(|s| s.part == Part::Verse).map_or((0., long), |s| (at(s.start), at(s.end)));
+            Flight::new(&flight::Heard { long, drops: &self.drops(), body, flow: &self.track.analysis.music.flow })
+        })
+    }
+
+    /// The whole song for a look that shows what was, made on first use.
+    pub fn tape(&self) -> &Tape {
+        let f = &self.frames;
+        self.tape.get_or_init(|| {
+            let big: Vec<f32> = (0..f.n).map(|i| f.scene_at(i, self.style)[3]).collect();
+            // Which hit was the last one, 0 to 63 and again from 0.
+            let mut hits = vec![0_u32; f.n];
+            for row in self.table.rows.iter().filter(|row| row[5] > 0.3) {
+                hits[(row[0].max(0.) as usize).min(f.n - 1)] += 1;
+            }
+            let count: Vec<f32> = hits
+                .iter()
+                .scan(0, |sum, n| {
+                    *sum += n;
+                    Some((*sum % 64) as f32 * 4. / 255.)
+                })
+                .collect();
+            // Where a song is loud all through, a drum stands out little: it counts as much as it does among those within a few seconds.
+            let far = 12. * f.fps as f32;
+            let strong: Vec<(f32, f32)> =
+                self.table.rows.iter().map(|row| row[0].max(0.)).map(|at| (at, self.table.at((at as usize).min(f.n - 1)).kick)).collect();
+            let around = |i: usize| {
+                let first = strong.partition_point(|&(at, _)| at < i as f32 - far);
+                let near = strong[first..].iter().take_while(|&&(at, _)| at < i as f32 + far);
+                near.map(|&(at, kick)| kick * (1. - (at - i as f32).abs() / far)).fold(0.12, f32::max)
+            };
+            let drum = |i: usize| (self.table.at(i).kick / around(i)).min(1.).powf(0.8) * (0.25 + 0.75 * big[i]);
+            Tape::new(f.n, f.fps, |i| [drum(i), f.scalars.bass[i], f.scalars.level[i], count[i]])
         })
     }
 

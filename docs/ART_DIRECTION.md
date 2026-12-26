@@ -202,8 +202,8 @@ you can point at and say "that is the music".
 7. **Finish.** No faceting, banding, stepping or shimmering lines. Thin lines are at least
    1.5 px wide and anti-aliased against `px = 2.0 / u_res.y`. A raymarch that shows its steps is
    a bug.
-8. **No flashing.** The measured limits in `docs/SCENES.md` hold for every scene with its ring
-   and cover on.
+8. **Light goes with the music.** Flashes on the beat have no limit (the user, 2026-12-26). `qa` counts them, and a look that
+   goes over 3 a second is named as one that does.
 
 ## 3. The disc system (engine contract)
 
@@ -355,8 +355,8 @@ engine, picker and tool code and run renders; they do not change how a scene loo
   composition asks for it, and report what you chose.
 - Done means:
   1. `previews/review/<scene>.jpg` shows a scene you would sign.
-  2. `qa` on "Break The Sky" and on one calm song ("Sea of Glass"): `flash` at most 3 (aim for 2),
-     `over%` 0, `dark%` 0, `fog%` under 2, `jump` under 15, `drop/x` above 1.2.
+  2. `qa` on "Break The Sky" and on one calm song ("Sea of Glass"): `flash` and `over%` told, not limited,
+     `dark%` 0, `fog%` under 2, `jump` under 15, `drop/x` above 1.2.
   3. Frame cost within the budget in `docs/SCENES.md`.
   4. The meta has `mood` (energy, brightness; see the table in section 6), `disc`, `rings`,
      `ring_fx`, and an `affinity` list of obvious words only.

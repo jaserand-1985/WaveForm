@@ -593,7 +593,7 @@ fn made(started: Instant, flashes: &[f64], fps: u32, coder: &Coder, note: Option
     Made { seconds: started.elapsed().as_secs_f64(), flash, flash_over, encoder: coder.words(), note }
 }
 
-/// The most flashes in a second, and for how many seconds there are too many.
+/// The most flashes in a second, and for how many seconds there are more than `flash::LIMIT`.
 fn worst(flashes: &[f64], fps: u32) -> (f64, f64) {
     (flashes.iter().copied().fold(0., f64::max), flashes.iter().filter(|&&f| f > flash::LIMIT).count() as f64 / f64::from(fps))
 }
