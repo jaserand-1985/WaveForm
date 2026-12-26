@@ -506,6 +506,36 @@ void ribbon(out vec3 light, out vec3 through){
   that vertex stage whatever `hides()` does not need. `through` still lets light through there, but what is behind is black; what should
   still glimmer through is added to `light` (Inscribed's `clearly()`). It took Inscribed from 195 to 124 ms a frame at 4K.
 
+## 1f. Solid models and maps
+
+A look can have real models that hide each other and what is behind them: thousands of copies, each only as fine as its size in the
+picture asks. **First Light** (`first_light.glsl`, **Look → Pick**) flies through the ice of a planet's rings with them. Everything is
+drawn from its moment alone, so parts, previews and a render that goes on work as in every look.
+
+| Key | What it does |
+|---|---|
+| `"solids": "ice"` | The look has a camera, and models in front of it. `engine/src/solid.rs` makes their shapes, `engine/src/flight.rs` flies the eye and lays the ice. Another kind of model is another name in `flight::FIELDS`. Not together with `ribbons` or `feedback`. |
+| `"veil": true` | It has something thin before and between the models as well, such as the rings. |
+| `"maps": [[4096, 2048], …]` | Up to four pictures that the look draws once, when it is chosen: what is too much work for every frame. The sizes are for 1080 rows and more, half of that under 1080 and a quarter under 400. Each point has two numbers from 0 to 1. |
+
+The scene file is compiled once more for each, with one name defined:
+
+| Defined | What the file gives | |
+|---|---|---|
+| `WF_SOLID` | `vec3 solid(vec3 at, vec3 normal, vec3 on, float size)` | The light of a point on a model: where it is from the eye, which way it faces, where it is on the model (within 1 of its middle), and how large the copy is. The engine has placed it. |
+| `WF_VEIL` | `float veil(vec2 p, inout vec3 light, inout vec3 through)` | How far ahead the thin thing is (0: not here), its own light, and how much of each color goes through it. |
+| `WF_MAP` n | `vec2 map(vec2 uv)` | Map n, which the other stages read as `u_map0` to `u_map3`. It is drawn twice as fine and halved, and goes on past its right edge from its left one. |
+
+- `scene()` is not even run where a model is. Particles are drawn at infinity: a model hides them, the veil lies over them.
+- The camera: `u_eye`, `u_right`, `u_up`, `u_ahead`, `u_focal`. The ray through `p` goes along `u_focal * u_ahead + p.x * u_right + p.y * u_up`.
+- `u_tape` with `u_tape_pace` is the whole song, so a look can show what was heard at any moment (`heard()` in First Light): how hard the drums hit
+  (against those within a few seconds, so a song that is loud all through still has drums), the bass, how loud it is, the number of the last hit.
+- A copy that is small against its way from one sub-frame to the next would be a trail of dots: it is left out. Where all of them rush by, as when
+  the eye goes through the rings, the frame is made of up to four times as many pictures.
+- What it costs: 15 to 26 ms a frame at 1440p with 4 samples on an RTX 2060 SUPER, and about 3 s for the maps when the look is chosen.
+- Fine lines in a map need a map that is drawn finer than they are. The planet's clouds follow the wind back 80 short steps; 40 long ones made
+  them grainy.
+
 ## 2. Art direction (the rules that make it look expensive)
 
 1. **Dark stage, bright hero.** Background stays below ~0.05 linear; one clear subject carries

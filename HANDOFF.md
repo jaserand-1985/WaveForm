@@ -35,6 +35,20 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Still Python: `tests\api_test.py` (it asks `WaveForm.exe` what the app asks), scripts in `tools\`, CI's `reference` job.
   `tools\drop_score.py` scores the Python drop finder only: before the Rust finder is changed it needs a Rust counterpart.
 
+## First Light: solid models in WaveForm's own renderer (2026-12-26; not released)
+
+- The user of this fork asked what 3D drawing inside WaveForm would take, had a ten-second test of it made in another engine (Bevy), and said
+  "Build it in". Nothing was taken from Bevy: the OpenGL renderer draws models with depth and copies itself now, so the app needs nothing
+  more to install and is no larger for it (20.2 MB). `docs/SCENES.md`, 1f, is how a look uses it.
+- New: `engine/src/solid.rs` (shapes, which copies are seen and how fine), `flight.rs` (the way through the rings for a song, the sunrise, the
+  ice), `tape.rs` (the whole song as a texture), `shaders/scenes/first_light.glsl`.
+- The flight's tests run on seven made-up songs: the moon is always in the picture, also square and upright; the sun is hidden just before a
+  drop and out just after it; nothing jumps; the eye never touches a rock.
+- No real song has been rendered with it yet, and the user has not judged it: its role is `"pick"`.
+- `docs/UNREAL_OR_WAVEFORM.md` says when a picture is worth Unreal. Being built: a song's footage in pieces, so that Unreal draws only its own parts.
+- Flashes have no limit any more ("Remove that limiter for flashes"). The app never held any back, it marked videos: now it only says so.
+  Looks that were made calmer for the limit are as they were.
+
 ## Footage: the look that shows a video from another program (2026-12-24; not released)
 
 - The owner of this copy, on videos that Unreal Engine draws: "Yes, plan it", then "Build it".

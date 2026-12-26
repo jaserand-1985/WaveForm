@@ -69,6 +69,8 @@ delete.
   renders two short synthetic songs through it (draft, temp folder).
 - New visual styles: one file in `shaders\scenes\` (`docs/SCENES.md`, section 4b for the app and updates), role
   `"pick"` until the owner approves it. The `art-director` agent (`.claude\agents\art-director.md`, Fable) does this work.
+- **Unreal or WaveForm** (the user of this fork, 2026-12-26): decide for each part of a song which of the two draws it, with
+  `docs/UNREAL_OR_WAVEFORM.md`, and say why in one line. Bodies, faces and places seen near by: Unreal. Light, space, glass, water: WaveForm.
 - You cannot hear the songs. Drop and kick timing is the owner's to judge; your checks are stills, frame pulls and
   measurements. `tools\drop_reel.py` makes the videos they check drops with.
 

@@ -79,6 +79,12 @@ the song's sound. In the longest break they lie in the mud and the rain; with th
 another, until all of them are there. A messenger's torch goes along the horizon meanwhile, from the left to a small fire
 at home on the right, and gets there as the song ends.
 
+**First Light**, under **Pick**, flies through the rings of a giant planet, low among thousands of rocks of ice. Each drop is a
+sunrise: the sun comes out from behind the planet on the first beat, its light runs over the rings, and you rise out of the
+ice. In a long break you dive under the rings and see the light fall through them. Each ring lights up with its own note, and
+every drum sends a wave of light out from the planet and lightning through its clouds. A small moon goes along the gap in the
+rings, from the left to the right, and is across when the song ends.
+
 **Cathedral**, under **Pick**, makes the song's cover the great window of a dark nave standing in still water. Notes
 light the window's petals and run down the vault toward you, and candles burn as tall as their pitch is loud. The light
 drains away while a drop builds; when it lands the walls turn to stained glass and panes of it float in the air.
