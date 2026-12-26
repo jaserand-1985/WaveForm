@@ -873,23 +873,20 @@ pub fn cmd_footage(root: &Path, req: &Value) -> Result<i32, String> {
     let before = footage::of(&cfg, &title);
     let pieces = req.get("set").map_or_else(|| Ok(before.clone()), footage_set)?;
 
+    // The video's frames are where it is judged, and a draft has half as many.
+    let quality = req.get("quality").and_then(Value::as_str).or(cfg["video"]["quality"].as_str()).unwrap_or("high");
+    let fps = cfg["quality"][quality]["fps"].as_u64().ok_or_else(|| format!("no quality called \"{quality}\""))? as usize;
+    let look = req.get("look").and_then(Value::as_str).map(|look| footage_look(root, &cfg, look, req)).transpose()?;
     let track = Track::decode(&song, cfg["timing"]["trim_silence"].as_bool().unwrap_or(true))?;
-    let fps = RATE as usize;
-    let frames = track.analysis.project(&track.analysis.events(&song, &cfg)?, fps)?;
-    let seconds = frames.n as f64 / fps as f64;
-    let on_screen = match req.get("look").and_then(Value::as_str) {
-        None => vec![true; frames.n],
-        Some(look) => stage::shows_footage(root, &cfg, &footage_look(root, &cfg, look, req)?, &frames),
-    };
-    let film = Footage::open(&pieces, (16, 16), fps, seconds);
-    let told = film.told();
+    let (film, on_screen) = footage_in(root, &cfg, (&song, &track), look.as_ref(), fps, &pieces)?;
+    let (told, seconds) = (film.told(), on_screen.len() as f64 / fps as f64);
     if req.get("set").is_some() {
         // One that cannot be read is not taken. One that the song has stays until it is taken away, whatever became of its file.
         let new = |piece: &Piece| before.iter().all(|have| have.file != piece.file);
         if let Some(why) = pieces.iter().zip(&told).filter(|(piece, _)| new(piece)).find_map(|(_, one)| one["problem"].as_str()) {
             return Err(why.into());
         }
-        if let Some(late) = pieces.iter().find(|piece| piece.at >= seconds) {
+        if let Some(late) = pieces.iter().find(|piece| (piece.at * fps as f64).round() >= on_screen.len() as f64) {
             let name = late.file.file_name().unwrap_or_default().to_string_lossy();
             return Err(format!("\"{name}\" would begin at {}, and the song ends at {}.", clock(late.at), clock(seconds)));
         }
@@ -907,11 +904,25 @@ pub fn cmd_footage(root: &Path, req: &Value) -> Result<i32, String> {
     let to_ms = |t: f64| (t * 1000.).round() / 1000.;
     let missing: Vec<_> = film.gaps(&on_screen).iter().map(|gap| [to_ms(gap.from), to_ms(gap.to)]).collect();
     say(&json!({
-        "title": title, "footage": footage::kept(&pieces), "about": told.first().map(|one| &one["about"]), "pieces": told, "missing": missing,
+        "title": title, "footage": footage::kept(&pieces), "about": told.first().map(|one| &one["about"]), "pieces": told, "missing": missing, "fps": fps,
         // A song without footage has no problem yet.
         "problem": film.problem(&on_screen).filter(|_| !pieces.is_empty()),
     }));
     Ok(0)
+}
+
+/// A song's footage in a video of `fps` frames a second, and for each of these whether the look shows it. Without a look all do.
+pub(crate) fn footage_in(
+    root: &Path,
+    cfg: &Value,
+    (song, track): (&Path, &Track),
+    look: Option<&Look>,
+    fps: usize,
+    pieces: &[Piece],
+) -> Result<(Footage, Vec<bool>), String> {
+    let frames = track.analysis.project(&track.analysis.events(song, cfg)?, fps)?;
+    let on_screen = look.map_or_else(|| vec![true; frames.n], |look| stage::shows_footage(root, cfg, look, &frames));
+    Ok((Footage::open(root, pieces, (16, 16), fps, frames.n as f64 / fps as f64), on_screen))
 }
 
 /// The pieces that a request sets: a file that starts with the song, or a list of files and where they begin, or none.

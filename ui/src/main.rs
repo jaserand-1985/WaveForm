@@ -527,7 +527,15 @@ impl App {
             Msg::Info { saves, result: Ok(info) } => {
                 self.loading = false;
                 self.info_error = None;
-                let info = *info;
+                let mut info = *info;
+                if saves != self.saves_sent {
+                    // Read before the last save: what a song's footage is has been told since (`footage_told`).
+                    for song in &mut info.songs {
+                        if let Some(known) = self.info.as_ref().and_then(|have| have.songs.iter().find(|s| s.title == song.title)) {
+                            song.footage.clone_from(&known.footage);
+                        }
+                    }
+                }
                 cache::forget_times(); // a song or shader may have changed since
                 self.absent.clear();
                 let titles: Vec<String> = info.songs.iter().map(|s| s.title.clone()).collect();
@@ -721,7 +729,7 @@ impl App {
             Msg::Drops { song, result } => self.drops_saved(song, result),
             Msg::Colors { song, result } => self.colors_arrived(song, result),
             Msg::ColorsSaved { song, result } => self.colors_saved(song, result),
-            Msg::Footage { song, turn, result } => self.footage_told(song, turn, result),
+            Msg::Footage { song, turn, saved, result } => self.footage_told(song, turn, saved, result),
             Msg::Encoders(result) => {
                 self.gpu = match result {
                     Ok(Some(maker)) => GpuCheck::Found(maker),
@@ -2037,7 +2045,7 @@ mod screen {
         // The engine tells of a file that is shorter than the song.
         let tell = |s: &mut Screen, told: serde_json::Value| {
             let turn = s.app.footage.turn();
-            s.app.footage_told(song.title.clone(), turn, Ok(Box::new(serde_json::from_value(told).unwrap())));
+            s.app.footage_told(song.title.clone(), turn, false, Ok(Box::new(serde_json::from_value(told).unwrap())));
             s.settle();
         };
         let about = |seconds: f64| json!({"width": 2560, "height": 1440, "fps": 60.0, "seconds": seconds});
@@ -2066,9 +2074,9 @@ mod screen {
 
         // One that cannot be read says why, and an answer about another song or to an older question says nothing.
         let turn = s.app.footage.turn();
-        s.app.footage_told("Another Song".into(), turn, Err("no".into()));
-        s.app.footage_told(song.title.clone(), turn - 1, Err("late".into()));
-        s.app.footage_told(song.title.clone(), turn, Err("This is not a video.".into()));
+        s.app.footage_told("Another Song".into(), turn, false, Err("no".into()));
+        s.app.footage_told(song.title.clone(), turn - 1, false, Err("late".into()));
+        s.app.footage_told(song.title.clone(), turn, false, Err("This is not a video.".into()));
         s.settle();
         assert!(s.says("This is not a video.") && !s.says("late"));
         // Another song has none.
@@ -2079,6 +2087,102 @@ mod screen {
         // A story that has the look in one part needs footage there only, and the next piece would begin with it.
         tell(&mut s, json!({"footage": null, "pieces": [], "missing": [[42.5, 61.867]], "problem": null}));
         assert!(s.says("none picked yet, needed from 0:42.5 to 1:01.867") && s.says("0:42.5"));
+    }
+
+    /// The look Footage picked, with two songs in the list and the first one shown.
+    fn footage_screen() -> Screen {
+        let mut app = app();
+        if let Some(info) = app.info.as_mut() {
+            info.visuals.push(model::Visual { id: "footage".into(), title: "Footage".into(), kind: "pick".into(), ..Default::default() });
+            info.songs.push(model::Song { title: "B Song".into(), seconds: 120.0, ..info.songs[0].clone() });
+        }
+        (app.mode, app.picked) = (LookMode::Pick, "footage".into());
+        let mut s = Screen::sized(app, Vec2::new(1280.0, 1200.0));
+        s.settle();
+        s
+    }
+
+    /// The engine's answer about files that begin at these moments.
+    fn footage_of(files: &[(&str, f64)], missing: &[(f64, f64)]) -> std::result::Result<Box<model::Footage>, String> {
+        let about = json!({"width": 2560, "height": 1440, "fps": 60.0, "seconds": 9.0});
+        let list: Vec<_> = files.iter().map(|(file, at)| json!({"file": file, "at": at, "about": about})).collect();
+        Ok(Box::new(serde_json::from_value(json!({"footage": list, "pieces": list, "missing": missing})).unwrap()))
+    }
+
+    /// Answers come in any order. What was saved last is what a song has, whatever an older question brings and whichever song is shown.
+    #[test]
+    fn a_late_answer_does_not_undo_a_songs_footage() {
+        let mut s = footage_screen();
+        let has =
+            |s: &Screen, k: usize| s.app.info.as_ref().unwrap().songs[k].footage.iter().map(|p| p.file.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let list = |s: &Screen, k: usize, footage: Vec<waveform_engine::footage::Piece>| {
+            let mut info = s.app.info.clone().unwrap();
+            info.songs[k].footage = footage;
+            Ok(Box::new(info))
+        };
+        let (question, songs_asked) = (s.app.footage.turn(), s.app.saves_sent);
+        let save = s.app.footage.save();
+        s.app.footage_told("A Song".into(), save, true, footage_of(&[("a.mp4", 10.0), ("b.mp4", 20.0)], &[]));
+        assert_eq!(has(&s, 0), ["a.mp4", "b.mp4"]);
+        let still = s.app.still(&s.app.info.as_ref().unwrap().songs[0].clone(), "footage", Moment::Drop);
+        // The question from before it, and the list of songs from before it.
+        s.app.footage_told("A Song".into(), question, false, footage_of(&[("a.mp4", 10.0)], &[(20.0, 30.0)]));
+        let (ctx, old) = (s.ctx.clone(), list(&s, 0, vec![]));
+        s.app.handle(&ctx, engine::Msg::Info { saves: songs_asked, result: old });
+        s.settle();
+        assert_eq!(has(&s, 0), ["a.mp4", "b.mp4"]);
+        assert!(s.words.iter().any(|w| w.starts_with("a.mp4")) && s.words.iter().any(|w| w.starts_with("b.mp4")));
+        assert_eq!(s.app.still(&s.app.info.as_ref().unwrap().songs[0].clone(), "footage", Moment::Drop), still);
+        // A list that was asked for after it is believed.
+        let new = list(&s, 1, vec![waveform_engine::footage::Piece { file: "x.mp4".into(), at: 0.0 }]);
+        let count = s.app.saves_sent;
+        s.app.handle(&ctx, engine::Msg::Info { saves: count, result: new });
+        assert_eq!((has(&s, 0).len(), has(&s, 1)), (2, vec!["x.mp4".to_string()]));
+
+        // Another song is shown while the first one's is being saved: it is asked about at once, and has nothing of the first one's.
+        let save = s.app.footage.save();
+        s.app.selected = ["B Song".to_string()].into();
+        s.settle();
+        let question = s.app.footage.turn();
+        assert!(question > save && s.words.iter().any(|w| w.starts_with("x.mp4")) && !s.words.iter().any(|w| w.starts_with("a.mp4")));
+        s.app.footage_told("A Song".into(), save, true, footage_of(&[("a.mp4", 10.0), ("b.mp4", 20.0), ("c.mp4", 30.0)], &[]));
+        s.app.footage_told("B Song".into(), question, false, footage_of(&[("x.mp4", 0.0)], &[(9.0, 120.0)]));
+        s.settle();
+        assert_eq!((has(&s, 0).len(), has(&s, 1)), (3, vec!["x.mp4".to_string()]));
+        assert!(s.says("0:09.0") && s.find("Choose…").is_some());
+        // Nor is it lost when that could not be saved.
+        s.app.footage_told("A Song".into(), save, true, Err("The disk is full.".into()));
+        s.settle();
+        assert!(s.says("A Song: not saved. The disk is full.") && has(&s, 0).len() == 3);
+    }
+
+    /// Where the next file begins is where one is missing in a video of the quality chosen, once the engine has said so. Till then
+    /// none can be chosen, for it would begin with the song. One that takes another one's place says that it does.
+    #[test]
+    fn the_next_footage_begins_where_some_is_missing() {
+        let mut s = footage_screen();
+        assert!(s.find("Reading…").is_some() && s.find("Choose…").is_none() && !s.says("0:00.0"));
+        let tell = |s: &mut Screen, files: &[(&str, f64)], missing: &[(f64, f64)]| {
+            let turn = s.app.footage.turn();
+            s.app.footage_told("A Song".into(), turn, false, footage_of(files, missing));
+            s.settle();
+        };
+        tell(&mut s, &[], &[(42.5, 61.0)]);
+        assert!(s.find("Choose…").is_some() && s.says("0:42.5"));
+        tell(&mut s, &[("a.mp4", 42.5)], &[(51.5, 61.0)]);
+        assert!(s.find("Choose…").is_some() && s.says("0:51.5"));
+        // Another number of frames a second is another question. The same one is not.
+        let turn = s.app.footage.turn();
+        for (quality, more) in [("4k", 0), ("draft", 1), ("standard", 2)] {
+            s.app.settings = json!({"video": {"quality": quality}});
+            s.settle();
+            assert_eq!(s.app.footage.turn(), turn + more, "{quality}");
+            assert_eq!(s.find("Choose…").is_some(), more == 0, "{quality}");
+        }
+        assert!(s.words.iter().any(|w| w.starts_with("a.mp4")), "what was told stays in sight");
+        // Nothing is missing: a file would take the place of the first one, not begin with the song.
+        tell(&mut s, &[("a.mp4", 42.5), ("b.mp4", 51.5)], &[]);
+        assert!(s.find("Replace…").is_some() && s.find("Choose…").is_none() && s.says("0:42.5") && !s.says("0:00.0"));
     }
 
     #[test]

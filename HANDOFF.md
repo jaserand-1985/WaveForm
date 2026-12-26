@@ -61,6 +61,20 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Play opens the next piece a second before it comes (`Footage::ready`); a video waits for it.
 - No real song has been made with pieces yet.
 
+Codex reviewed it (2026-12-26). All seven findings held and are fixed, each with a test that fails on the old code:
+
+- Judged at the rate of the quality chosen (`footage_in`): Draft could refuse what the app had passed.
+- Frames show at their own times (`About::times`, read once with ffprobe, kept in `.cache/footage`). Before, an uneven file showed
+  another frame after a jump than when played through.
+- A late answer cannot undo a newer save, and no file can be chosen before the app knows where one is missing (`FootageRow`, `footage_told`).
+- Two pieces on one frame of the video are refused. A dissolve is over before the piece that comes in ends.
+- Jumping about in Play leaves no more files open than those that show and the one that comes next.
+- The note beside a video tells which files are in which part after one was made again (`footage`, `footage_redone`; `docs/FOOTAGE.md`).
+
+Still so: the note's drops and colors are those of the last part made again. The row judges by the Quality chosen beside Render, not by
+the one that a song waits in the queue with. Codex also proposed a planner that lists the shots a song needs from Unreal, on top of `missing` and `score`.
+It is not begun.
+
 ## Footage: the look that shows a video from another program (2026-12-24; not released)
 
 - The owner of this copy, on videos that Unreal Engine draws: "Yes, plan it", then "Build it".

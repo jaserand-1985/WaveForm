@@ -84,6 +84,8 @@ pub enum Msg {
         song: String,
         /// Which of the questions this answers (`FootageRow::turn`).
         turn: u64,
+        /// It was told what the footage shall be, and so knows best.
+        saved: bool,
         result: Result<Box<crate::model::Footage>, String>,
     },
     /// The graphics card encoder a render here would use (`encoders`): its maker, or None when no card's works.
@@ -545,17 +547,18 @@ impl Engine {
         self.ask("colors", json!({"song": song, "set": own}), move |result| Msg::ColorsSaved { song: title, result });
     }
 
-    /// What the videos are that a song has for its picture in the look "Footage" (`footage`), and where `look`, which shows
-    /// them, would have none; with `set` the song gets these.
-    pub fn footage(&self, song: &str, look: &Set, set: Option<&[Piece]>, turn: u64) {
-        let mut request = json!({"song": song, "look": look.look, "drop_look": look.drop, "parts": look.parts});
+    /// What the videos are that a song has for its picture in the look "Footage" (`footage`), and where a video of `quality`
+    /// with `look`, which shows them, would have none; with `set` the song gets these.
+    pub fn footage(&self, song: &str, look: &Set, quality: &str, set: Option<&[Piece]>, turn: u64) {
+        let mut request = json!({"song": song, "look": look.look, "drop_look": look.drop, "parts": look.parts, "quality": quality});
         if let Some(pieces) = set {
             request["set"] = waveform_engine::footage::kept(pieces);
         }
-        let title = song.to_string();
+        let (title, saved) = (song.to_string(), set.is_some());
         self.ask("footage", request, move |result| Msg::Footage {
             song: title,
             turn,
+            saved,
             result: result.and_then(|v| serde_json::from_value(v).map(Box::new).map_err(|e| format!("The engine's answer was not understood: {e}"))),
         });
     }

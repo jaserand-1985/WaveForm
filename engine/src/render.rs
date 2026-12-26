@@ -403,7 +403,7 @@ impl Renderer {
             landed: Cell::new(0),
             tape: context.texture(tape::COLS as u32, tape::ROWS as u32, Format::Rgba, None)?,
             taped: Cell::new(0),
-            footage: RefCell::new(Footage::open(&[], (width, height), 60, 0.)),
+            footage: RefCell::new(Footage::open(root, &[], (width, height), 60, 0.)),
             film: context.texture(1, 1, Format::Rgba, Some(&[0; 4]))?,
             noise: context.cube(64, &Stream::noise().bytes(4 * 64 * 64 * 64))?,
             black: context.texture(1, 1, Format::Rgba, Some(&[0; 4]))?,
@@ -519,7 +519,7 @@ impl Renderer {
         if have.is(pieces, self.size, fps, seconds) {
             return Ok(());
         }
-        *have = Footage::open(pieces, self.size, fps, seconds);
+        *have = Footage::open(&self.root, pieces, self.size, fps, seconds);
         if !pieces.is_empty() {
             self.context.free(self.film);
             self.film = self.context.texture(self.size.0, self.size.1, Format::Rgba, None)?;
@@ -530,6 +530,11 @@ impl Renderer {
     /// Why no video can be made with that footage, which is on screen in these frames (`Footage::problem`).
     pub fn unfilmed(&self, on_screen: &[bool]) -> Option<String> {
         self.footage.borrow().problem(on_screen)
+    }
+
+    /// The files of that footage (`Footage::made_with`).
+    pub fn filmed_with(&self) -> Value {
+        self.footage.borrow().made_with()
     }
 
     /// Have the footage at hand that comes on screen soon after frame `i` (`Footage::ready`).

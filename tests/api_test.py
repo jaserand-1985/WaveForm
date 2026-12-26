@@ -378,6 +378,25 @@ if True:
         (Path(d) / "two.mp4").unlink()
         code, out, _ = call("footage", {**story, "set": [two]})
         assert code == 0 and "not there any more" in out[0]["problem"] and out[0]["pieces"][0]["about"] is None, out
+        # Judged at the rate of the quality asked for, as the video is. 601 frames at 60 a second are 301 at 30, a sixtieth of a
+        # second more: a clip of 9.02 s is enough for High and too short for Draft, which then makes no video, and says the same.
+        code, out, _ = call("footage", {**story, "quality": "nonsense"})
+        assert code == 2 and "nonsense" in out[0]["message"], out
+        odd, clip = ROOT / "songs" / "Odd Length.wav", Path(d) / "nearly.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.5*sin(400*t)*exp(-12*mod(t\\,0.5)):s=48000", "-af", "atrim=end_sample=480800", str(odd)], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=50", "-frames:v", "451", "-pix_fmt", "yuv420p", str(clip)], check=True)
+        said = {}
+        for quality, change in (("high", {"set": str(clip)}), ("draft", {}), ("4k", {}), (None, {})):
+            code, out, err = call("footage", {"song": "Odd Length", "look": "footage", **({"quality": quality} if quality else {}), **change})
+            assert code == 0 and out[0]["fps"] == (30 if quality == "draft" else 60), (out, err[-800:])
+            said[quality] = out[0]["problem"], out[0]["missing"]
+        print("at each quality:", said)
+        assert said["high"] == said["4k"] == said[None] == (None, []) and said["draft"][1][0][0] == 9.033 and "nearly.mp4" in said["draft"][0], said
+        code, out, err = call("render", {"songs": ["Odd Length"], "look": "footage", "quality": "draft", "settings": {"output_dir": str(Path(d) / "out")}})
+        print("a draft of it:", code, out[-1])
+        assert code != 0 and any(said["draft"][0] in e.get("message", "") for e in out) and not list((Path(d) / "out").glob("*.mp4")), (out, err[-800:])
+        call("footage", {"song": "Odd Length", "set": None})
+        odd.unlink()
         # The song written down for the program that makes footage: a row for each frame.
         code, out, err = call("score", {"song": title, "fps": 30, "out": str(Path(d) / "score.json")})
         score = json.loads((Path(d) / "score.json").read_text(encoding="utf-8"))

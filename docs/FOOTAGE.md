@@ -15,12 +15,14 @@ rest. Which of the two draws what is decided with [UNREAL_OR_WAVEFORM.md](UNREAL
 3. Add each file with the second of the song where it begins. The field holds the first second that has none.
 
 - A piece shows from its second on until it ends or the next one begins. It begins on the video's frame that is nearest to its second.
+  Two that begin on the same frame are refused, for one of them would never show. A draft has 30 frames a second in place of 60, so two
+  that begin a sixtieth apart can meet there only.
 - Footage has to be there only while the look is on screen, coming and going included. Everywhere else none is needed, and a file that
   is too long is no harm. Where some is missing no video is made, and the message names the seconds and the file that ends too soon.
 - **Joins.** A look of WaveForm's and footage blend as two looks of a story do: a drop cuts in as it lands, everywhere else one look opens
   out of the other. Two pieces that follow each other are cut, frame to frame, which nobody sees when the second goes on with the
   picture the first ends with. For a dissolve let the first go on after the second has begun: it takes as long as both have pictures, a
-  second at most. For a cut on a drop let it end there.
+  second at most, and is over with the last frame of the shorter one. For a cut on a drop let it end there.
 - Every frame depends on its moment alone. Make a part again, going on after a stop, pictures and Play work across every join.
 
 ## What a file has to be
@@ -29,7 +31,9 @@ rest. Which of the two draws what is decided with [UNREAL_OR_WAVEFORM.md](UNREAL
   song) and lasts as long as the look is on screen. At the song's end a second too short is let pass, and the last frame stays.
   Anywhere else only a tenth of a second is, where a file begins as well as where it ends: it may have a frame or two less than it was
   meant to have.
-- Any size and frame rate that ffmpeg reads. It is scaled to fill the picture, and what stands over at the sides or at the top is cut
+- Any size and frame rate that ffmpeg reads, an uneven one such as a phone's too: each frame shows when the file says it comes, counted
+  from the file's first picture. For that WaveForm reads through the whole file once, 2 to 3 s for 4 to 5 GB, and keeps what it found in
+  `.cache/footage` until the file changes. It is scaled to fill the picture, and what stands over at the sides or at the top is cut
   off. Best is the size and rate the video is made with (2560 × 1440, 60 a second).
 - Full quality: it is encoded once more. `libx264 -crf 8 -preset fast -pix_fmt yuv444p` or finer is enough. BT.709, and marked so.
 - Its own sound is not used.
@@ -38,7 +42,9 @@ rest. Which of the two draws what is decided with [UNREAL_OR_WAVEFORM.md](UNREAL
 ## In the app
 
 Pick the look, or a story that has it. The row under the gallery names the song's files, each with its beginning, size, speed and length.
-**Another begins at** and **Choose…** add one; one that begins at the same moment is replaced. **Remove** forgets one. The files stay where
+**Another begins at** and **Choose…** add one. The time there is where the first one is missing, and nothing can be chosen until WaveForm
+has worked that out. Where a file begins at that very moment the button says **Replace…**; with nothing missing that is the first file's
+beginning, so set another time to add one. **Remove** forgets one. All this is judged for the **Quality** chosen beside Render. The files stay where
 they are; only their paths are kept, in `user.json` under `footage`, by the song's title:
 
 ```json
@@ -48,7 +54,14 @@ they are; only their paths are kept, in `user.json` under `footage`, by the song
 }
 ```
 
-A file on its own begins with the song. The `.look.json` beside a video names the files that it was made with in the same way.
+A file on its own begins with the song.
+
+The `.look.json` beside a video says which files its picture is made of:
+
+| Key | What it holds |
+| --- | --- |
+| `footage` | when the whole video was made, for each file: `file`, `at`, its size in `bytes`, and when it was `written` (seconds since 1970), which tell two files of one name apart |
+| `footage_redone` | for each part made again since, the oldest first: `from`, `to` and the `footage` the song had then. Where two of them cover a moment the later one holds, and everywhere else `footage` does |
 
 ## The two commands
 
@@ -56,7 +69,8 @@ A file on its own begins with the song. The `.look.json` beside a video names th
 
 - `footage`: `{"song": <title>}` tells what a song has. `"set"` gives it others: a file, a list as in `user.json`, or null for none.
   A new file that is no video is refused. `"look"`, `"drop_look"` and `"parts"` name the look as for `still`
-  (`{"look": "first_light", "parts": {"drop": "footage", "last": "footage"}}`), and only what that look shows is judged; without them the whole song is.
+  (`{"look": "first_light", "parts": {"drop": "footage", "last": "footage"}}`), and only what that look shows is judged; without them the whole song is. `"quality"` is the one the video will have (the one
+  chosen in the app without it): a draft has half the frames, and what is just long enough for one can be a frame short for the other.
 
 | Key | What it holds |
 | --- | --- |
@@ -65,6 +79,7 @@ A file on its own begins with the song. The `.look.json` beside a video names th
 | `missing` | `[from, to]` in seconds of the song, each time that the look shows footage and there is none: what is still to be drawn |
 | `problem` | why no video can be made with it, in words |
 | `about` | what the first file is |
+| `fps` | the frames a second it was judged at |
 
 - `score`: `{"song": <title or file>, "fps": 60, "out": <file.json>}` writes the song down, so that the other program can move with it:
 

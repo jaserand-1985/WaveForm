@@ -26,17 +26,37 @@ use crate::{App, LookMode, Moment};
 /// The look that shows the song's footage (`shaders/scenes/footage.glsl`).
 const FOOTAGE: &str = "footage";
 
+/// All that the engine's answer about a song's footage depends on.
+#[derive(PartialEq)]
+struct Question {
+    song: String,
+    pieces: Vec<Piece>,
+    /// Which files these are now (`ages`).
+    ages: Vec<u64>,
+    /// What is on screen when.
+    look: String,
+}
+
+/// When each of the files was written.
+fn ages(pieces: &[Piece]) -> Vec<u64> {
+    pieces.iter().map(|piece| crate::cache::file_age(&piece.file.to_string_lossy())).collect()
+}
+
 /// What the Look column knows of the footage of the song shown.
 #[derive(Default)]
 pub struct FootageRow {
-    /// The song, its pieces, and what else the answer depends on, as the engine was asked about them last.
-    asked: Option<(String, Vec<Piece>, String)>,
+    /// What the engine was asked last.
+    asked: Option<Question>,
     /// Counts the questions: an answer to an older one is late.
     turn: u64,
     /// What each piece is, in words, or why it cannot be read.
     about: Vec<Result<String, String>>,
     missing: Vec<(f64, f64)>,
+    /// The engine has answered the last question, so `missing` is what is missing.
+    known: bool,
     problem: Option<String>,
+    /// Why another song's footage was not saved, when that one is not shown any more.
+    failed: Option<String>,
     saving: bool,
     /// Where the next piece shall begin, once somebody has set it.
     at: Option<f64>,
@@ -59,9 +79,18 @@ impl FootageRow {
         self.turn
     }
 
-    /// Where the next piece begins: where the first one is missing, unless it was set.
-    fn next(&self) -> f64 {
-        self.at.unwrap_or_else(|| self.missing.first().map_or(0.0, |gap| gap.0))
+    /// As when a file was chosen: the turn of the save.
+    #[cfg(test)]
+    pub fn save(&mut self) -> u64 {
+        (self.turn, self.saving) = (self.turn + 1, true);
+        self.turn
+    }
+
+    /// Where the next file begins, unless it was set: where the first one is missing. If none is, it is another one for the
+    /// first that there is. Not known until the engine has said what is missing.
+    fn next(&self, pieces: &[Piece]) -> Option<f64> {
+        let first = || self.missing.first().map(|gap| gap.0).or(pieces.first().map(|piece| piece.at)).unwrap_or(0.0);
+        self.at.or_else(|| self.known.then(first))
     }
 }
 
@@ -70,10 +99,15 @@ fn shows_footage(set: &Set) -> bool {
     set.look == FOOTAGE || set.drop.as_deref() == Some(FOOTAGE) || set.parts.values().any(|look| look == FOOTAGE)
 }
 
+/// The piece that begins at this moment.
+fn beginning(pieces: &[Piece], at: f64) -> Option<&Piece> {
+    pieces.iter().find(|piece| (piece.at * 1000.0).round() == (at * 1000.0).round())
+}
+
 /// A song's footage with one piece more, in place of one that begins at the same moment.
 fn with_piece(pieces: &[Piece], new: Piece) -> Vec<Piece> {
-    let begins = |piece: &Piece| (piece.at * 1000.0).round();
-    let mut all: Vec<Piece> = pieces.iter().filter(|piece| begins(piece) != begins(&new)).cloned().collect();
+    let same = beginning(pieces, new.at);
+    let mut all: Vec<Piece> = pieces.iter().filter(|piece| Some(*piece) != same).cloned().collect();
     all.push(new);
     all.sort_by(|a, b| a.at.total_cmp(&b.at));
     all
@@ -704,18 +738,24 @@ impl App {
 
     /// Which videos a song shows in the look "Footage", a line for each, and the way to add one: where it begins and its file.
     fn footage_row(&mut self, ui: &mut egui::Ui, song: &Song, set: &Set, window: Option<&eframe::Frame>) {
-        // What is on screen when, and which files they are now.
-        let ages: Vec<u64> = song.footage.iter().map(|piece| crate::cache::file_age(&piece.file.to_string_lossy())).collect();
-        let rest = json!([set.look, set.drop, set.parts, song.drops, song.kept, self.settings.pointer("/timing/drops"), ages]).to_string();
-        let asked = (song.title.clone(), song.footage.clone(), rest);
-        if self.footage.asked.as_ref() != Some(&asked) && !self.footage.saving {
+        // What is on screen when, in a video of the quality chosen, and which files they are now.
+        let (quality, fps) = self.info.as_ref().map_or_else(Default::default, |info| {
+            let quality = self.get_str(&["video", "quality"], &info.quality);
+            let fps = info.qualities.get(&quality).map_or(0, |q| q.fps);
+            (quality, fps)
+        });
+        let look = json!([set.look, set.drop, set.parts, song.drops, song.kept, self.settings.pointer("/timing/drops"), fps]).to_string();
+        let asked = Question { song: song.title.clone(), pieces: song.footage.clone(), ages: ages(&song.footage), look };
+        let before = self.footage.asked.as_ref();
+        // Not while this song's is being saved: the answer to that says it all.
+        if before != Some(&asked) && !(self.footage.saving && before.is_some_and(|q| q.song == asked.song)) {
             let turn = self.footage.turn + 1;
-            // Of the same song what is known stays till the answer comes.
-            let same = self.footage.asked.as_ref().is_some_and(|(title, pieces, _)| (title, pieces) == (&asked.0, &asked.1));
-            let known = if same { std::mem::take(&mut self.footage) } else { FootageRow::default() };
-            self.footage = FootageRow { asked: Some(asked), turn, ..known };
+            // Of the same song what was told stays in sight till the answer comes.
+            let same = before.is_some_and(|q| (&q.song, &q.pieces) == (&asked.song, &asked.pieces));
+            let told = if same { std::mem::take(&mut self.footage) } else { FootageRow::default() };
+            self.footage = FootageRow { asked: Some(asked), turn, known: false, ..told };
             if let Some(engine) = &self.engine {
-                engine.footage(&song.title, set, None, turn);
+                engine.footage(&song.title, set, &quality, None, turn);
             }
         }
 
@@ -748,64 +788,91 @@ impl App {
                 views::quiet(ui, self.footage.needed(song.seconds));
             }
             views::quiet(ui, if song.footage.is_empty() { "·  begins at" } else { "Another begins at" });
-            let mut at = self.footage.next();
+            let next = self.footage.next(&song.footage);
+            let mut at = next.unwrap_or(0.0);
             let time = egui::DragValue::new(&mut at)
                 .speed(0.1)
                 .range(0.0..=(song.seconds - 0.1).max(0.0))
                 .update_while_editing(false) // typing 1:25 does not go to 1 and 12 first
-                .custom_formatter(|t, _| exact_clock(t))
+                .custom_formatter(|t, _| if next.is_some() { exact_clock(t) } else { "\u{2026}".into() })
                 .custom_parser(parse_clock);
             let response = ui.add(time);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::SpinButton, true, "Begins at"));
             if response
-                .on_hover_text("The second of the song that the next video starts with: drag, or click and type. It is where the first one is missing until you change it")
+                .on_hover_text(
+                    "The second of the song that the next video starts with: drag, or click and type. It is where the first one is missing until you change it",
+                )
                 .changed()
             {
                 self.footage.at = Some(at);
             }
-            let choose = ui.add_enabled(!self.footage.saving, egui::Button::new(if self.footage.saving { "Reading…" } else { "Choose…" }));
-            if choose
-                .on_hover_text("A video this song shows from there on, full frame, until it ends or the next one begins. One that begins at the same moment is replaced. Its own sound is not used")
-                .clicked()
-                && let Some(file) = views::dialog(window).set_title("The video this song shows").add_filter("Videos", &["mp4", "mov", "mkv", "webm", "avi", "m4v"]).pick_file()
+            let ready = !self.footage.saving && (next.is_some() || self.footage.at.is_some());
+            let there = beginning(&song.footage, at).filter(|_| ready).map(|piece| piece.file.file_name().unwrap_or_default().to_string_lossy());
+            let word = match (ready, &there) {
+                (false, _) => "Reading…",
+                (true, None) => "Choose…",
+                (true, Some(_)) => "Replace…",
+            };
+            let tip = match &there {
+                None => "A video this song shows from there on, full frame, until it ends or the next one begins. Its own sound is not used".to_string(),
+                Some(name) => format!("Another video in place of \"{name}\", which begins at this moment. For one more set another beginning"),
+            };
+            if ui.add_enabled(ready, egui::Button::new(word)).on_hover_text(tip).clicked()
+                && let Some(file) =
+                    views::dialog(window).set_title("The video this song shows").add_filter("Videos", &["mp4", "mov", "mkv", "webm", "avi", "m4v"]).pick_file()
             {
                 change = Some(with_piece(&song.footage, Piece { file, at }));
             }
         });
-        if let Some(why) = &self.footage.problem {
+        for why in [&self.footage.problem, &self.footage.failed].into_iter().flatten() {
             ui.label(egui::RichText::new(why).font(theme::small()).color(theme::CAUTION));
         }
         if let (Some(pieces), Some(engine)) = (change, &self.engine) {
             self.footage.turn += 1;
-            engine.footage(&song.title, set, Some(&pieces), self.footage.turn);
-            (self.footage.saving, self.footage.problem) = (true, None);
+            engine.footage(&song.title, set, &quality, Some(&pieces), self.footage.turn);
+            (self.footage.saving, self.footage.problem, self.footage.failed) = (true, None, None);
         }
     }
 
-    /// The engine told what a song's footage is, or could not take the file picked.
-    pub fn footage_told(&mut self, song: String, turn: u64, result: Result<Box<crate::model::Footage>, String>) {
-        let listed = self.info.as_ref().and_then(|info| info.songs.iter().find(|s| s.title == song)).map(|s| &s.footage);
+    /// The engine told what a song's footage is, or could not take the file picked. Saves are written one after the other, so what
+    /// one of them tells is what is kept, whatever song is shown by now. An answer to a question is that only while it is the
+    /// last one asked: a save may have been written since it was read.
+    pub fn footage_told(&mut self, song: String, turn: u64, saved: bool, result: Result<Box<crate::model::Footage>, String>) {
+        let asked = self.footage.turn == turn && self.footage.asked.as_ref().is_some_and(|q| q.song == song);
+        if !saved && !asked {
+            return;
+        }
+        let mut changed = false;
         if let Ok(told) = &result
-            && listed.is_some_and(|pieces| *pieces != told.footage)
+            && let Some(listed) = self.info.as_mut().and_then(|info| info.songs.iter_mut().find(|s| s.title == song))
+            && listed.footage != told.footage
         {
             // It is part of the key of the song's pictures.
-            if let Some(listed) = self.info.as_mut().and_then(|info| info.songs.iter_mut().find(|s| s.title == song)) {
-                listed.footage = told.footage.clone();
-            }
+            listed.footage.clone_from(&told.footage);
+            changed = true;
+        }
+        if saved {
+            self.saves_sent += 1; // a list of songs that was asked for before this is older
+        }
+        if saved || changed {
             self.refresh();
         }
         let row = &mut self.footage;
-        let Some((title, pieces, _)) = row.asked.as_mut().filter(|_| row.turn == turn) else { return };
-        if *title != song {
+        if !asked {
+            if let Err(message) = result {
+                row.failed = Some(format!("{song}: not saved. {message}"));
+            }
             return;
         }
-        let set = std::mem::take(&mut row.saving);
+        (row.known, row.saving) = (true, false);
         match result {
             Ok(told) => {
-                if set {
+                if saved {
                     row.at = None;
                 }
-                *pieces = told.footage;
+                if let Some(question) = &mut row.asked {
+                    (question.ages, question.pieces) = (ages(&told.footage), told.footage);
+                }
                 let words = |piece: crate::model::FootagePiece| piece.about.map(|about| about.words()).ok_or(piece.problem.unwrap_or_default());
                 row.about = told.pieces.into_iter().map(words).collect();
                 (row.missing, row.problem) = (told.missing, told.problem);
@@ -1048,6 +1115,16 @@ mod tests {
         assert_eq!(with_piece(&one, piece("better.mp4", 0.0)), [piece("better.mp4", 0.0)]);
         let three = with_piece(&with_piece(&one, piece("last.mp4", 131.25)), piece("drop.mp4", 42.5));
         assert_eq!(three, [piece("whole.mp4", 0.0), piece("drop.mp4", 42.5), piece("last.mp4", 131.25)]);
+        assert_eq!((beginning(&three, 42.5004).map(|p| &p.file), beginning(&three, 42.6)), (Some(&three[1].file), None));
+        // It begins where somebody set it, or where the first one is missing, and nowhere before that is known.
+        let mut row = FootageRow { missing: vec![(9.5, 12.0)], ..Default::default() };
+        assert_eq!(row.next(&three), None);
+        row.known = true;
+        assert_eq!(row.next(&three), Some(9.5));
+        row.missing.clear();
+        assert_eq!((row.next(&three[1..]), row.next(&[])), (Some(42.5), Some(0.0)));
+        (row.known, row.at) = (false, Some(77.0));
+        assert_eq!(row.next(&three), Some(77.0));
         assert_eq!([0.0, 42.5, 96.233, 131.25, 59.9999].map(exact_clock), ["0:00.0", "0:42.5", "1:36.233", "2:11.250", "1:00.0"]);
         assert_eq!(["1:36.233", "2:11.25", "42.5"].map(parse_clock), [Some(96.233), Some(131.25), Some(42.5)]);
     }
