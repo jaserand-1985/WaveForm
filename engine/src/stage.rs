@@ -102,9 +102,10 @@ pub struct Act<'a> {
     pub cues: Vec<Cue>,
     /// What the owner's logo does in it.
     logo: Option<logo::Show>,
-    /// Why no video can be made of it: the footage it shows is missing or too short.
+    /// Why no video can be made of it: it shows footage where the song has none.
     pub unfilmed: Option<String>,
-    filmed: bool,
+    /// Per frame, whether a look on screen shows the song's footage.
+    films: Vec<bool>,
 }
 
 impl Act<'_> {
@@ -113,9 +114,9 @@ impl Act<'_> {
         self.logo.as_ref().map(|l| l.signs).unwrap_or_default()
     }
 
-    /// Whether one of its looks shows the song's own footage.
+    /// Whether it shows the song's own footage somewhere.
     pub fn films(&self) -> bool {
-        self.filmed
+        self.films.contains(&true)
     }
 
     /// Frames of the video before the song, in the dark, with the logo.
@@ -140,6 +141,23 @@ fn cast(look: &Look) -> Vec<(String, String)> {
         }
     }
     cast
+}
+
+/// Per frame, whether one of the looks that `filmed` names is on screen, coming and going included.
+fn films(cast: &[(String, String)], cues: &[Cue], filmed: impl Fn(&str) -> bool) -> Vec<bool> {
+    let filmed: Vec<bool> = cast.iter().map(|(id, _)| filmed(id)).collect();
+    cues.iter().map(|cue| [cue.from, cue.to].iter().any(|&k| filmed[k] && cue.shows(k))).collect()
+}
+
+/// Where a video of `look` would show the song's footage: `films` without a stage.
+pub fn shows_footage(root: &Path, cfg: &Value, look: &Look, frames: &Frames) -> Vec<bool> {
+    let cast = cast(look);
+    films(&cast, &cues(look, &cast, frames, share(cfg)), |id| scenes::reads_footage(root, id))
+}
+
+/// How much of the song the look of the drops gets at most, where nobody asked for one.
+fn share(cfg: &Value) -> f64 {
+    cfg["look"]["drop_scene_share"].as_f64().unwrap_or(0.35)
 }
 
 /// Which of the cast is on screen in each frame.
@@ -191,7 +209,7 @@ impl Stage {
         let on_drops = [Part::Drop, Part::Last].iter().find_map(|part| Some(&look.parts.get(part)?.look));
         let drop_meta = look.drop.as_ref().or(on_drops).map(|id| &self.scenes[id].meta);
         let show = Playback::new(&song.track, &song.events, fps, Style::from_mood(look.mood), meta, drop_meta)?;
-        let cues = cues(look, &cast, &show.frames, cfg["look"]["drop_scene_share"].as_f64().unwrap_or(0.35));
+        let cues = cues(look, &cast, &show.frames, share(cfg));
 
         self.draw.react = serde_json::from_value(json!(cover::reacting(cfg.get("react"), own))).map_err(|e| e.to_string())?;
         self.draw.framing = cover::framing(own);
@@ -240,15 +258,12 @@ impl Stage {
                 self.draw.layout = lyrics::LAYOUT;
             }
         }
-        let filmed = cast.iter().any(|(id, _)| self.scenes[id].reads("u_footage"));
-        let footage = footage::of(cfg, &song.title).filter(|_| filmed);
-        self.draw.set_footage(footage.as_deref())?;
-        let unfilmed = match filmed && footage.is_none() {
-            true => Some("The look \"Footage\" shows a video of your own, and this song has none yet. Choose it under the look.".to_string()),
-            false => self.draw.footage_ends(duration),
-        };
+        let films = films(&cast, &cues, |id| self.scenes[id].reads("u_footage"));
+        let footage = if films.contains(&true) { footage::of(cfg, &song.title) } else { vec![] };
+        self.draw.set_footage(&footage, fps, duration)?;
+        let unfilmed = self.draw.unfilmed(&films);
         let logo = self.logo(cfg)?.map(|logo| logo::Show::new(cfg, logo, duration, song.track.analysis.swings(logo::AHEAD, duration)));
-        Ok(Act { show, colors, look: look.clone(), palette, climax, cast, cues, logo, unfilmed, filmed })
+        Ok(Act { show, colors, look: look.clone(), palette, climax, cast, cues, logo, unfilmed, films })
     }
 
     /// The owner's logo, on the graphics card. One that cannot be used is left out, and the log says why.
@@ -304,6 +319,11 @@ impl Stage {
             }
         }
         Ok(())
+    }
+
+    /// Have the footage at hand that comes on screen soon after frame `i`. A video waits for it, Play cannot.
+    pub fn look_ahead(&self, act: &Act, i: usize) {
+        self.draw.ready_footage(&act.films, i);
     }
 
     /// Frame `i` on its own.

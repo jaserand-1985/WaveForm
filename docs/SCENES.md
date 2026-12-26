@@ -454,8 +454,8 @@ song has no room for is left out. A scene that wants these declares them itself.
 
 `footage.glsl` shows a video from another program (`docs/FOOTAGE.md`). A scene that declares `uniform sampler2D u_footage;
 uniform float u_has_footage;` itself is handed the frame of the song's footage that belongs to its moment, as wide and high as the
-picture, first row at the top, sRGB as in the file; `u_has_footage` is 0 when the song has none. The song needs one that is long enough
-before such a look can make a video. Three things in it are of use elsewhere:
+picture, first row at the top, sRGB as in the file; `u_has_footage` is 0 at a moment that has none. The song needs footage for every
+moment at which such a look is on screen before a video can be made. Three things in it are of use elsewhere:
 
 - `#define WF_LEAST -4.0`: a scene's light may go below 0 (1 without it), down to this. The tone map takes pure colors there.
 - `"build": 0.0` in the header's `post`: the darkening before a drop, times this.

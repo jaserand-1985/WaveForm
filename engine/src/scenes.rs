@@ -36,6 +36,12 @@ pub fn hex_to_linear(hexes: &[String]) -> Vec<[f32; 3]> {
         .collect()
 }
 
+/// Whether a scene shows the song's footage (`footage.rs`), for when it is not compiled.
+pub fn reads_footage(root: &Path, scene_id: &str) -> bool {
+    let path = root.join("shaders").join("scenes").join(format!("{scene_id}.glsl"));
+    fs::read_to_string(path).is_ok_and(|source| source.contains("uniform sampler2D u_footage;"))
+}
+
 /// Parse a scene's leading `/* meta {...} */` JSON comment (`gl.scene_meta`).
 pub fn scene_meta(root: &Path, scene_id: &str) -> Result<Value, String> {
     let path = root.join("shaders").join("scenes").join(format!("{scene_id}.glsl"));

@@ -208,8 +208,10 @@ Render column estimates the time and the disk space before you start.
 ## A video from another program
 
 The look **Footage** (Look, **Pick**) shows a video you made elsewhere, in Unreal Engine or Blender for instance, in place of a
-picture WaveForm draws. Pick it, press **Choose…** under the gallery and take the file. It has to start where the song starts and
-last as long; its own sound is not used. The video comes out with the song's sound, your logo at its beginning and end if you have
+picture WaveForm draws. Pick it, press **Choose…** under the gallery and take the file. It starts where the song starts and
+lasts as long; its own sound is not used. Or let it have only some parts of the song: give those the look Footage in a
+**Story**, and add a file for each with the second where it begins. WaveForm's own looks play the rest, and the app says from
+when to when footage is needed. The video comes out with the song's sound, your logo at its beginning and end if you have
 one, and the check for flashes. [docs/FOOTAGE.md](docs/FOOTAGE.md) says how such a video is made to move with the music.
 
 ## Drops

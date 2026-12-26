@@ -160,7 +160,9 @@ fn show(root: &Path, lane: &mut Lane, lines: &mut Lines, slow: &mut HashMap<Stri
         stage.draw.samples = samples;
         let rgb = if let Ok(i) = usize::try_from(i) {
             let (fade, overlay) = curtain.at(t, stage.draw.lyrics_presence(t));
-            stage.frame(&act, i, fade, overlay)?
+            let rgb = stage.frame(&act, i, fade, overlay)?;
+            stage.look_ahead(&act, i);
+            rgb
         } else {
             stage.opening(&act, i.unsigned_abs() as usize)?
         };

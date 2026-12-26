@@ -13,20 +13,23 @@ use crate::config;
 use crate::cover;
 use crate::drops::{self, Mark};
 use crate::encode;
-use crate::footage;
+use crate::footage::{self, Footage, Piece};
 use crate::gpu;
 use crate::listener;
 use crate::live;
-use crate::looks;
+use crate::looks::{self, Look};
 use crate::lyric_sheet;
 use crate::lyrics;
 use crate::pillow;
+use crate::projection::Track;
 use crate::run;
 use crate::scenes;
 use crate::score;
 use crate::speech;
-use crate::stage::Song;
+use crate::stage::{self, Song};
 use crate::still;
+use crate::story::Role;
+use crate::video::clock;
 
 pub const API: i64 = 1;
 pub const RATE: i64 = 60;
@@ -670,7 +673,7 @@ pub fn cmd_info(root: &Path) -> Result<i32, String> {
             "lyrics_on": !lyrics_off.contains(title.as_str()),
             "lyrics_style": cfg.get("lyrics_styles").and_then(|m| m.get(&title)).cloned().unwrap_or(Value::Null),
             "colors": cfg.get("colors").and_then(|m| m.get(&title)).cloned().unwrap_or(Value::Null),
-            "footage": footage::of(&cfg, &title),
+            "footage": footage::kept(&footage::of(&cfg, &title)),
         }));
     }
 
@@ -860,41 +863,87 @@ pub fn cmd_colors(root: &Path, req: &Value) -> Result<i32, String> {
     Ok(0)
 }
 
-/// The video that is a song's picture in the look "Footage": which it is, or with "set" which it shall be (null: none).
+/// The videos that are a song's picture in the look "Footage", and where they would leave a look without one: which they are,
+/// or with "set" which they shall be.
 pub fn cmd_footage(root: &Path, req: &Value) -> Result<i32, String> {
     let asked = req.get("song").and_then(Value::as_str).ok_or("missing: 'song'")?;
     let song = find_song_path(root, asked)?;
     let title = config::stem_str(&song);
     let cfg = config::load(None, root, true)?;
-    let file = match req.get("set") {
-        None => footage::of(&cfg, &title),
-        Some(Value::Null) => None,
-        Some(set) => Some(config::norm_path(Path::new(set.as_str().ok_or("\"set\" must be a file or null")?))),
+    let before = footage::of(&cfg, &title);
+    let pieces = req.get("set").map_or_else(|| Ok(before.clone()), footage_set)?;
+
+    let track = Track::decode(&song, cfg["timing"]["trim_silence"].as_bool().unwrap_or(true))?;
+    let fps = RATE as usize;
+    let frames = track.analysis.project(&track.analysis.events(&song, &cfg)?, fps)?;
+    let seconds = frames.n as f64 / fps as f64;
+    let on_screen = match req.get("look").and_then(Value::as_str) {
+        None => vec![true; frames.n],
+        Some(look) => stage::shows_footage(root, &cfg, &footage_look(root, &cfg, look, req)?, &frames),
     };
-    let about = file.as_deref().map(footage::About::read);
-    if let Some(set) = req.get("set") {
-        // One that cannot be read is not kept.
-        if let Some(Err(why)) = &about {
-            return Err(why.clone());
+    let film = Footage::open(&pieces, (16, 16), fps, seconds);
+    let told = film.told();
+    if req.get("set").is_some() {
+        // One that cannot be read is not taken. One that the song has stays until it is taken away, whatever became of its file.
+        let new = |piece: &Piece| before.iter().all(|have| have.file != piece.file);
+        if let Some(why) = pieces.iter().zip(&told).filter(|(piece, _)| new(piece)).find_map(|(_, one)| one["problem"].as_str()) {
+            return Err(why.into());
+        }
+        if let Some(late) = pieces.iter().find(|piece| piece.at >= seconds) {
+            let name = late.file.file_name().unwrap_or_default().to_string_lossy();
+            return Err(format!("\"{name}\" would begin at {}, and the song ends at {}.", clock(late.at), clock(seconds)));
         }
         let mut user = read_user(root)?;
         let table = user.entry("footage").or_insert_with(|| json!({})).as_object_mut().ok_or("footage must be a table")?;
-        match (&file, set) {
-            (Some(file), _) => drop(table.insert(title.clone(), json!(file))),
-            (None, _) => drop(table.remove(&title)),
+        match footage::kept(&pieces) {
+            Value::Null => drop(table.remove(&title)),
+            kept => drop(table.insert(title.clone(), kept)),
         }
         if table.is_empty() {
             user.remove("footage");
         }
         write_user(root, &user)?;
     }
-    let problem = match &about {
-        Some(Err(why)) => Some(why.clone()),
-        Some(Ok(about)) => about.too_short(encode::duration(&song)),
+    let to_ms = |t: f64| (t * 1000.).round() / 1000.;
+    let missing: Vec<_> = film.gaps(&on_screen).iter().map(|gap| [to_ms(gap.from), to_ms(gap.to)]).collect();
+    say(&json!({
+        "title": title, "footage": footage::kept(&pieces), "about": told.first().map(|one| &one["about"]), "pieces": told, "missing": missing,
+        // A song without footage has no problem yet.
+        "problem": film.problem(&on_screen).filter(|_| !pieces.is_empty()),
+    }));
+    Ok(0)
+}
+
+/// The pieces that a request sets: a file that starts with the song, or a list of files and where they begin, or none.
+fn footage_set(set: &Value) -> Result<Vec<Piece>, String> {
+    let wrong = "\"set\" must be a file, a list of {\"file\", \"at\"} with the second of the song where each begins, or null";
+    let file = |named: &Value| named.as_str().filter(|path| !path.is_empty()).map(|path| config::norm_path(Path::new(path))).ok_or(wrong);
+    let mut pieces = match set {
+        Value::Null => vec![],
+        Value::Array(list) => {
+            let at = |one: &Value| one["at"].as_f64().filter(|at| *at >= 0.).map(|at| (at * 1000.).round() / 1000.).ok_or(wrong);
+            list.iter().map(|one| Ok(Piece { file: file(&one["file"])?, at: at(one)? })).collect::<Result<Vec<_>, &str>>()?
+        }
+        one => vec![Piece { file: file(one)?, at: 0. }],
+    };
+    pieces.sort_by(|a, b| a.at.total_cmp(&b.at));
+    match pieces.windows(2).find(|two| two[0].at == two[1].at) {
+        Some(two) => Err(format!("Two pieces would begin at {}.", clock(two[0].at))),
+        None => Ok(pieces),
+    }
+}
+
+/// The look that a request names as `still` does ("look", "drop_look", "parts"), as far as it says what is on screen when.
+fn footage_look(root: &Path, cfg: &Value, look: &str, req: &Value) -> Result<Look, String> {
+    let man = scenes::manifest(root);
+    let main = looks::resolve(Some(look), cfg, &man)?.ok_or("\"look\" must name a look")?;
+    let drop = match req.get("drop_look").and_then(Value::as_str) {
+        Some(asked) => looks::resolve_drop(Some(asked), &main, cfg, &man)?,
         None => None,
     };
-    say(&json!({ "title": title, "footage": file, "about": about.and_then(Result::ok).map(|a| a.told()), "problem": problem }));
-    Ok(0)
+    let no_ring = || "circle_none".to_string();
+    let parts = looks::resolve_parts(req.get("parts"), cfg, &man)?.into_iter().map(|(part, look)| (part, Role { look, circle: no_ring() })).collect();
+    Ok(Look { main, drop_circle: drop.as_ref().map(|_| no_ring()), drop, parts, ..Look::default() })
 }
 
 /// Write a song down for another program that makes footage for it (`score.rs`), into the file "out".

@@ -183,6 +183,10 @@ pub enum Way {
     Close,
 }
 
+/// Of two looks the second is not drawn until more of it than this has come, and the first not from `GONE` on.
+pub const UNSEEN: f64 = 0.001;
+pub const GONE: f64 = 0.999;
+
 /// What is on screen in one frame: look `from`, look `to`, and how far the second has come.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cue {
@@ -195,6 +199,12 @@ pub struct Cue {
 impl Cue {
     pub fn only(look: usize) -> Self {
         Self { from: look, to: look, mix: 0., way: Way::Fade }
+    }
+
+    /// Whether this look is drawn, also while it comes or goes (`Renderer::frame`).
+    pub fn shows(&self, look: usize) -> bool {
+        let mix = f64::from(self.mix);
+        look == self.from && mix < GONE || look == self.to && self.to != self.from && mix > UNSEEN
     }
 }
 

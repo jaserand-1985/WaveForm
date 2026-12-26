@@ -4,10 +4,31 @@ The look **Footage** (`shaders/scenes/footage.glsl`, Look → Pick) shows a vide
 in place of a picture WaveForm draws. WaveForm adds the song's sound, the glass logo at the beginning and the end, the check for
 flashes, and everything else a video has (the queue, going on after a stop, making a part again).
 
-## What the file has to be
+It may be one file for the whole song, or pieces: a file for each part that the other program draws, and a look of WaveForm's for the
+rest. Which of the two draws what is decided with [UNREAL_OR_WAVEFORM.md](UNREAL_OR_WAVEFORM.md).
 
-- It starts with the song's first moment (its silence too) and lasts as long as the song. A second too short is let pass: the last frame
-  stays. Anything shorter makes no video, and the app says so.
+## Footage for some parts of a song
+
+1. **Look → Story**: give the parts that the other program draws the look Footage, and the others a look of WaveForm's.
+2. Under the gallery WaveForm says from when to when the song shows footage and has none. These are the seconds to draw. They go on
+   for up to 2 seconds after the part, while the next look comes in.
+3. Add each file with the second of the song where it begins. The field holds the first second that has none.
+
+- A piece shows from its second on until it ends or the next one begins. It begins on the video's frame that is nearest to its second.
+- Footage has to be there only while the look is on screen, coming and going included. Everywhere else none is needed, and a file that
+  is too long is no harm. Where some is missing no video is made, and the message names the seconds and the file that ends too soon.
+- **Joins.** A look of WaveForm's and footage blend as two looks of a story do: a drop cuts in as it lands, everywhere else one look opens
+  out of the other. Two pieces that follow each other are cut, frame to frame, which nobody sees when the second goes on with the
+  picture the first ends with. For a dissolve let the first go on after the second has begun: it takes as long as both have pictures, a
+  second at most. For a cut on a drop let it end there.
+- Every frame depends on its moment alone. Make a part again, going on after a stop, pictures and Play work across every join.
+
+## What a file has to be
+
+- It starts with the moment of the song that it is given (from the first one on, the song's silence too, if it is one for the whole
+  song) and lasts as long as the look is on screen. At the song's end a second too short is let pass, and the last frame stays.
+  Anywhere else only a tenth of a second is, where a file begins as well as where it ends: it may have a frame or two less than it was
+  meant to have.
 - Any size and frame rate that ffmpeg reads. It is scaled to fill the picture, and what stands over at the sides or at the top is cut
   off. Best is the size and rate the video is made with (2560 × 1440, 60 a second).
 - Full quality: it is encoded once more. `libx264 -crf 8 -preset fast -pix_fmt yuv444p` or finer is enough. BT.709, and marked so.
@@ -16,15 +37,35 @@ flashes, and everything else a video has (the queue, going on after a stop, maki
 
 ## In the app
 
-Pick the look, press **Choose…** in the row under the gallery. The file stays where it is; only its path is kept (`user.json`,
-`footage`, by the song's title). **Remove** forgets it.
+Pick the look, or a story that has it. The row under the gallery names the song's files, each with its beginning, size, speed and length.
+**Another begins at** and **Choose…** add one; one that begins at the same moment is replaced. **Remove** forgets one. The files stay where
+they are; only their paths are kept, in `user.json` under `footage`, by the song's title:
+
+```json
+"footage": {
+  "A Song": "D:\\films\\whole song.mp4",
+  "Another Song": [{"file": "D:\\films\\first drop.mp4", "at": 42.5}, {"file": "D:\\films\\last drop.mp4", "at": 131.25}]
+}
+```
+
+A file on its own begins with the song. The `.look.json` beside a video names the files that it was made with in the same way.
 
 ## The two commands
 
 `WaveForm.exe --engine --root <folder> <command>` reads a request from its input and answers with one line of JSON.
 
-- `footage`: `{"song": <title or file>}` tells `{"title", "footage", "about": {"width", "height", "fps", "seconds"}, "problem"}`;
-  with `"set": <file>` the song gets this footage, with `"set": null` none. A file that is no video is refused.
+- `footage`: `{"song": <title>}` tells what a song has. `"set"` gives it others: a file, a list as in `user.json`, or null for none.
+  A new file that is no video is refused. `"look"`, `"drop_look"` and `"parts"` name the look as for `still`
+  (`{"look": "first_light", "parts": {"drop": "footage", "last": "footage"}}`), and only what that look shows is judged; without them the whole song is.
+
+| Key | What it holds |
+| --- | --- |
+| `title`, `footage` | the song, and its files as `user.json` keeps them |
+| `pieces` | for each: `file`, `at`, `about` (`width`, `height`, `fps`, `seconds`) or `problem`, why it cannot be read |
+| `missing` | `[from, to]` in seconds of the song, each time that the look shows footage and there is none: what is still to be drawn |
+| `problem` | why no video can be made with it, in words |
+| `about` | what the first file is |
+
 - `score`: `{"song": <title or file>, "fps": 60, "out": <file.json>}` writes the song down, so that the other program can move with it:
 
 | Key | What it holds |

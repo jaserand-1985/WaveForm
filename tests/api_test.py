@@ -346,6 +346,38 @@ if True:
         from PIL import Image
         seen = np.asarray(Image.open(Path(d) / "film.png").convert("RGB"), np.float32).mean((0, 1))
         assert np.abs(seen - (0xc0, 0x20, 0x40)).max() < 6, f"the picture is not the footage: {seen}"
+        # In pieces, each with the second where it begins. A story that has the look in one part needs footage there only: the
+        # command says where that is, and a part that has none, or too little, is named.
+        story = {"song": title, "look": "aurora", "parts": {"drop": "footage"}}
+        code, out, err = call("footage", {**story, "set": None})
+        assert code == 0 and out[0]["footage"] is None and out[0]["problem"] is None and len(out[0]["missing"]) == 1, (out, err[-800:])
+        begins, ends = out[0]["missing"][0]
+        print("the drop's part shows footage from", begins, "to", ends, "of", long)
+        assert 15 < begins < 25 and begins + 4 < ends < long, out
+        for name, seconds in (("one.mp4", 3.0), ("two.mp4", ends - begins - 2.0), ("short.mp4", ends - begins - 5.0)):
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=0x20c040:s=320x180:r=60:d={seconds}", "-pix_fmt", "yuv420p", str(Path(d) / name)], check=True)
+        one, two, short = ({"file": str(Path(d) / name), "at": at} for name, at in (("one.mp4", begins), ("two.mp4", begins + 3), ("short.mp4", begins + 3)))
+        code, out, err = call("footage", {**story, "set": [short, one]})
+        print("too short:", out[0].get("problem"), out[0].get("missing"))
+        assert code == 0 and "short.mp4" in out[0]["problem"] and len(out[0]["missing"]) == 1, (out, err[-800:])
+        assert np.abs(np.subtract(out[0]["missing"][0], (ends - 2, ends))).max() < 0.02, out   # ffmpeg makes a clip of whole frames
+        assert [p["at"] for p in out[0]["pieces"]] == [begins, begins + 3], "the pieces come in the order in which they begin"
+        code, out, err = call("footage", {**story, "set": [two, one]})
+        assert code == 0 and out[0]["problem"] is None and out[0]["missing"] == [] and out[0]["pieces"][1]["about"]["fps"] == 60, (out, err[-800:])
+        kept = json.loads(USER.read_text(encoding="utf-8"))["footage"][title]
+        assert [p["at"] for p in kept] == [begins, begins + 3] and Path(kept[1]["file"]).name == "two.mp4", kept
+        assert next(s for s in call("info")[1][0]["songs"] if s["title"] == title)["footage"] == kept
+        # The look on its own shows it all song long, so there is too little of it.
+        code, out, _ = call("footage", {"song": title})
+        assert code == 0 and "0:00.0" in out[0]["problem"] and len(out[0]["missing"]) == 2, out
+        for bad in ([one, one], [{"file": one["file"]}], [{"file": one["file"], "at": -1}], [one, {**two, "at": long + 5}], [one, {**two, "file": str(Path(d) / "gone.mp4")}], 7, [""]):
+            code, out, _ = call("footage", {**story, "set": bad})
+            assert code == 2 and out[0]["event"] == "error", (bad, out)
+        assert json.loads(USER.read_text(encoding="utf-8"))["footage"][title] == kept, "what was refused is not kept"
+        # A piece whose file is gone can stay while another one is taken away.
+        (Path(d) / "two.mp4").unlink()
+        code, out, _ = call("footage", {**story, "set": [two]})
+        assert code == 0 and "not there any more" in out[0]["problem"] and out[0]["pieces"][0]["about"] is None, out
         # The song written down for the program that makes footage: a row for each frame.
         code, out, err = call("score", {"song": title, "fps": 30, "out": str(Path(d) / "score.json")})
         score = json.loads((Path(d) / "score.json").read_text(encoding="utf-8"))

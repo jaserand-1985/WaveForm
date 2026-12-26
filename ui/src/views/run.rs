@@ -19,7 +19,7 @@ fn part_words([from, to]: [f64; 2]) -> String {
 }
 
 /// "1:25.5", "85.5" or "1:01:25" in seconds.
-fn parse_clock(text: &str) -> Option<f64> {
+pub fn parse_clock(text: &str) -> Option<f64> {
     let parts = text.trim().split(':').map(|part| part.trim().parse::<f64>().ok().filter(|x| x.is_finite() && *x >= 0.0));
     parts.collect::<Option<Vec<f64>>>().filter(|parts| parts.len() <= 3).map(|parts| parts.iter().fold(0.0, |sum, x| sum * 60.0 + x))
 }

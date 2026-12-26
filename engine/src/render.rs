@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::cover::Middle;
 use crate::flight::{self, Flight};
-use crate::footage::Footage;
+use crate::footage::{Footage, Piece, Shown};
 use crate::gpu::{Blend, Context, Format, Hide, Models, Program, Running, Target, Texture};
 use crate::growth;
 use crate::logo::{self, Logo};
@@ -22,7 +22,7 @@ use crate::sampling::Stream;
 use crate::scenes;
 use crate::shaders::{self, FULL, RIBBON, STRIPS, Source};
 use crate::solid;
-use crate::story::Way;
+use crate::story::{GONE, UNSEEN, Way};
 use crate::tape;
 
 /// A scene's settings for the passes after it. Its meta "post" overrides any of these.
@@ -306,8 +306,8 @@ pub struct Renderer {
     /// The whole song, for a scene that shows what was (`tape.rs`), and which song's it is.
     tape: Texture,
     taped: Cell<u64>,
-    /// The song's own video, for the look that shows it (`footage.rs`), and its frame of this moment.
-    footage: RefCell<Option<Footage>>,
+    /// The song's own videos, for the look that shows them (`footage.rs`), and their frame of this moment.
+    footage: RefCell<Footage>,
     film: Texture,
     noise: Texture,
     black: Texture,
@@ -403,7 +403,7 @@ impl Renderer {
             landed: Cell::new(0),
             tape: context.texture(tape::COLS as u32, tape::ROWS as u32, Format::Rgba, None)?,
             taped: Cell::new(0),
-            footage: RefCell::new(None),
+            footage: RefCell::new(Footage::open(&[], (width, height), 60, 0.)),
             film: context.texture(1, 1, Format::Rgba, Some(&[0; 4]))?,
             noise: context.cube(64, &Stream::noise().bytes(4 * 64 * 64 * 64))?,
             black: context.texture(1, 1, Format::Rgba, Some(&[0; 4]))?,
@@ -513,26 +513,28 @@ impl Renderer {
             .collect()
     }
 
-    /// The song's own video for the look that shows it, or none.
-    pub fn set_footage(&mut self, path: Option<&Path>) -> Result<(), String> {
+    /// The song's own videos for the look that shows them, in a video of `fps` frames a second of a song of `seconds`.
+    pub fn set_footage(&mut self, pieces: &[Piece], fps: usize, seconds: f64) -> Result<(), String> {
         let have = self.footage.get_mut();
-        match path {
-            None => *have = None,
-            Some(path) if have.as_ref().is_some_and(|f| f.is(path, self.size)) => {}
-            Some(path) => {
-                *have = None;
-                let footage = Footage::open(path, self.size)?;
-                self.context.free(self.film);
-                self.film = self.context.texture(self.size.0, self.size.1, Format::Rgba, None)?;
-                *have = Some(footage);
-            }
+        if have.is(pieces, self.size, fps, seconds) {
+            return Ok(());
+        }
+        *have = Footage::open(pieces, self.size, fps, seconds);
+        if !pieces.is_empty() {
+            self.context.free(self.film);
+            self.film = self.context.texture(self.size.0, self.size.1, Format::Rgba, None)?;
         }
         Ok(())
     }
 
-    /// Why the footage cannot be the picture of a song this long.
-    pub fn footage_ends(&self, song: f64) -> Option<String> {
-        self.footage.borrow().as_ref()?.about.too_short(song)
+    /// Why no video can be made with that footage, which is on screen in these frames (`Footage::problem`).
+    pub fn unfilmed(&self, on_screen: &[bool]) -> Option<String> {
+        self.footage.borrow().problem(on_screen)
+    }
+
+    /// Have the footage at hand that comes on screen soon after frame `i` (`Footage::ready`).
+    pub fn ready_footage(&self, on_screen: &[bool], i: usize) {
+        self.footage.borrow_mut().ready(on_screen, i);
     }
 
     /// Forget a feedback scene's past, for when it comes back on screen.
@@ -680,10 +682,10 @@ impl Renderer {
         let (art, drop_art) = (art_of(main), art_of(other));
         let around = |ring, art| Around { disc: &disc, kick_light, ring, art };
         let ringed = match (ring, drop_ring) {
-            (Some(ring), Some(other)) if mix > 0.001 => {
+            (Some(ring), Some(other)) if mix > UNSEEN => {
                 let picture = &ring.pictures[0];
                 self.context.clear(picture);
-                if mix < 0.999 {
+                if mix < GONE {
                     self.paint(show, &now, ring, picture, 1. - mix, shot, &around(None, art))?;
                 }
                 self.paint(show, &now, other, picture, mix, shot, &around(None, art))?;
@@ -691,7 +693,7 @@ impl Renderer {
             }
             (ring, _) => ring.map(|r| self.draw(show, &now, r, shot, &around(None, art))).transpose()?,
         };
-        let a = if mix < 0.999 || main.feedback { Some(self.draw(show, &now, main, shot, &around(ringed, art))?) } else { None };
+        let a = if mix < GONE || main.feedback { Some(self.draw(show, &now, main, shot, &around(ringed, art))?) } else { None };
         // A feedback scene keeps its state in alpha, so there alpha is not how much of the disc shows. An opaque ring
         // hides the scene under the badge, and a look can light the badge from there.
         let light = |s: &Scene| ringed.is_some() && self.badge_light != 0 && (s.has("disc_light") || self.badge_light == 2 && s.has("disc_meter"));
@@ -703,7 +705,7 @@ impl Renderer {
             if a.is_none() {
                 sides[0] = sides[1];
             }
-            if mix > 0.001 || drop.feedback {
+            if mix > UNSEEN || drop.feedback {
                 b = Some(self.draw(show, &now, drop, shot, &around(ringed, drop_art))?);
             }
         }
@@ -803,14 +805,15 @@ impl Renderer {
                 gpu.write(self.tape, tape::COLS as u32, tape::ROWS as u32, Format::Rgba, &tape.told);
             }
         }
-        let filmed = scene.reads("u_footage").then(|| self.footage.borrow().is_some());
-        if filmed.is_some() {
+        let mut filmed = None;
+        if scene.reads("u_footage") {
             gpu.bind(8, self.film); // first, as above
-            if let Some(footage) = &mut *self.footage.borrow_mut()
-                && let Some(frame) = footage.at(now.time)?
-            {
-                gpu.write(self.film, self.size.0, self.size.1, Format::Rgba, &frame);
+            let mut footage = self.footage.borrow_mut();
+            let shown = footage.at(now.time)?;
+            if let Shown::New(frame) = shown {
+                gpu.write(self.film, self.size.0, self.size.1, Format::Rgba, frame);
             }
+            filmed = Some(shown != Shown::Nothing);
         }
         let climax = scene.reads("u_rise").then(|| show.climax());
         let strokes = scene.reads("u_strokes").then(|| show.wingbeat().at(now.time));

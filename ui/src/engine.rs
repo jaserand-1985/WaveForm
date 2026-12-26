@@ -25,6 +25,7 @@ use crate::live::Show;
 use crate::model::{Event, Info};
 use crate::sets::Set;
 use crate::win::Job;
+use waveform_engine::footage::Piece;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// The engine works below normal priority, and ffmpeg, which it starts, inherits it: a render keeps the processor and
@@ -81,6 +82,8 @@ pub enum Msg {
     /// What a song's footage is, asked for or just set (`footage`).
     Footage {
         song: String,
+        /// Which of the questions this answers (`FootageRow::turn`).
+        turn: u64,
         result: Result<Box<crate::model::Footage>, String>,
     },
     /// The graphics card encoder a render here would use (`encoders`): its maker, or None when no card's works.
@@ -542,16 +545,17 @@ impl Engine {
         self.ask("colors", json!({"song": song, "set": own}), move |result| Msg::ColorsSaved { song: title, result });
     }
 
-    /// What the video is that a song has for its picture in the look "Footage" (`footage`); with `set` it gets this one,
-    /// or none any more.
-    pub fn footage(&self, song: &str, set: Option<Option<&std::path::Path>>) {
-        let mut request = json!({"song": song});
-        if let Some(file) = set {
-            request["set"] = json!(file);
+    /// What the videos are that a song has for its picture in the look "Footage" (`footage`), and where `look`, which shows
+    /// them, would have none; with `set` the song gets these.
+    pub fn footage(&self, song: &str, look: &Set, set: Option<&[Piece]>, turn: u64) {
+        let mut request = json!({"song": song, "look": look.look, "drop_look": look.drop, "parts": look.parts});
+        if let Some(pieces) = set {
+            request["set"] = waveform_engine::footage::kept(pieces);
         }
         let title = song.to_string();
         self.ask("footage", request, move |result| Msg::Footage {
             song: title,
+            turn,
             result: result.and_then(|v| serde_json::from_value(v).map(Box::new).map_err(|e| format!("The engine's answer was not understood: {e}"))),
         });
     }

@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use serde::Deserialize;
 use serde_json::Value;
+use waveform_engine::footage::Piece;
 
 use crate::sets::{Part, Set};
 
@@ -62,8 +63,14 @@ pub struct Song {
     pub lyrics_style: Option<String>,
     /// Its own colours (the Colours sheet, `colors::Own`); none: each look's own. Part of a still's key.
     pub colors: Option<Value>,
-    /// The video that is its picture in the look "Footage" (`engine/src/footage.rs`). Part of a still's key.
-    pub footage: Option<String>,
+    /// The videos that are its picture in the look "Footage" (`engine/src/footage.rs`). Part of a still's key.
+    #[serde(deserialize_with = "pieces")]
+    pub footage: Vec<Piece>,
+}
+
+/// A song's footage as the engine tells it: a file that starts with the song, or a list of pieces, or null.
+fn pieces<'de, D: serde::Deserializer<'de>>(told: D) -> Result<Vec<Piece>, D::Error> {
+    Value::deserialize(told).map(|kept| waveform_engine::footage::pieces(&kept))
 }
 
 /// What a song's footage is, as the engine's `footage` command tells it.
@@ -71,10 +78,22 @@ pub struct Song {
 #[serde(default)]
 pub struct Footage {
     pub title: String,
-    pub footage: Option<String>,
-    /// Its size, frames a second and length; none when there is none or it cannot be read.
+    #[serde(deserialize_with = "pieces")]
+    pub footage: Vec<Piece>,
+    /// The same, with what each file is.
+    pub pieces: Vec<FootagePiece>,
+    /// Seconds of the song in which the look asked about shows footage and there is none: from, to.
+    pub missing: Vec<(f64, f64)>,
+    /// Why no video can be made with it in that look.
+    pub problem: Option<String>,
+}
+
+#[derive(Deserialize, Default, Clone, Debug)]
+#[serde(default)]
+pub struct FootagePiece {
+    /// Its size, frames a second and length; none when it cannot be read.
     pub about: Option<FootageAbout>,
-    /// Why no video can be made with it.
+    /// Why it cannot be read.
     pub problem: Option<String>,
 }
 

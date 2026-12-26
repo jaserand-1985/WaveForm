@@ -721,7 +721,7 @@ impl App {
             Msg::Drops { song, result } => self.drops_saved(song, result),
             Msg::Colors { song, result } => self.colors_arrived(song, result),
             Msg::ColorsSaved { song, result } => self.colors_saved(song, result),
-            Msg::Footage { song, result } => self.footage_told(song, result),
+            Msg::Footage { song, turn, result } => self.footage_told(song, turn, result),
             Msg::Encoders(result) => {
                 self.gpu = match result {
                     Ok(Some(maker)) => GpuCheck::Found(maker),
@@ -1309,6 +1309,7 @@ mod screen {
     use super::*;
     use eframe::egui::accesskit::Role;
     use eframe::egui::{Event, PointerButton, Pos2, RawInput, Rect, Vec2};
+    use serde_json::json;
 
     struct Screen {
         app: App,
@@ -2033,28 +2034,51 @@ mod screen {
         let song = s.app.info.as_ref().unwrap().songs[0].clone();
         let before = (s.app.still(&song, "footage", Moment::Drop), s.app.still(&song, "ocean", Moment::Drop));
 
-        // The engine took a file that is shorter than the song.
-        let told = model::Footage {
-            title: song.title.clone(),
-            footage: Some("D:\\films\\flight.mp4".into()),
-            about: Some(model::FootageAbout { width: 2560, height: 1440, fps: 60.0, seconds: 65.2 }),
-            problem: Some("The footage lasts 1:05 and the song 3:18.".into()),
+        // The engine tells of a file that is shorter than the song.
+        let tell = |s: &mut Screen, told: serde_json::Value| {
+            let turn = s.app.footage.turn();
+            s.app.footage_told(song.title.clone(), turn, Ok(Box::new(serde_json::from_value(told).unwrap())));
+            s.settle();
         };
-        s.app.info.as_mut().unwrap().songs[0].footage = told.footage.clone();
-        s.app.footage_told(song.title.clone(), Ok(Box::new(told)));
-        s.settle();
+        let about = |seconds: f64| json!({"width": 2560, "height": 1440, "fps": 60.0, "seconds": seconds});
+        let short = "The look \"Footage\" is on screen and has no video from 1:05.2 to 3:18.0 (\"flight.mp4\" ends at 1:05.2).";
+        let one = json!({"file": "D:\\films\\flight.mp4", "at": 0.0, "about": about(65.2)});
+        tell(&mut s, json!({"footage": "D:\\films\\flight.mp4", "pieces": [one], "missing": [[65.2, 198.0]], "problem": short}));
         assert!(s.says("flight.mp4  \u{b7}  2560 \u{d7} 1440, 60 a second, 1:05") && s.find("Remove").is_some());
-        assert!(s.says("The footage lasts 1:05 and the song 3:18."));
+        assert!(s.says(short));
+        // The next one would begin where this one ends.
+        assert!(s.says("Another begins at") && s.says("1:05.2"));
         let now = s.app.info.as_ref().unwrap().songs[0].clone();
-        assert_ne!(s.app.still(&now, "footage", Moment::Drop), before.0, "its picture is another one with this footage");
-        assert_eq!(s.app.still(&now, "ocean", Moment::Drop), before.1, "and no other look's is");
-        assert!(s.clashes.is_empty(), "{:?}", s.clashes);
+        assert_eq!(now.footage.len(), 1, "the song has it at once");
+        let with_one = s.app.still(&now, "footage", Moment::Drop);
+        assert_ne!(with_one, before.0, "its picture is another one with this footage");
+        assert_eq!(s.app.still(&now, "ocean", Moment::Drop), before.1, "a look without footage keeps its pictures");
 
-        // One that cannot be read says why, and an answer about another song says nothing.
-        s.app.footage_told("Another Song".into(), Err("no".into()));
-        s.app.footage_told(song.title.clone(), Err("This is not a video.".into()));
+        // Two pieces, one of them gone from the disk. The problem is what the engine says for the look on screen.
+        let two = json!([{"file": "D:\\films\\flight.mp4", "at": 0.0}, {"file": "D:\\films\\landing.mp4", "at": 65.233}]);
+        let told = json!([{"about": about(65.2)}, {"problem": "The footage \"landing.mp4\" is not there any more."}]);
+        tell(&mut s, json!({"footage": two, "pieces": told, "missing": [], "problem": null}));
+        assert!(s.says("flight.mp4  \u{b7}  from 0:00.0  \u{b7}  2560 \u{d7} 1440, 60 a second, 1:05"));
+        assert!(s.says("landing.mp4  \u{b7}  from 1:05.233  \u{b7}  cannot be read"));
+        assert!(!s.says(short));
+        let now = s.app.info.as_ref().unwrap().songs[0].clone();
+        assert_ne!(s.app.still(&now, "footage", Moment::Drop), with_one);
+
+        // One that cannot be read says why, and an answer about another song or to an older question says nothing.
+        let turn = s.app.footage.turn();
+        s.app.footage_told("Another Song".into(), turn, Err("no".into()));
+        s.app.footage_told(song.title.clone(), turn - 1, Err("late".into()));
+        s.app.footage_told(song.title.clone(), turn, Err("This is not a video.".into()));
         s.settle();
-        assert!(s.says("This is not a video."));
+        assert!(s.says("This is not a video.") && !s.says("late"));
+        // Another song has none.
+        assert!(!s.says("none picked yet"));
+        s.app.info.as_mut().unwrap().songs[0].footage.clear();
+        s.settle();
+        assert!(s.says("none picked yet") && s.find("Remove").is_none() && !s.says("This is not a video."));
+        // A story that has the look in one part needs footage there only, and the next piece would begin with it.
+        tell(&mut s, json!({"footage": null, "pieces": [], "missing": [[42.5, 61.867]], "problem": null}));
+        assert!(s.says("none picked yet, needed from 0:42.5 to 1:01.867") && s.says("0:42.5"));
     }
 
     #[test]

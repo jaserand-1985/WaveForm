@@ -131,6 +131,12 @@ pub fn player_clock(t: f64) -> String {
     format!("{}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10)
 }
 
+/// The same, with thousandths where a tenth does not say it all: "1:10.0", "1:36.233".
+pub fn exact_clock(t: f64) -> String {
+    let ms = (t.max(0.0) * 1000.0).round() as u64;
+    if ms.is_multiple_of(100) { player_clock(ms as f64 / 1000.0) } else { format!("{}:{:02}.{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000) }
+}
+
 #[derive(Default)]
 pub struct Editor {
     pub open: bool,

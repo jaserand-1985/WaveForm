@@ -45,9 +45,21 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - The flight's tests run on seven made-up songs: the moon is always in the picture, also square and upright; the sun is hidden just before a
   drop and out just after it; nothing jumps; the eye never touches a rock.
 - No real song has been rendered with it yet, and the user has not judged it: its role is `"pick"`.
-- `docs/UNREAL_OR_WAVEFORM.md` says when a picture is worth Unreal. Being built: a song's footage in pieces, so that Unreal draws only its own parts.
+- `docs/UNREAL_OR_WAVEFORM.md` says when a picture is worth Unreal. A song's footage can come in pieces, so that Unreal draws only its own parts (next section).
 - Flashes have no limit any more ("Remove that limiter for flashes"). The app never held any back, it marked videos: now it only says so.
   Looks that were made calmer for the limit are as they were.
+
+## Footage in pieces: Unreal for some parts of a song, WaveForm for the rest (2026-12-26; not released)
+
+- The user of this fork wants the app to give Unreal only what Unreal draws best ("determine what to offload to Unreal"). A Story could have
+  the look Footage in some parts already, but its file had to be as long as the song.
+- `[footage]` in `user.json` holds a file, as before, or a list of `{"file", "at"}` (`footage::pieces`). `Footage` (`engine/src/footage.rs`) has a
+  reader for each; which of them shows, and how far a dissolve is, comes from the moment alone (`there`, `come`).
+- What is missing is judged by the frames in which the look is drawn (`stage::films`, from the story's cues), with the same function that picks
+  the picture, so a video that starts has a picture everywhere. In the app's pictures and Play a moment without footage shows the film's leader.
+- The app asks the `footage` command with the look that is chosen, which hears the song first: 1.5 s for 200 s of sound.
+- Play opens the next piece a second before it comes (`Footage::ready`); a video waits for it.
+- No real song has been made with pieces yet.
 
 ## Footage: the look that shows a video from another program (2026-12-24; not released)
 
