@@ -7,7 +7,8 @@ use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, ImageData, Key, Mesh, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, pos2, vec2,
+    self, Align2, Color32, CursorIcon, ImageData, Key, Mesh, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, pos2,
+    vec2,
 };
 use serde_json::{Value, json};
 
@@ -186,7 +187,11 @@ impl Live {
             let seconds = since.elapsed().as_secs_f64();
             let width = self.front.as_ref().map_or(0, |t| t.resolution()[0]);
             let rate = pictures as f64 / seconds;
-            log(&format!("live: {}, {width} wide: {rate:.1} pictures a second for {seconds:.1} s; {behind} times behind, at most {:.0} ms", self.name, oldest * 1000.0));
+            log(&format!(
+                "live: {}, {width} wide: {rate:.1} pictures a second for {seconds:.1} s; {behind} times behind, at most {:.0} ms",
+                self.name,
+                oldest * 1000.0
+            ));
         }
         (self.state, self.since) = (state, Instant::now());
         self.tally = Tally { since: self.since, pictures: 0, behind: 0, oldest: 0.0 };
@@ -243,7 +248,9 @@ impl Live {
         let same = asked.key == wanted.look.key;
         if self.on.is_none() {
             // The last picture, or why there is none, stays until something else is chosen.
-            return if !same { self.off() };
+            return if !same {
+                self.off()
+            };
         }
         if self.song != wanted.song() {
             return self.off();

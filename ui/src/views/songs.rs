@@ -72,8 +72,7 @@ impl App {
                     })
                     .inner;
                 if change.clicked()
-                    && let Some(folder) =
-                        views::dialog(window).set_title("The folder with the songs").set_directory(&info.songs_dir).pick_folder()
+                    && let Some(folder) = views::dialog(window).set_title("The folder with the songs").set_directory(&info.songs_dir).pick_folder()
                 {
                     new_folder = Some(folder);
                 }

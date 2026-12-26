@@ -571,7 +571,8 @@ impl UpdateService {
     pub fn pretend_update(&self, version: Version) {
         let mut result = UpdateCheckResult::without_release(self.current_version, &version.to_string(), "A pretend update (WAVEFORM_FAKE_UPDATE)".into());
         let since = std::env::var("WAVEFORM_FAKE_SINCE").ok().and_then(|v| Version::parse(&v)).unwrap_or(self.current_version);
-        let changelog = std::env::current_exe().ok().and_then(|exe| exe.ancestors().skip(1).take(5).find_map(|d| fs::read_to_string(d.join("CHANGELOG.md")).ok()));
+        let changelog =
+            std::env::current_exe().ok().and_then(|exe| exe.ancestors().skip(1).take(5).find_map(|d| fs::read_to_string(d.join("CHANGELOG.md")).ok()));
         match changelog {
             Some(text) => result.notes = notes_between(&text, since, version),
             None => result.notes_error = Some("no CHANGELOG.md beside the app".into()),

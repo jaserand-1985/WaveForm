@@ -389,9 +389,7 @@ impl Engine {
         let writes_user = matches!(api_command, "settings" | "drops")
             || (matches!(api_command, "colors" | "footage") && request.as_ref().is_some_and(|r| r.get("set").is_some()))
             || (api_command == "lyrics"
-                && request.as_ref().is_some_and(|r| {
-                    ["on", "style", "skip_parens", "timing", "forget_timing"].iter().any(|k| r.get(*k).is_some())
-                }));
+                && request.as_ref().is_some_and(|r| ["on", "style", "skip_parens", "timing", "forget_timing"].iter().any(|k| r.get(*k).is_some())));
         let task = move || {
             let Some(job) = Job::new() else {
                 done(Err("Windows refused to make a job object for the engine.".into()));

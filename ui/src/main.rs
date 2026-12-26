@@ -317,7 +317,8 @@ impl App {
                 let mut words = look[5..].trim_start_matches(':').split(':');
                 let name = words.next().unwrap_or_default();
                 let story = sets::ready_made().iter().find(|s| s.name == name).cloned().unwrap_or_default();
-                (saved.mode, saved.story, shown_part) = (LookMode::Story, serde_json::to_string(&story).unwrap_or_default(), words.next().and_then(sets::Part::named));
+                (saved.mode, saved.story, shown_part) =
+                    (LookMode::Story, serde_json::to_string(&story).unwrap_or_default(), words.next().and_then(sets::Part::named));
             }
             Ok(look) if look.starts_with("sets") => (saved.mode, saved.set) = (LookMode::Sets, look[4..].trim_start_matches(':').to_string()),
             _ => {}
@@ -1375,7 +1376,11 @@ mod screen {
                     .iter()
                     .filter_map(|(_, node)| {
                         let b = node.bounds()?;
-                        Some((node.label()?.to_string(), node.role(), Rect::from_min_max(Pos2::new(b.x0 as f32, b.y0 as f32), Pos2::new(b.x1 as f32, b.y1 as f32))))
+                        Some((
+                            node.label()?.to_string(),
+                            node.role(),
+                            Rect::from_min_max(Pos2::new(b.x0 as f32, b.y0 as f32), Pos2::new(b.x1 as f32, b.y1 as f32)),
+                        ))
                     })
                     .collect();
             }
@@ -1439,9 +1444,23 @@ mod screen {
     fn app() -> App {
         let mut app = App::for_test();
         let q = |width, height, fps, samples| model::Quality { width, height, fps, samples };
-        let visual = |id: &str, title: &str, kind: &str| model::Visual { id: id.into(), title: title.into(), kind: kind.into(), emblem: id == "emblem", backdrop: id == "emblem", ..Default::default() };
+        let visual = |id: &str, title: &str, kind: &str| model::Visual {
+            id: id.into(),
+            title: title.into(),
+            kind: kind.into(),
+            emblem: id == "emblem",
+            backdrop: id == "emblem",
+            ..Default::default()
+        };
         app.info = Some(Info {
-            songs: vec![model::Song { title: "A Song".into(), file: "C:\\music\\A Song.flac".into(), seconds: 180.0, lyrics: Some("timed".into()), lyrics_on: true, ..Default::default() }],
+            songs: vec![model::Song {
+                title: "A Song".into(),
+                file: "C:\\music\\A Song.flac".into(),
+                seconds: 180.0,
+                lyrics: Some("timed".into()),
+                lyrics_on: true,
+                ..Default::default()
+            }],
             visuals: vec![
                 visual("emblem", "Emblem", "default"),
                 visual("default_v2", "Default v2", "channel"),
@@ -1516,7 +1535,9 @@ mod screen {
             assert_eq!(s.app.get_str(&["video", "quality"], ""), key, "clicking {name}");
             assert_eq!(s.app.mode, mode, "clicking the quality {name} changed the look mode");
         }
-        for (name, m) in [("Story", LookMode::Story), ("Sets", LookMode::Sets), ("Pick", LookMode::Pick), ("Default", LookMode::Default), ("Fits each song", LookMode::Fits)] {
+        for (name, m) in
+            [("Story", LookMode::Story), ("Sets", LookMode::Sets), ("Pick", LookMode::Pick), ("Default", LookMode::Default), ("Fits each song", LookMode::Fits)]
+        {
             s.click(name);
             assert_eq!(s.app.mode, m, "clicking {name}");
             assert_eq!(s.app.get_str(&["video", "quality"], ""), "draft", "clicking the look mode {name} changed the quality");
@@ -1666,7 +1687,8 @@ mod screen {
                 let mut s = Screen::sized(app(), size);
                 s.app.lyrics.open = true;
                 s.app.lyrics.song = Some("A Song".into());
-                let state = model::Lyrics { written: Some(text.into()), from: Some("app".into()), timed: timed.map(Into::into), on: true, ..Default::default() };
+                let state =
+                    model::Lyrics { written: Some(text.into()), from: Some("app".into()), timed: timed.map(Into::into), on: true, ..Default::default() };
                 s.app.lyrics.state = Some(state);
                 s.app.lyrics.editing = Some(text.into());
                 s.settle();
@@ -1860,7 +1882,21 @@ mod screen {
         assert_eq!(s.app.live.state, State::Playing);
 
         // A render has the graphics card to itself.
-        s.app.run = Some(Run { id: 1, quality: String::new(), output_dir: String::new(), current: None, finished: vec![], rendered: 0, failed: 0, ended: false, job_done: false, stopped: false, error: None, lengths: Default::default(), video_fps: 60.0 });
+        s.app.run = Some(Run {
+            id: 1,
+            quality: String::new(),
+            output_dir: String::new(),
+            current: None,
+            finished: vec![],
+            rendered: 0,
+            failed: 0,
+            ended: false,
+            job_done: false,
+            stopped: false,
+            error: None,
+            lengths: Default::default(),
+            video_fps: 60.0,
+        });
         s.settle();
         assert_eq!((&s.app.live.state, s.app.live.on()), (&State::Paused, false));
         s.click("Play the preview");
@@ -1878,7 +1914,13 @@ mod screen {
         let mut app = app();
         if let Some(info) = app.info.as_mut() {
             for look in ["saturn", "periapsis", "orbit", "nebula", "aurora_ii", "magnetar"] {
-                info.visuals.push(model::Visual { id: look.into(), title: look.to_uppercase(), kind: "world".into(), rings: vec!["none".into()], ..Default::default() });
+                info.visuals.push(model::Visual {
+                    id: look.into(),
+                    title: look.to_uppercase(),
+                    kind: "world".into(),
+                    rings: vec!["none".into()],
+                    ..Default::default()
+                });
             }
         }
         (app.mode, app.live) = (LookMode::Story, live);
@@ -1971,7 +2013,13 @@ mod screen {
     fn a_song_says_what_its_footage_is() {
         let mut app = app();
         if let Some(info) = app.info.as_mut() {
-            info.visuals.push(model::Visual { id: "footage".into(), title: "Footage".into(), kind: "pick".into(), rings: vec!["none".into()], ..Default::default() });
+            info.visuals.push(model::Visual {
+                id: "footage".into(),
+                title: "Footage".into(),
+                kind: "pick".into(),
+                rings: vec!["none".into()],
+                ..Default::default()
+            });
         }
         app.mode = LookMode::Pick;
         let mut s = Screen::sized(app, Vec2::new(1280.0, 1200.0));
@@ -2015,7 +2063,13 @@ mod screen {
         let mut app = app();
         if let Some(info) = app.info.as_mut() {
             for look in ["saturn", "periapsis", "orbit", "nebula", "aurora_ii", "magnetar"] {
-                info.visuals.push(model::Visual { id: look.into(), title: look.to_uppercase(), kind: "world".into(), rings: vec!["none".into()], ..Default::default() });
+                info.visuals.push(model::Visual {
+                    id: look.into(),
+                    title: look.to_uppercase(),
+                    kind: "world".into(),
+                    rings: vec!["none".into()],
+                    ..Default::default()
+                });
             }
         }
         app.mode = LookMode::Story;
@@ -2024,7 +2078,11 @@ mod screen {
         assert_eq!((s.app.story.name.as_str(), s.app.casting), ("Odyssey", false), "the one ready-made story this version has the looks of");
         assert!(s.find("In Bloom").is_none());
         let song = s.app.info.as_ref().unwrap().songs[0].clone();
-        assert_ne!(s.app.set_still(&song, &sets::Set::of("orbit"), Moment::of(Part::Open)), s.app.still(&song, "orbit", Moment::Drop), "a part has a picture of its own");
+        assert_ne!(
+            s.app.set_still(&song, &sets::Set::of("orbit"), Moment::of(Part::Open)),
+            s.app.still(&song, "orbit", Moment::Drop),
+            "a part has a picture of its own"
+        );
 
         s.click("Break: AURORA_II");
         s.settle();
@@ -2078,7 +2136,13 @@ mod screen {
     fn a_look_for_the_drops_and_a_set_of_both() {
         let mut app = app();
         if let Some(info) = app.info.as_mut() {
-            info.visuals.push(model::Visual { id: "voltage".into(), title: "Voltage".into(), kind: "pick".into(), rings: vec!["none".into()], ..Default::default() });
+            info.visuals.push(model::Visual {
+                id: "voltage".into(),
+                title: "Voltage".into(),
+                kind: "pick".into(),
+                rings: vec!["none".into()],
+                ..Default::default()
+            });
             info.songs[0].colors = Some(serde_json::json!({"hue": 40.0}));
             info.songs.push(model::Song { title: "Other".into(), colors: Some(serde_json::json!({"vivid": 1.5, "fit": 0.5})), ..Default::default() });
         }

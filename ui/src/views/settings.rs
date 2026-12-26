@@ -99,7 +99,8 @@ impl App {
                 let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
                 // A development aid for screenshots (WAVEFORM_SCROLL=600): the sheet opens scrolled down that far.
                 if let Some(down) = std::env::var("WAVEFORM_SCROLL").ok().and_then(|s| s.parse::<f32>().ok())
-                    && ui.input(|i| i.time) < 10.0 // held while the sheet's content arrives
+                    && ui.input(|i| i.time) < 10.0
+                // held while the sheet's content arrives
                 {
                     scroll = scroll.vertical_scroll_offset(down);
                 }
@@ -247,10 +248,8 @@ impl App {
                     let label = if badge.is_empty() { "Use my own logo…" } else { "Choose another…" };
                     let choose = views::button(ui, label).on_hover_text("A picture of your own, such as your channel's logo: a round one fits best (PNG, JPG)");
                     if choose.clicked()
-                        && let Some(file) = views::dialog(window)
-                            .set_title("Your logo")
-                            .add_filter("Pictures", &["png", "jpg", "jpeg", "webp", "bmp"])
-                            .pick_file()
+                        && let Some(file) =
+                            views::dialog(window).set_title("Your logo").add_filter("Pictures", &["png", "jpg", "jpeg", "webp", "bmp"]).pick_file()
                     {
                         self.set_setting(&["look", "badge"], json!(file.display().to_string()));
                     }
@@ -272,7 +271,12 @@ impl App {
         let help = "What is in the middle of a look takes that look's colors, as the Default looks have always done with the logo";
         Self::row(ui, "Match colors", help, |ui| {
             for (word, help, key, default) in [
-                ("Logo", "Your logo or WaveForm's badge takes the colors of every look it is in. Off: it keeps its own colors in every look", "badge_recolor", true),
+                (
+                    "Logo",
+                    "Your logo or WaveForm's badge takes the colors of every look it is in. Off: it keeps its own colors in every look",
+                    "badge_recolor",
+                    true,
+                ),
                 ("Cover", "The song's cover, where it is in the middle of a look, takes that look's colors. Off: it is shown as it is", "cover_recolor", false),
             ] {
                 let mut on = self.get_bool(&["look", key], default);

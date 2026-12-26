@@ -323,7 +323,9 @@ mod tests {
         show.look(json!({"song": "a.wav", "item": {"look": "ocean"}, "from": "drop"}));
         let asked = told.try_recv().unwrap();
         assert_eq!((asked["turn"].as_u64(), asked["song"].as_str()), (Some(1), Some("a.wav")));
-        show.pretend(json!({"event": "ready", "turn": 1, "at": 12.5, "seconds": 30.0, "drops": [[18.5, 25.0, true]], "climax": null, "moments": {"drop": 12.5}}));
+        show.pretend(
+            json!({"event": "ready", "turn": 1, "at": 12.5, "seconds": 30.0, "drops": [[18.5, 25.0, true]], "climax": null, "moments": {"drop": 12.5}}),
+        );
         let ready = show.ready().unwrap();
         assert_eq!((ready.at, ready.drops[0], ready.climax, ready.moments["drop"]), (12.5, (18.5, 25.0, true), None, 12.5));
 

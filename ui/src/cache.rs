@@ -91,7 +91,9 @@ pub fn prune() {
 /// (1.7 GB together). Nothing uses them now, and only a click on Delete in Settings takes them away.
 fn old_speech(speech: &Path) -> Vec<PathBuf> {
     // wheels: the packages as downloaded, left there by a download that did not end.
-    let old = |name: &str| matches!(name, "large-v3-turbo" | "wheels") || name.strip_prefix("packages-cp").is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()));
+    let old = |name: &str| {
+        matches!(name, "large-v3-turbo" | "wheels") || name.strip_prefix("packages-cp").is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+    };
     let folders = std::fs::read_dir(speech).into_iter().flatten().flatten().filter(|f| f.file_type().is_ok_and(|t| t.is_dir()));
     folders.filter(|f| old(&f.file_name().to_string_lossy())).map(|f| f.path()).collect()
 }

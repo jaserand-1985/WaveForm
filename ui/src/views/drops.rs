@@ -206,12 +206,7 @@ impl Editor {
         if free {
             return t;
         }
-        tl.hits
-            .iter()
-            .map(|h| h[0])
-            .filter(|h| (h - t).abs() <= SNAP_S && *h <= latest)
-            .min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs()))
-            .unwrap_or(t)
+        tl.hits.iter().map(|h| h[0]).filter(|h| (h - t).abs() <= SNAP_S && *h <= latest).min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs())).unwrap_or(t)
     }
 
     /// Why the finder is not sure of mark `m`, when it is the finder's own (still at the tick and of the kind it found;
@@ -238,11 +233,8 @@ impl Editor {
     /// What a save sends: the list as the settings write it, and the snapshot of the drops in it that are still the
     /// finder's own (`Kept`, each at its time in the list).
     pub fn request(&self) -> (Vec<Value>, Vec<Value>) {
-        let kept = self
-            .marks
-            .iter()
-            .filter_map(|m| m.kept.map(|k| json!({"t": m.ms() as f64 / 1000.0, "tick": k.tick, "end": k.end, "next": k.next})))
-            .collect();
+        let kept =
+            self.marks.iter().filter_map(|m| m.kept.map(|k| json!({"t": m.ms() as f64 / 1000.0, "tick": k.tick, "end": k.end, "next": k.next}))).collect();
         (self.marks.iter().map(|m| m.entry()).collect(), kept)
     }
 
@@ -439,7 +431,8 @@ impl App {
         // The song file's age is in the name: a replaced master is not heard through an old clip.
         let age = self.info.as_ref().and_then(|i| i.songs.iter().find(|s| &s.title == song)).map_or(0, |s| crate::cache::file_age(&s.file));
         // The title's hash too: two titles that differ only in marks ("A B", "A/B") give two names.
-        let key = format!("{song}-{:08x}-{age}-{:.2}", crate::cache::fnv(song) as u32, start).replace(|c: char| !c.is_alphanumeric() && c != '-' && c != '.', "_");
+        let key =
+            format!("{song}-{:08x}-{age}-{:.2}", crate::cache::fnv(song) as u32, start).replace(|c: char| !c.is_alphanumeric() && c != '-' && c != '.', "_");
         let out = crate::cache::data_dir().join("audio").join(format!("{key}.wav"));
         if out.is_file() {
             win::play_wav(&out);
@@ -531,8 +524,12 @@ impl App {
         ui.add_space(2.0);
         let source = match (&self.drops.timeline, self.drops.unsaved_found, self.drops.finder) {
             (None, _, _) => String::new(),
-            (Some(_), true, _) => "What the drop finder found, not checked by ear. Listen; change anything, or press They're right: it is saved as yours.".into(),
-            (Some(_), false, true) => "The finder's drops, saved as this song's list but not checked by ear. Listen; change anything, or press They're right.".into(),
+            (Some(_), true, _) => {
+                "What the drop finder found, not checked by ear. Listen; change anything, or press They're right: it is saved as yours.".into()
+            }
+            (Some(_), false, true) => {
+                "The finder's drops, saved as this song's list but not checked by ear. Listen; change anything, or press They're right.".into()
+            }
             (Some(tl), false, false) => match tl.source.as_deref() {
                 Some("app") => "Your list, placed here. Saved as you change it; it wins over config.toml and the finder.".into(),
                 Some("config") => "Your list from config.toml. Change anything and it is saved here instead.".into(),
@@ -1045,7 +1042,11 @@ impl App {
         let focus_elsewhere = ui.ctx().memory(|m| m.focused()).is_some_and(|id| id != response.id);
         if !ui.ctx().text_edit_focused() && !focus_elsewhere {
             let (space, delete, left, right, shift, undo, add, up, down) = ui.input(|i| {
-                let first = |key: egui::Key| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: k, pressed: true, repeat: false, modifiers, .. } if *k == key && !modifiers.command));
+                let first = |key: egui::Key| {
+                    i.events
+                        .iter()
+                        .any(|e| matches!(e, egui::Event::Key { key: k, pressed: true, repeat: false, modifiers, .. } if *k == key && !modifiers.command))
+                };
                 (
                     // Its first press only: held down, Windows repeats it, and the clip started and stopped over and over.
                     first(egui::Key::Space),
@@ -1155,7 +1156,8 @@ mod tests {
         let mut app = crate::App::for_test();
         app.drops.open = true;
         app.drops.song = Some("A".into());
-        let found = vec![crate::model::Found { t: 61.733, main: false, ..Default::default() }, crate::model::Found { t: 64.0, main: true, ..Default::default() }];
+        let found =
+            vec![crate::model::Found { t: 61.733, main: false, ..Default::default() }, crate::model::Found { t: 64.0, main: true, ..Default::default() }];
         let tl = Timeline { seconds: 200.0, last: Some(197.98), hits: vec![[64.0, 1.0]], found, ..Default::default() };
         app.drops.set_timeline(tl.clone());
         assert!(app.drops.unsaved_found);
@@ -1233,7 +1235,10 @@ mod tests {
     /// A timeline from an engine before 0.1.0.60 has no `last` and no confidence: it reads, and nothing is doubted.
     #[test]
     fn old_engine_payloads_still_read() {
-        let old: Timeline = serde_json::from_str(r#"{"title":"A","seconds":100.0,"level":[0.5],"hits":[[50.0,0.9]],"found":[{"t":50.0,"main":true}],"pinned":null,"source":null}"#).unwrap();
+        let old: Timeline = serde_json::from_str(
+            r#"{"title":"A","seconds":100.0,"level":[0.5],"hits":[[50.0,0.9]],"found":[{"t":50.0,"main":true}],"pinned":null,"source":null}"#,
+        )
+        .unwrap();
         assert_eq!(old.last, None);
         assert!(old.found[0].doubt().is_none());
         let new: Timeline = serde_json::from_str(
@@ -1408,7 +1413,10 @@ mod tests {
         fn key(&self, app: &mut crate::App, key: egui::Key, modifiers: egui::Modifiers) {
             use egui::Event;
             self.frame(app, vec![Event::ModifiersChanged(modifiers), Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
-            self.frame(app, vec![Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers }, Event::ModifiersChanged(egui::Modifiers::NONE)]);
+            self.frame(
+                app,
+                vec![Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers }, Event::ModifiersChanged(egui::Modifiers::NONE)],
+            );
         }
     }
 
@@ -1449,8 +1457,14 @@ mod tests {
         assert!(!sheet.shown(&mut app, "They're right"));
         let (list, kept) = app.drops.request();
         assert_eq!(list, [json!(64.0), json!("83.183 soft"), json!(120.0)]);
-        assert_eq!(kept, [json!({"t": 64.0, "tick": 3840, "end": 4900, "next": 4991}), json!({"t": 83.183, "tick": 4991, "end": 7100, "next": 7200}),
-                          json!({"t": 120.0, "tick": 7200, "end": 9000, "next": null})]);
+        assert_eq!(
+            kept,
+            [
+                json!({"t": 64.0, "tick": 3840, "end": 4900, "next": 4991}),
+                json!({"t": 83.183, "tick": 4991, "end": 7100, "next": 7200}),
+                json!({"t": 120.0, "tick": 7200, "end": 9000, "next": null})
+            ]
+        );
         // Soft made main (selected with Down, then its Main button): the same moments, so the same ticks.
         sheet.key(&mut app, Key::ArrowDown, Modifiers::NONE);
         sheet.key(&mut app, Key::ArrowDown, Modifiers::NONE);
@@ -1472,7 +1486,8 @@ mod tests {
         app.set_song_drops(true);
         assert_eq!(ticks(&app), all, "switched on again: the same drops, kept as found");
         // Reopened from what the engine saved: its ticks again (matched by the millisecond).
-        let saved = Timeline { pinned: Some(app.drops.request().0), kept: serde_json::from_value(json!(kept)).ok(), source: Some("app".into()), ..found_with_ticks() };
+        let saved =
+            Timeline { pinned: Some(app.drops.request().0), kept: serde_json::from_value(json!(kept)).ok(), source: Some("app".into()), ..found_with_ticks() };
         app.drops.set_timeline(saved.clone());
         assert_eq!(ticks(&app), all);
         assert!(!app.drops.finder, "a list saved before is the owner's: no doubt, no They're right");
@@ -1487,7 +1502,8 @@ mod tests {
         let (from, to) = (Pos2::new(600.0, 200.0), Pos2::new(660.0, 200.0)); // 120 s and 132 s on a 200 s lane 1000 wide
         canvas(&mut app, vec![egui::Event::PointerMoved(from)]);
         canvas(&mut app, vec![egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
-        for x in [607.0, 620.0, 640.0, 660.0] { // (a drag starts past 6 px, on a drop within 8)
+        for x in [607.0, 620.0, 640.0, 660.0] {
+            // (a drag starts past 6 px, on a drop within 8)
             canvas(&mut app, vec![egui::Event::PointerMoved(Pos2::new(x, 200.0))]);
         }
         canvas(&mut app, vec![egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
@@ -1517,5 +1533,4 @@ mod tests {
         assert_eq!(app.drops.marks[1].t, 83.183);
         assert_eq!(ticks(&app), [Some(3840), None, Some(7200)]);
     }
-
 }

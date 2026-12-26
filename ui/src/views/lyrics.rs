@@ -76,8 +76,8 @@ pub fn any_text(bytes: &[u8]) -> String {
     }
     // Windows-1252: Latin-1 but for 0x80 to 0x9F.
     const HIGH: [char; 32] = [
-        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š',
-        '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™',
+        'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
     ];
     bytes.iter().map(|&b| if (0x80..0xA0).contains(&b) { HIGH[(b - 0x80) as usize] } else { b as char }).collect()
 }
@@ -471,10 +471,11 @@ impl App {
                 // Two steps: the timing set by hand goes, and the one before it comes back.
                 let label = if self.lyrics.forget_asked { "Forget it?" } else { "Forget my timing…" };
                 let free = timing_here.is_none();
-                let response = ui
-                    .add_enabled_ui(free, |ui| views::button(ui, label))
-                    .inner
-                    .on_hover_text(if state.before { "Back to the timing before yours" } else { "Your timing goes: they are timed again when the video is made, or now" });
+                let response = ui.add_enabled_ui(free, |ui| views::button(ui, label)).inner.on_hover_text(if state.before {
+                    "Back to the timing before yours"
+                } else {
+                    "Your timing goes: they are timed again when the video is made, or now"
+                });
                 if response.clicked() {
                     if self.lyrics.forget_asked {
                         self.lyrics.forget_asked = false;
@@ -576,7 +577,12 @@ impl App {
             let hand = state.timed.as_deref() == Some("hand");
             let h = (ui.available_height() - if hand { 78.0 } else { 46.0 }).max(80.0);
             egui::ScrollArea::vertical().id_salt(("lyrics-paste", song.as_str())).max_height(h).auto_shrink([false, true]).show(ui, |ui| {
-                ui.add(egui::TextEdit::multiline(&mut text).desired_width(f32::INFINITY).min_size(egui::vec2(0.0, h)).hint_text("The lyrics, one sung line a line"));
+                ui.add(
+                    egui::TextEdit::multiline(&mut text)
+                        .desired_width(f32::INFINITY)
+                        .min_size(egui::vec2(0.0, h))
+                        .hint_text("The lyrics, one sung line a line"),
+                );
             });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -596,7 +602,11 @@ impl App {
             });
             if hand {
                 // Under the buttons, where it can wrap in a narrow window.
-                ui.label(RichText::new("Your timing stays for the lines you keep or correct. A new or rewritten line needs its time set again.").font(theme::small()).color(CAUTION));
+                ui.label(
+                    RichText::new("Your timing stays for the lines you keep or correct. A new or rewritten line needs its time set again.")
+                        .font(theme::small())
+                        .color(CAUTION),
+                );
             }
             if keep {
                 self.lyrics.editing = Some(text);

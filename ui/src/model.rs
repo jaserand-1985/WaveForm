@@ -456,7 +456,8 @@ impl Queued {
             // The quality and the look are the video's own.
             return serde_json::json!({"songs": [self.title], "redo": self.redo.word(), "part": part, "settings": self.settings});
         }
-        let mut job = serde_json::json!({"songs": [self.title], "look": self.look, "redo": self.redo.word(), "quality": self.quality, "settings": self.settings});
+        let mut job =
+            serde_json::json!({"songs": [self.title], "look": self.look, "redo": self.redo.word(), "quality": self.quality, "settings": self.settings});
         if let Some(drop) = &self.drop_look {
             job["drop_look"] = Value::from(drop.as_str());
         }
@@ -697,7 +698,12 @@ mod tests {
         // Kept across a restart (main.rs Saved.queue).
         let back: Vec<Queued> = serde_json::from_str(&serde_json::to_string(&[&queued]).unwrap()).unwrap();
         assert_eq!(back[0].job(), job);
-        let pair = Queued { parts: [(Part::Open, "clouds".to_string())].into(), drop_look: Some("voltage".into()), colors: Some(serde_json::json!({"hue": 40.0})), ..queued };
+        let pair = Queued {
+            parts: [(Part::Open, "clouds".to_string())].into(),
+            drop_look: Some("voltage".into()),
+            colors: Some(serde_json::json!({"hue": 40.0})),
+            ..queued
+        };
         let job = pair.job();
         assert_eq!(job["parts"], serde_json::json!({"open": "clouds"}));
         assert_eq!((&job["drop_look"], &job["colors"]), (&serde_json::json!("voltage"), &serde_json::json!({"hue": 40.0})));

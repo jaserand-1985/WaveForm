@@ -190,12 +190,8 @@ impl App {
             .as_ref()
             .filter(|_| (matches!(self.mode, LookMode::Pick | LookMode::Default) || casting) && self.rings_on())
             .map(|set| if casting { set.look_in(self.part).to_string() } else { set.drop.clone().filter(|_| on_drops).unwrap_or(set.look.clone()) });
-        let rings: Vec<String> = ringed
-            .as_ref()
-            .and_then(|id| info.visuals.iter().find(|v| &v.id == id))
-            .map(|v| v.rings.clone())
-            .filter(|r| r.len() > 1)
-            .unwrap_or_default();
+        let rings: Vec<String> =
+            ringed.as_ref().and_then(|id| info.visuals.iter().find(|v| &v.id == id)).map(|v| v.rings.clone()).filter(|r| r.len() > 1).unwrap_or_default();
 
         // The large picture takes what is left under the gallery, at 16:9, at most the width. While the song plays in it, it
         // is larger, and the gallery keeps a row.
@@ -405,7 +401,8 @@ impl App {
                 ];
                 views::segmented(ui, &mut self.on_drops, &options, true);
             });
-            if views::button(ui, "Save as set…").on_hover_text("Keep these looks, their rings and this song's appearance under a name, for any song").clicked() {
+            if views::button(ui, "Save as set…").on_hover_text("Keep these looks, their rings and this song's appearance under a name, for any song").clicked()
+            {
                 self.naming_set = Some((second.map_or(first.clone(), |second| format!("{first} + {second}")), own.is_some()));
             }
         });
@@ -428,7 +425,8 @@ impl App {
                 views::segmented(ui, &mut self.casting, &options, true);
             });
             if views::button(ui, "Save as…").on_hover_text("Keep this story under a name of your own, for any song").clicked() {
-                let name = if sets::ready_made().iter().any(|s| s.name == self.story.name) { format!("My {}", self.story.name) } else { self.story.name.clone() };
+                let name =
+                    if sets::ready_made().iter().any(|s| s.name == self.story.name) { format!("My {}", self.story.name) } else { self.story.name.clone() };
                 self.naming_set = Some((name, false));
             }
         });
@@ -465,9 +463,14 @@ impl App {
                 save |= edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 cancel |= edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
                 if own.is_some() {
-                    ui.checkbox(with_colors, "This song's appearance").on_hover_text("Its colors, cover size, vignette and reactions go with the set, to every song");
+                    ui.checkbox(with_colors, "This song's appearance")
+                        .on_hover_text("Its colors, cover size, vignette and reactions go with the set, to every song");
                 }
-                let tip = if taken { "A set WaveForm comes with has this name" } else { "Keep these looks under this name. One of yours with the same name is replaced" };
+                let tip = if taken {
+                    "A set WaveForm comes with has this name"
+                } else {
+                    "Keep these looks under this name. One of yours with the same name is replaced"
+                };
                 let ok = !name.trim().is_empty() && !taken;
                 save |= ui.add_enabled_ui(ok, |ui| views::button(ui, "Save")).inner.on_hover_text(tip).on_disabled_hover_text(tip).clicked();
                 save &= ok;
@@ -670,21 +673,36 @@ impl App {
         let mut set: Option<Option<PathBuf>> = None;
         ui.horizontal(|ui| {
             views::quiet(ui, "Its video:");
-            let name = song.footage.as_deref().map_or("none picked yet".to_string(), |f| std::path::Path::new(f).file_name().map_or(f.to_string(), |n| n.to_string_lossy().to_string()));
+            let name = song
+                .footage
+                .as_deref()
+                .map_or("none picked yet".to_string(), |f| std::path::Path::new(f).file_name().map_or(f.to_string(), |n| n.to_string_lossy().to_string()));
             let buttons = if song.footage.is_some() { 164.0 } else { 90.0 };
-            ui.allocate_ui_with_layout(egui::Vec2::new((ui.available_width() - buttons).max(60.0), 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                let about = self.footage.about.as_ref().map_or(String::new(), |a| format!("  ·  {a}"));
-                let color = if song.footage.is_some() { theme::TEXT } else { QUIET };
-                ui.add(egui::Label::new(egui::RichText::new(format!("{name}{about}")).font(theme::small()).color(color)).truncate())
-                    .on_hover_text(song.footage.as_deref().unwrap_or("A video made in another program, such as Unreal Engine or Blender, that starts where the song starts"));
-            });
+            ui.allocate_ui_with_layout(
+                egui::Vec2::new((ui.available_width() - buttons).max(60.0), 20.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    let about = self.footage.about.as_ref().map_or(String::new(), |a| format!("  ·  {a}"));
+                    let color = if song.footage.is_some() { theme::TEXT } else { QUIET };
+                    ui.add(egui::Label::new(egui::RichText::new(format!("{name}{about}")).font(theme::small()).color(color)).truncate()).on_hover_text(
+                        song.footage
+                            .as_deref()
+                            .unwrap_or("A video made in another program, such as Unreal Engine or Blender, that starts where the song starts"),
+                    );
+                },
+            );
             let choose = ui.add_enabled(!self.footage.saving, egui::Button::new(if self.footage.saving { "Reading…" } else { "Choose…" }));
-            if choose.on_hover_text("The video this song shows, full frame. It has to start with the song and last as long. Its own sound is not used").clicked()
-                && let Some(file) = views::dialog(window).set_title("The video this song shows").add_filter("Videos", &["mp4", "mov", "mkv", "webm", "avi", "m4v"]).pick_file()
+            if choose
+                .on_hover_text("The video this song shows, full frame. It has to start with the song and last as long. Its own sound is not used")
+                .clicked()
+                && let Some(file) =
+                    views::dialog(window).set_title("The video this song shows").add_filter("Videos", &["mp4", "mov", "mkv", "webm", "avi", "m4v"]).pick_file()
             {
                 set = Some(Some(file));
             }
-            if song.footage.is_some() && views::button(ui, "Remove").on_hover_text("This song shows no video any more. The file itself stays where it is").clicked() {
+            if song.footage.is_some()
+                && views::button(ui, "Remove").on_hover_text("This song shows no video any more. The file itself stays where it is").clicked()
+            {
                 set = Some(None);
             }
         });
@@ -733,11 +751,8 @@ impl App {
         let Some(info) = &self.info else { return };
         self.song_switch.retain(|(title, which), (on, _)| {
             info.songs.iter().find(|s| &s.title == title).is_some_and(|s| {
-                let listed = if *which == "drops" {
-                    s.drops.as_ref().and_then(serde_json::Value::as_array).is_none_or(|list| !list.is_empty())
-                } else {
-                    s.lyrics_on
-                };
+                let listed =
+                    if *which == "drops" { s.drops.as_ref().and_then(serde_json::Value::as_array).is_none_or(|list| !list.is_empty()) } else { s.lyrics_on };
                 listed != *on
             })
         });
@@ -776,15 +791,17 @@ impl App {
     pub fn set_still(&self, song: &Song, set: &Set, moment: Moment) -> PathBuf {
         let root = self.engine.as_ref().map(|e| e.location.root.clone()).unwrap_or_default();
         let setting = |path: &str| self.settings.pointer(path).map_or(String::new(), |v| v.to_string());
-        let ring_of = |look: &str, own: Option<&String>| own.filter(|_| self.rings_on()).map_or_else(|| setting(&format!("/look/rings/{look}")), |r| json!(r).to_string());
+        let ring_of = |look: &str, own: Option<&String>| {
+            own.filter(|_| self.rings_on()).map_or_else(|| setting(&format!("/look/rings/{look}")), |r| json!(r).to_string())
+        };
         let mark = self.settings.pointer("/logo/picture").and_then(serde_json::Value::as_str).filter(|p| !p.is_empty());
         let mut look = format!(
             "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             setting("/look/emblem_colors"),
-            setting("/look/badge"), // the Default looks' badge
+            setting("/look/badge"),         // the Default looks' badge
             setting("/look/badge_recolor"), // a badge in each look's colours, or its own
             setting("/look/cover_recolor"), // the cover in the middle in each look's colours, or as it is
-            setting("/logo"), // the glass logo in the middle of the looks with a circle, and its file
+            setting("/logo"),               // the glass logo in the middle of the looks with a circle, and its file
             mark.map_or(0, |p| crate::cache::file_age(&waveform_engine::logo::place(&root, p).to_string_lossy())),
             setting("/look/circle"),
             ring_of(&set.look, set.ring.as_ref()), // the ring chosen for this look: its pictures only

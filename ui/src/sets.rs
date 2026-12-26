@@ -141,7 +141,11 @@ mod tests {
             assert!(!set.is_story() || set.drop.is_some(), "{}: a story without a look for its drops", set.name);
             for (look, ring) in set.looks() {
                 let meta = looks.get(look).unwrap_or_else(|| panic!("{}: no look {look}", set.name));
-                assert!(meta["roles"].as_array().unwrap().iter().any(|r| ["main", "pick", "optin"].iter().any(|k| r == k)), "{}: {look} is not shown in the app", set.name);
+                assert!(
+                    meta["roles"].as_array().unwrap().iter().any(|r| ["main", "pick", "optin"].iter().any(|k| r == k)),
+                    "{}: {look} is not shown in the app",
+                    set.name
+                );
                 let (_, rings, _) = waveform_engine::scenes::disc_spec(root, meta).unwrap();
                 assert!(ring.is_none_or(|r| rings.iter().any(|have| have == r)), "{}: {look} has no ring {ring:?}", set.name);
             }

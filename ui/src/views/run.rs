@@ -127,7 +127,9 @@ impl App {
                 let others = if queued < n { format!("; the other {} are added", n - queued) } else { String::new() };
                 (
                     format!("The {queued} waiting in the queue take the look, quality and settings chosen now{others}"),
-                    format!("All {n} go in the queue with the look chosen now; the {queued} waiting in it already are made a second time, beside the first video, the look in its name"),
+                    format!(
+                        "All {n} go in the queue with the look chosen now; the {queued} waiting in it already are made a second time, beside the first video, the look in its name"
+                    ),
                 )
             };
             ui.horizontal(|ui| {
@@ -213,7 +215,8 @@ impl App {
             let flashy = run.finished.iter().filter(|f| f.path.is_some() && f.flash_over_s > 0.0).count();
             if flashy > 0 {
                 let words = if flashy == 1 { "1 video flashes".to_string() } else { format!("{flashy} videos flash") };
-                let words = format!("{words} more than 3 times a second. That can set off seizures in some viewers, so you may want to say so in the description.");
+                let words =
+                    format!("{words} more than 3 times a second. That can set off seizures in some viewers, so you may want to say so in the description.");
                 ui.add(egui::Label::new(RichText::new(words).font(theme::small()).color(theme::QUIET)).wrap());
             }
             if let Some(error) = &run.error {
@@ -632,7 +635,8 @@ impl App {
                     let (id, ring) = first.split_once(" + ring ").unwrap_or((first, "none"));
                     // "ocean -> voltage on drops"
                     let (id, drop) = id.split_once(" -> ").map_or((id, None), |(id, drop)| (id, drop.strip_suffix(" on drops")));
-                    let look = crate::model::SavedLook { main: id.to_string(), drop: drop.map(str::to_string), circle: Some(ring.to_string()), ..Default::default() };
+                    let look =
+                        crate::model::SavedLook { main: id.to_string(), drop: drop.map(str::to_string), circle: Some(ring.to_string()), ..Default::default() };
                     let short = self.info.as_ref().map_or(id.to_string(), |i| look.words(i));
                     let part = self.in_progress.as_ref().filter(|item| item.part.is_some());
                     views::quiet(ui, part.map_or(short.clone(), |item| format!("{short} · {}", item.look_words))).on_hover_text(text);
@@ -764,7 +768,10 @@ mod tests {
         let mut app = App::for_test();
         let info = crate::model::Info {
             songs: vec![crate::model::Song { title: "A".into(), ..Default::default() }],
-            visuals: ["opal", "ferro", "crystal"].iter().map(|id| crate::model::Visual { id: id.to_string(), title: id.to_string(), ..Default::default() }).collect(),
+            visuals: ["opal", "ferro", "crystal"]
+                .iter()
+                .map(|id| crate::model::Visual { id: id.to_string(), title: id.to_string(), ..Default::default() })
+                .collect(),
             ..Default::default()
         };
         let a = ["A".to_string()];
@@ -793,7 +800,10 @@ mod tests {
 
     #[test]
     fn a_part_is_made_again_of_one_song_that_has_a_video() {
-        assert_eq!(["1:25.5", " 85.5 ", "1:01:25", "", "1:x", "-3", "1:2:3:4"].map(super::parse_clock), [Some(85.5), Some(85.5), Some(3685.0), None, None, None, None]);
+        assert_eq!(
+            ["1:25.5", " 85.5 ", "1:01:25", "", "1:x", "-3", "1:2:3:4"].map(super::parse_clock),
+            [Some(85.5), Some(85.5), Some(3685.0), None, None, None, None]
+        );
         let mut app = App::for_test();
         let song = |title: &str, done| crate::model::Song { title: title.into(), done, seconds: 200.0, ..Default::default() };
         let info = crate::model::Info { songs: vec![song("A", true), song("B", true), song("C", false)], ..Default::default() };
@@ -826,7 +836,8 @@ mod tests {
 
     #[test]
     fn a_queued_song_keeps_only_settings_this_version_knows() {
-        let mut snapshot = serde_json::json!({"react": {"flash": 0.5, "gone": 1}, "old": true, "title": {"show": "off"}, "look": {"rings": {"clouds": "wave"}}});
+        let mut snapshot =
+            serde_json::json!({"react": {"flash": 0.5, "gone": 1}, "old": true, "title": {"show": "off"}, "look": {"rings": {"clouds": "wave"}}});
         let known = serde_json::json!({"react": {"flash": 1.0, "camera": 1.0}, "title": {"show": "intro"}, "look": {"rings": {}}});
         super::keep_known(&mut snapshot, &known);
         assert_eq!(snapshot, serde_json::json!({"react": {"flash": 0.5}, "title": {"show": "off"}, "look": {"rings": {"clouds": "wave"}}}));

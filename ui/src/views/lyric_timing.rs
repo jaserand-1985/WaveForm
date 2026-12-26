@@ -7,7 +7,10 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Align, Align2, Color32, CursorIcon, FontId, Key, Layout, Modifiers, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
+use eframe::egui::{
+    self, Align, Align2, Color32, CursorIcon, FontId, Key, Layout, Modifiers, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2,
+    vec2,
+};
 use serde_json::{Value, json};
 
 use crate::App;
@@ -458,7 +461,8 @@ impl Editor {
     pub fn load_unsaved(&mut self) {
         let Some(dir) = &self.unsaved_dir else { return };
         let Ok(entries) = std::fs::read_dir(dir) else { return };
-        let lines_of = |v: &Value, k: &str| -> Vec<Line> { v.get(k).and_then(Value::as_array).map_or(Vec::new(), |a| a.iter().filter_map(Line::from_json).collect()) };
+        let lines_of =
+            |v: &Value, k: &str| -> Vec<Line> { v.get(k).and_then(Value::as_array).map_or(Vec::new(), |a| a.iter().filter_map(Line::from_json).collect()) };
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().is_none_or(|x| x != "json") {
@@ -1330,7 +1334,11 @@ impl App {
         if let Some(why) = failed {
             let room = rect.width() - if e.to_check() > 0 { 220.0 } else { 0.0 };
             let galley = painter.layout(format!("The song cannot be played: {why}"), theme::small(), CAUTION, room.max(100.0));
-            let galley = if galley.rows.len() > 1 { painter.layout_no_wrap(format!("The song cannot be played: {}…", short(&why, 60)), theme::small(), CAUTION) } else { galley };
+            let galley = if galley.rows.len() > 1 {
+                painter.layout_no_wrap(format!("The song cannot be played: {}…", short(&why, 60)), theme::small(), CAUTION)
+            } else {
+                galley
+            };
             painter.galley(pos2(rect.left(), y - galley.size().y / 2.0), galley, CAUTION);
         } else if let Some(note) = e.stop_words() {
             painter.text(pos2(rect.left(), y), Align2::LEFT_CENTER, note, theme::small(), CAUTION);
@@ -1371,7 +1379,8 @@ impl App {
         let mut right = rect.right();
         if count > 0 {
             let next = Rect::from_min_size(pos2(rect.right() - 74.0, rect.top()), vec2(74.0, 26.0));
-            let response = key_button(ui, next, "Next", Some(("N", false)), Icon::None, Style::Plain, true, "timing-next").on_hover_text("The next line to check");
+            let response =
+                key_button(ui, next, "Next", Some(("N", false)), Icon::None, Style::Plain, true, "timing-next").on_hover_text("The next line to check");
             if response.clicked() {
                 response.surrender_focus();
                 self.lyric_next_check();
@@ -1382,7 +1391,10 @@ impl App {
         }
         if doubted {
             let at = Rect::from_min_size(pos2(right - RIGHT_W, rect.top()), vec2(RIGHT_W, 26.0));
-            if key_button(ui, at, "It's right", Some(("R", false)), Icon::None, Style::Plain, true, "timing-right").on_hover_text("Its time is right: the mark goes").clicked() {
+            if key_button(ui, at, "It's right", Some(("R", false)), Icon::None, Style::Plain, true, "timing-right")
+                .on_hover_text("Its time is right: the mark goes")
+                .clicked()
+            {
                 self.lyric_its_right();
             }
         } else if count == 0 && unmarked {
@@ -1481,7 +1493,13 @@ impl App {
                 // The time.
                 let changed = line.t0.is_some() && opened.get(i).copied().flatten().is_none_or(|o| (o - line.t0.unwrap_or(o)).abs() > 0.004);
                 let time = line.t0.map_or("–".to_string(), clock);
-                let time_color = if line.out { QUIET.gamma_multiply(0.6) } else if changed { CYAN } else { QUIET };
+                let time_color = if line.out {
+                    QUIET.gamma_multiply(0.6)
+                } else if changed {
+                    CYAN
+                } else {
+                    QUIET
+                };
                 p.text(pos2(row.left() + 84.0, y), Align2::RIGHT_CENTER, time, theme::small(), time_color);
                 // The words, lit as they are sung.
                 let base = if line.out {
@@ -1498,16 +1516,17 @@ impl App {
                 let words: Vec<&str> = line.text.split_whitespace().collect();
                 let timed_words = sung && words.len() == line.words.len();
                 for (k, word) in words.iter().enumerate() {
-                    let color = if sung {
-                        if !timed_words || now.is_some_and(|t| line.words[k] <= t) { TEXT } else { QUIET }
-                    } else {
-                        base
-                    };
+                    let color = if sung { if !timed_words || now.is_some_and(|t| line.words[k] <= t) { TEXT } else { QUIET } } else { base };
                     let sep = if k + 1 < words.len() { " " } else { "" };
                     let strikethrough = if line.out { Stroke::new(1.0, QUIET.gamma_multiply(0.8)) } else { Stroke::NONE };
                     job.append(&format!("{word}{sep}"), 0.0, egui::TextFormat { font_id: font.clone(), color, strikethrough, ..Default::default() });
                 }
-                job.wrap = egui::text::TextWrapping { max_width: (right_edge - (row.left() + 100.0)).max(40.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+                job.wrap = egui::text::TextWrapping {
+                    max_width: (right_edge - (row.left() + 100.0)).max(40.0),
+                    max_rows: 1,
+                    break_anywhere: true,
+                    overflow_character: Some('…'),
+                };
                 let galley = ui.fonts_mut(|f| f.layout_job(job));
                 let cut = galley.elided;
                 ui.painter().galley(pos2(row.left() + 100.0, y - galley.size().y / 2.0), galley, TEXT);
@@ -1690,7 +1709,8 @@ impl App {
             key_button(ui, slot(0.0, 136.0), "Getting the song…", None, Icon::None, Style::Plain, false, "timing-play");
         } else if failed {
             // The song could not be cut, read or played (a headset unplugged, the device busy): ask for it again.
-            if key_button(ui, slot(0.0, 136.0), "Try again", None, Icon::None, Style::Plain, true, "timing-play").on_hover_text("Gets the song again").clicked() {
+            if key_button(ui, slot(0.0, 136.0), "Try again", None, Icon::None, Style::Plain, true, "timing-play").on_hover_text("Gets the song again").clicked()
+            {
                 let song = self.lyrics.editor.song.clone().or_else(|| self.lyrics.song.clone());
                 if let Some(song) = song {
                     self.fetch_lyric_sound(&song);
@@ -1739,7 +1759,10 @@ impl App {
         {
             self.lyric_tap_through();
         }
-        if key_button(ui, from_right(tap_w + tap_gap, 64.0), "Undo", None, Icon::None, Style::Plain, can_undo && any, "timing-undo").on_hover_text("Ctrl+Z. Redo: Ctrl+Y").clicked() {
+        if key_button(ui, from_right(tap_w + tap_gap, 64.0), "Undo", None, Icon::None, Style::Plain, can_undo && any, "timing-undo")
+            .on_hover_text("Ctrl+Z. Redo: Ctrl+Y")
+            .clicked()
+        {
             self.lyric_undo();
         }
     }
@@ -2058,7 +2081,10 @@ mod tests {
                 app.lyrics.state = Some(Lyrics {
                     timed: timed.map(str::to_string),
                     marked: true,
-                    timed_lines: lines.iter().map(|(t, text, check)| TimedLine { t0: *t, text: text.to_string(), check: check.map(str::to_string), ..Default::default() }).collect(),
+                    timed_lines: lines
+                        .iter()
+                        .map(|(t, text, check)| TimedLine { t0: *t, text: text.to_string(), check: check.map(str::to_string), ..Default::default() })
+                        .collect(),
                     ..Default::default()
                 });
                 let ctx = egui::Context::default();
@@ -2192,7 +2218,8 @@ mod tests {
 
     #[test]
     fn earlier_on_a_line_that_cannot_move_changes_nothing() {
-        let mut d = Drive::new(&[(Some(12.72), "warm wind", None), (Some(12.72), "rising off the road", Some("unheard")), (Some(20.0), "next", None)], Some("auto"));
+        let mut d =
+            Drive::new(&[(Some(12.72), "warm wind", None), (Some(12.72), "rising off the road", Some("unheard")), (Some(20.0), "next", None)], Some("auto"));
         let e = d.e();
         (e.lines[1].words, e.lines[1].end) = (vec![12.72, 13.1, 13.4, 13.6], Some(14.2));
         (e.taken, e.sent, e.selected) = (e.lines.clone(), e.lines.clone(), 1);
@@ -2343,7 +2370,12 @@ mod tests {
         app_frame(&mut app, &ctx, vec![key_event(Key::Escape, true, Modifiers::NONE)], false);
         // Held: half a second later Windows repeats it, frame after frame.
         for _ in 0..3 {
-            app_frame(&mut app, &ctx, vec![egui::Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: true, modifiers: Modifiers::NONE }], false);
+            app_frame(
+                &mut app,
+                &ctx,
+                vec![egui::Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: true, modifiers: Modifiers::NONE }],
+                false,
+            );
         }
         assert!(app.lyrics.open, "the sheet stays");
         assert_eq!(app.lyrics.editing.as_deref(), Some("Above the clouds"), "and what was typed");

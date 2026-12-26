@@ -280,16 +280,24 @@ impl App {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     let title = format!("{} on {}", info.look_title(&look), song.title);
-                    ui.allocate_ui_with_layout(Vec2::new((ui.available_width() - 220.0).max(60.0), 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(RichText::new(&title).font(theme::small()).color(QUIET)).truncate())
-                            .on_hover_text(format!("{title}. Another look: pick it in the Look column"));
-                    });
+                    ui.allocate_ui_with_layout(
+                        Vec2::new((ui.available_width() - 220.0).max(60.0), 20.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.add(egui::Label::new(RichText::new(&title).font(theme::small()).color(QUIET)).truncate())
+                                .on_hover_text(format!("{title}. Another look: pick it in the Look column"));
+                        },
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.set_max_width(210.0);
                         views::segmented(
                             ui,
                             &mut self.moment,
-                            &[(Moment::Calm, "calm", "A quiet part"), (Moment::Groove, "groove", "A busy part"), (Moment::Drop, "drop", "A few seconds into a drop")],
+                            &[
+                                (Moment::Calm, "calm", "A quiet part"),
+                                (Moment::Groove, "groove", "A busy part"),
+                                (Moment::Drop, "drop", "A few seconds into a drop"),
+                            ],
                             true,
                         );
                     });
@@ -348,7 +356,9 @@ impl App {
         ui.spacing_mut().slider_width = 180.0;
         let mut hue = self.colors.own.hue;
         ui.horizontal(|ui| {
-            ui.allocate_ui_with_layout(Vec2::new(90.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| ui.label(RichText::new("Hue").color(TEXT)));
+            ui.allocate_ui_with_layout(Vec2::new(90.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.label(RichText::new("Hue").color(TEXT))
+            });
             ui.add(egui::Slider::new(&mut hue, -180.0..=180.0).step_by(1.0).suffix("°"))
                 .on_hover_text("Turns every color round the color wheel; how light each one is stays as it is");
         });
@@ -359,8 +369,11 @@ impl App {
         let shown = (self.colors.own.vivid * 100.0).round();
         let mut vivid = shown;
         ui.horizontal(|ui| {
-            ui.allocate_ui_with_layout(Vec2::new(90.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| ui.label(RichText::new("Vividness").color(TEXT)));
-            ui.add(egui::Slider::new(&mut vivid, 0.0..=200.0).step_by(1.0).suffix(" %")).on_hover_text("0 % is grey, 100 % as they are, 200 % twice as vivid (as far as the screen can show)");
+            ui.allocate_ui_with_layout(Vec2::new(90.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.label(RichText::new("Vividness").color(TEXT))
+            });
+            ui.add(egui::Slider::new(&mut vivid, 0.0..=200.0).step_by(1.0).suffix(" %"))
+                .on_hover_text("0 % is grey, 100 % as they are, 200 % twice as vivid (as far as the screen can show)");
         });
         if vivid != shown {
             self.colors.own.vivid = vivid / 100.0;
@@ -393,7 +406,15 @@ impl App {
                         self.colors.changed();
                     }
                     if picked {
-                        if ui.add(egui::Button::new(RichText::new(format!("{short} ×")).font(theme::small()).color(TEXT)).small().wrap_mode(egui::TextWrapMode::Extend)).on_hover_text("Not picked by hand: it follows the colors above again").clicked() {
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new(format!("{short} ×")).font(theme::small()).color(TEXT))
+                                    .small()
+                                    .wrap_mode(egui::TextWrapMode::Extend),
+                            )
+                            .on_hover_text("Not picked by hand: it follows the colors above again")
+                            .clicked()
+                        {
                             self.colors.own.stops[i] = None;
                             self.colors.changed();
                         }
@@ -416,7 +437,6 @@ impl App {
             };
             ui.add(egui::Label::new(RichText::new(words).font(theme::small()).color(CAUTION)).wrap());
         }
-
     }
 
     /// How much of the cover the looks that spread it behind them show, and the look's vignette (the owner, 2026-12-15:
@@ -547,17 +567,33 @@ impl App {
             egui::ComboBox::from_id_salt("colors-badge").selected_text(&shown).width(200.0).show_ui(ui, |ui| {
                 let settings = self.get_str(&["look", "badge"], "");
                 let theirs = if settings.is_empty() { "WaveForm's badge".to_string() } else { file_name(&settings) };
-                if ui.selectable_label(badge.is_none(), "As in Settings").on_hover_text(format!("Settings' logo ({theirs}) in the looks made round a logo, the cover in the others")).clicked() {
+                if ui
+                    .selectable_label(badge.is_none(), "As in Settings")
+                    .on_hover_text(format!("Settings' logo ({theirs}) in the looks made round a logo, the cover in the others"))
+                    .clicked()
+                {
                     picked = Some(None);
                 }
-                if ui.selectable_label(badge.as_deref() == Some("cover"), "The song's cover").on_hover_text("Its cover in the middle of every look, as it is").clicked() {
+                if ui
+                    .selectable_label(badge.as_deref() == Some("cover"), "The song's cover")
+                    .on_hover_text("Its cover in the middle of every look, as it is")
+                    .clicked()
+                {
                     picked = Some(Some("cover".into()));
                 }
-                if ui.selectable_label(badge.as_deref() == Some("waveform"), "WaveForm's badge").on_hover_text("WaveForm's own badge in every look, whatever Settings have").clicked() {
+                if ui
+                    .selectable_label(badge.as_deref() == Some("waveform"), "WaveForm's badge")
+                    .on_hover_text("WaveForm's own badge in every look, whatever Settings have")
+                    .clicked()
+                {
                     picked = Some(Some("waveform".into()));
                 }
                 let own_file = badge.as_deref().is_some_and(|b| b != "cover" && b != "waveform");
-                if ui.selectable_label(own_file, "A picture…").on_hover_text("A picture of your own in every look for this song: a round one fits best (PNG, JPG)").clicked() {
+                if ui
+                    .selectable_label(own_file, "A picture…")
+                    .on_hover_text("A picture of your own in every look for this song: a round one fits best (PNG, JPG)")
+                    .clicked()
+                {
                     choose_file = true;
                 }
             });
@@ -573,7 +609,8 @@ impl App {
             self.colors.changed();
         }
         if choose_file
-            && let Some(file) = views::dialog(window).set_title("The picture in the middle").add_filter("Pictures", &["png", "jpg", "jpeg", "webp", "bmp"]).pick_file()
+            && let Some(file) =
+                views::dialog(window).set_title("The picture in the middle").add_filter("Pictures", &["png", "jpg", "jpeg", "webp", "bmp"]).pick_file()
         {
             picked = Some(Some(file.display().to_string()));
         }
