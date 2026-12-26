@@ -114,6 +114,11 @@ impl Act<'_> {
         self.logo.as_ref().map(|l| l.signs).unwrap_or_default()
     }
 
+    /// Where a look on screen shows the song's footage, of these frames only.
+    pub fn films_in(&self, frames: std::ops::Range<usize>) -> Vec<bool> {
+        self.films.iter().enumerate().map(|(i, films)| *films && frames.contains(&i)).collect()
+    }
+
     /// Whether it shows the song's own footage somewhere.
     pub fn films(&self) -> bool {
         self.films.contains(&true)
@@ -309,14 +314,23 @@ impl Stage {
         self.draw.before(&act.show, main, &shot)
     }
 
-    /// Get ready to draw frame `i` without those before it. A scene that reads its own past first draws 150 of them.
+    /// The first frame that is drawn to get ready for frame `i`: a scene that reads its own past first draws 150 of them.
+    pub fn runs_up_from(&self, act: &Act, i: usize) -> usize {
+        if self.reads_its_past(act) { i.saturating_sub(150) } else { i }
+    }
+
+    fn reads_its_past(&self, act: &Act) -> bool {
+        act.cast.iter().filter_map(|(id, _)| self.scenes.get(id)).any(|s| s.feedback)
+    }
+
+    /// Get ready to draw frame `i` without those before it.
     pub fn run_up(&mut self, act: &Act, i: usize) -> Result<(), String> {
-        let scenes: Vec<&Scene> = act.cast.iter().filter_map(|(id, _)| self.scenes.get(id)).collect();
-        if scenes.iter().any(|s| s.feedback) {
-            scenes.iter().for_each(|s| self.draw.reset(s));
-            for j in i.saturating_sub(150)..i {
-                self.frame(act, j, 1., 0.)?;
-            }
+        if self.reads_its_past(act) {
+            // Also for the first frame of all, which has no past: this stage may have drawn a later one before.
+            act.cast.iter().filter_map(|(id, _)| self.scenes.get(id)).for_each(|s| self.draw.reset(s));
+        }
+        for j in self.runs_up_from(act, i)..i {
+            self.frame(act, j, 1., 0.)?;
         }
         Ok(())
     }

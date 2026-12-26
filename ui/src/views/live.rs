@@ -78,8 +78,8 @@ enum Start {
 
 impl Wanted {
     /// As `Live` knows a song.
-    fn song(&self) -> (String, u64) {
-        (self.title.clone(), crate::cache::file_age(&self.file))
+    fn song(&self) -> (String, (u64, u64)) {
+        (self.title.clone(), crate::cache::stamp(self.file.as_ref()))
     }
 
     fn request(&self, start: Start) -> Value {
@@ -111,8 +111,8 @@ struct Tally {
 
 pub struct Live {
     pub state: State,
-    /// The song's title, and its file's age: a file replaced is read again.
-    song: (String, u64),
+    /// The song's title, and which file it is: one replaced is read again.
+    song: (String, (u64, u64)),
     sound: Whole,
     /// Its loudness, in columns.
     level: Vec<f32>,
@@ -784,7 +784,7 @@ impl Live {
     pub fn for_test(title: &str, seconds: f64) -> (Live, std::sync::mpsc::Receiver<Value>) {
         let (show, told) = Show::for_test();
         let sound = crate::player::Sound { samples: vec![0; (8000.0 * seconds) as usize], rate: 8000, channels: 1 };
-        (Live { song: (title.into(), 0), sound: Whole::Ready(crate::player::Player::new(sound)), spare: Some(show), ..Live::default() }, told)
+        (Live { song: (title.into(), (0, 0)), sound: Whole::Ready(crate::player::Player::new(sound)), spare: Some(show), ..Live::default() }, told)
     }
 
     /// Puts another engine by that is none, for the next look. What it is told comes out of the receiver.
@@ -798,7 +798,7 @@ impl Live {
     pub fn with_song(title: &str, file: &str) -> Live {
         let mut player = crate::player::Player::new(crate::player::Sound::read_wav(Path::new(file)).unwrap());
         player.mute();
-        Live { song: (title.into(), crate::cache::file_age(file)), sound: Whole::Ready(player), ..Live::default() }
+        Live { song: (title.into(), crate::cache::stamp(file.as_ref())), sound: Whole::Ready(player), ..Live::default() }
     }
 
     /// The engine of the look asked for last says that it is ready at `at`, with the picture of that moment.

@@ -153,6 +153,8 @@ struct Saved {
     /// The render queue (JSON), the song that was being made first: it is there again after a close or a crash, and
     /// waits for Render.
     queue: String,
+    /// Which of its songs have footage that could not be saved, and why (JSON): they still wait for somebody's word.
+    footage_failed: String,
 }
 
 pub struct App {
@@ -207,6 +209,8 @@ pub struct App {
     noted: String,
     pub stop_asked: bool,
     pub close_asked: bool,
+    /// The window was closed while a song's footage was being saved, and closes when that is done.
+    pub close_when_saved: bool,
     pub closing: bool,
     pub settings_open: bool,
     pub settings: Value,
@@ -231,6 +235,11 @@ pub struct App {
     pub drops_kept: HashMap<String, Value>,
     /// The song's footage as the Look column shows it.
     footage: views::looks::FootageRow,
+    /// The songs whose footage is being saved: it cannot be changed again before that is answered.
+    footage_saving: std::collections::HashSet<String>,
+    /// The songs whose footage could not be saved, and why: none of them is made with the footage it had before, unless it is chosen
+    /// again or Render is pressed.
+    footage_failed: HashMap<String, String>,
     /// A song's Drops or Lyrics switch just flipped in the Look column ((title, "drops" or "lyrics") -> on, when): shown
     /// so until the song list agrees, a few seconds at most (the save and the list's new read take a second or two).
     pub song_switch: HashMap<(String, &'static str), (bool, Instant)>,
@@ -390,6 +399,7 @@ impl App {
             noted: String::new(),
             stop_asked: false,
             close_asked: false,
+            close_when_saved: false,
             closing: false,
             settings_open: false,
             settings: Value::Null,
@@ -410,6 +420,8 @@ impl App {
             colors: views::colors::Sheet::default(),
             drops_kept: HashMap::new(),
             footage: Default::default(),
+            footage_saving: Default::default(),
+            footage_failed: serde_json::from_str(&saved.footage_failed).unwrap_or_default(),
             song_switch: HashMap::new(),
             was_typing: false,
             unsaved_sent: false,
@@ -434,6 +446,28 @@ impl App {
             next_update_check: None,
             taskbar: None,
             trouble_seen: 0,
+        }
+    }
+
+    /// What the next start begins with.
+    fn kept(&self) -> Saved {
+        // The song being made waits first the next time, and goes on from where it is now.
+        let current = self.run.as_ref().filter(|run| !run.ended).and_then(|run| run.current.as_ref());
+        let making = self.in_progress.clone().map(|item| model::Queued { left: current.and_then(|c| item.left_by(c)).or(item.left.clone()), ..item });
+        let queue: Vec<&model::Queued> = making.iter().chain(self.queue.iter()).collect();
+        // Of a song that does not wait nothing is kept: whoever adds it then sees which footage it has.
+        let failed: HashMap<_, _> = self.footage_failed.iter().filter(|(song, _)| queue.iter().any(|item| item.title == **song)).collect();
+        Saved {
+            engine_folder: self.engine_folder.clone(),
+            mode: self.mode,
+            picked: self.picked.clone(),
+            drop_look: self.drop_look.clone(),
+            set: self.set.clone(),
+            sets: serde_json::to_string(&self.sets).unwrap_or_default(),
+            story: serde_json::to_string(&self.story).unwrap_or_default(),
+            moment: self.moment,
+            queue: serde_json::to_string(&queue).unwrap_or_default(),
+            footage_failed: serde_json::to_string(&failed).unwrap_or_default(),
         }
     }
 
@@ -502,14 +536,21 @@ impl App {
         }
     }
 
-    /// Before the app closes or an update replaces the engine: every change sent and written.
-    pub fn flush_saves(&mut self) {
+    /// Every change that waits for a moment of rest goes out now.
+    pub fn send_saves(&mut self) {
         self.save_settings_now();
         self.save_drops_now();
         self.save_colors_now();
         self.save_lyric_timing_now();
-        if let Some(engine) = &self.engine {
-            engine.wait_for_writes(Duration::from_secs(8));
+    }
+
+    /// Before the app closes or an update replaces the engine: every change sent and written.
+    pub fn flush_saves(&mut self) {
+        self.send_saves();
+        if let Some(engine) = &self.engine
+            && !engine.wait_for_writes(Duration::from_secs(8))
+        {
+            engine::log("the last changes were not written within 8 s");
         }
     }
 
@@ -714,16 +755,7 @@ impl App {
                 if !finished_well && let Some(item) = item {
                     self.queue.insert(0, item);
                 }
-                if let Some(run) = self.run.as_mut() {
-                    run.ended = true;
-                }
-                report::note("open"); // no render now: a later end is not "rendering"
-                self.noted.clear();
-                self.stop_asked = false;
-                // Pictures that failed or were not asked for meanwhile are asked for again.
-                self.failed.clear();
-                self.absent.clear();
-                self.refresh();
+                self.end_run();
             }
             Msg::Timeline { song, result } => self.timeline_arrived(song, result),
             Msg::Drops { song, result } => self.drops_saved(song, result),
@@ -907,17 +939,27 @@ impl App {
     }
 
     /// A close while a render runs is cancelled and asked about, also from the taskbar while the window is minimized
-    /// (then only logic() runs, so this is called from there): the window comes back to show the question.
+    /// (then only logic() runs, so this is called from there): the window comes back to show the question. One while a song's
+    /// footage is being saved, which takes seconds, waits for that and says so.
     fn close_request(&mut self, ctx: &egui::Context) {
         let screenshot_run = std::env::var_os("WAVEFORM_SCREENSHOT").is_some();
-        if ctx.input(|i| i.viewport().close_requested()) && self.rendering() && !self.closing && !screenshot_run {
+        let (rendering, saving) = (self.rendering(), !self.footage_saving.is_empty());
+        if ctx.input(|i| i.viewport().close_requested()) && (rendering || saving) && !self.closing && !screenshot_run {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if ctx.input(|i| i.viewport().minimized == Some(true)) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            self.close_asked = true;
+            (self.close_asked, self.close_when_saved) = (rendering, !rendering);
         }
+        if self.close_when_saved && !saving {
+            self.close_now(ctx);
+        }
+    }
+
+    fn close_now(&mut self, ctx: &egui::Context) {
+        (self.closing, self.close_asked, self.close_when_saved) = (true, false, false);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
     /// The first frame: 1180 x 760 points does not fit a 1080p screen at 150 % or a 768-pixel-high one, so the
@@ -975,6 +1017,29 @@ impl App {
     }
 
     fn close_guard(&mut self, ctx: &egui::Context) {
+        if self.close_when_saved {
+            let modal = egui::Modal::new(egui::Id::unique("close-while-saving")).show(ctx, |ui| {
+                ui.set_width(380.0);
+                ui.label(egui::RichText::new("Saving a song's footage").font(theme::semibold(17.0)));
+                ui.add_space(4.0);
+                ui.label(
+                    "WaveForm closes by itself when that is done. It reads the video first, which takes a few seconds, longer for a long one. \
+                     If you close it now, what you changed may not be saved.",
+                );
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Stay open").clicked() {
+                        self.close_when_saved = false;
+                    }
+                    if ui.add(egui::Button::new(egui::RichText::new("Close now").color(theme::ERROR))).clicked() {
+                        self.close_now(ctx);
+                    }
+                });
+            });
+            if modal.should_close() {
+                self.close_when_saved = false;
+            }
+        }
         if !self.close_asked {
             return;
         }
@@ -989,12 +1054,14 @@ impl App {
                     self.close_asked = false;
                 }
                 if ui.add(egui::Button::new(egui::RichText::new("Stop and close").color(theme::ERROR))).clicked() {
+                    self.stop_run();
                     if let Some(engine) = &self.engine {
                         engine.stop_all();
                     }
-                    self.closing = true;
-                    self.close_asked = false;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    (self.close_asked, self.close_when_saved) = (false, !self.footage_saving.is_empty());
+                    if !self.close_when_saved {
+                        self.close_now(ctx);
+                    }
                 }
             });
         });
@@ -1132,6 +1199,7 @@ impl eframe::App for App {
             self.lyric_tick(ctx); // also while the window is minimized: a replay, a pause after a line
         }
         self.live_tick(ctx);
+        self.go_on_when_saved();
         self.close_request(ctx);
         self.finish_update(ctx);
         self.fit_window(ctx);
@@ -1172,22 +1240,7 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        // The song being made waits first the next time, and goes on from where it is now.
-        let current = self.run.as_ref().filter(|run| !run.ended).and_then(|run| run.current.as_ref());
-        let making = self.in_progress.clone().map(|item| model::Queued { left: current.and_then(|c| item.left_by(c)).or(item.left.clone()), ..item });
-        let queue: Vec<&model::Queued> = making.iter().chain(self.queue.iter()).collect();
-        let saved = Saved {
-            engine_folder: self.engine_folder.clone(),
-            mode: self.mode,
-            picked: self.picked.clone(),
-            drop_look: self.drop_look.clone(),
-            set: self.set.clone(),
-            sets: serde_json::to_string(&self.sets).unwrap_or_default(),
-            story: serde_json::to_string(&self.story).unwrap_or_default(),
-            moment: self.moment,
-            queue: serde_json::to_string(&queue).unwrap_or_default(),
-        };
-        eframe::set_value(storage, eframe::APP_KEY, &saved);
+        eframe::set_value(storage, eframe::APP_KEY, &self.kept());
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1326,10 +1379,14 @@ mod screen {
         size: Vec2,
         /// The named things of the last frame, what they are and where each is drawn.
         named: Vec<(String, Role, Rect)>,
+        /// Those of them that cannot be used.
+        off: Vec<String>,
         /// What egui painted to say two widgets share an Id (debug builds: "🔥 ...").
         clashes: Vec<String>,
         /// All the words drawn in the last frame.
         words: Vec<String>,
+        /// What the last frame told the window to do.
+        told: Vec<egui::ViewportCommand>,
     }
 
     fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
@@ -1350,7 +1407,7 @@ mod screen {
             let ctx = egui::Context::default();
             theme::install(&ctx);
             ctx.enable_accesskit();
-            let mut s = Screen { app, ctx, size, named: Vec::new(), clashes: Vec::new(), words: Vec::new() };
+            let mut s = Screen { app, ctx, size, named: Vec::new(), off: Vec::new(), clashes: Vec::new(), words: Vec::new(), told: Vec::new() };
             for _ in 0..3 {
                 s.frame(vec![]); // the layout settles
             }
@@ -1365,10 +1422,24 @@ mod screen {
         }
 
         fn frame(&mut self, events: Vec<Event>) {
-            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), events, ..Default::default() };
+            self.frame_of(RawInput { events, ..Default::default() });
+        }
+
+        /// The window's own X is clicked.
+        fn close(&mut self) {
+            let mut raw = RawInput::default();
+            raw.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+            self.frame_of(raw);
+        }
+
+        fn frame_of(&mut self, raw: RawInput) {
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), ..raw };
             let app = &mut self.app;
             let mut out = self.ctx.run_ui(raw, |ui| {
                 app.live_tick(ui.ctx());
+                app.go_on_when_saved();
+                app.close_request(ui.ctx());
+                app.close_guard(ui.ctx());
                 // As App::ui lays it out: the header, the banners and the status line, then the columns.
                 egui::CentralPanel::no_frame().frame(egui::Frame::new().fill(theme::BG)).show(ui, |ui| {
                     app.header(ui);
@@ -1380,6 +1451,7 @@ mod screen {
                 });
             });
             if let Some(update) = &out.platform_output.accesskit_update {
+                self.off = update.nodes.iter().filter(|(_, node)| node.is_disabled()).filter_map(|(_, node)| Some(node.label()?.to_string())).collect();
                 self.named = update
                     .nodes
                     .iter()
@@ -1394,6 +1466,7 @@ mod screen {
                     .collect();
             }
             out.textures_delta.clear();
+            self.told = out.viewport_output.remove(&egui::ViewportId::ROOT).map_or(Vec::new(), |window| window.commands);
             let mut all = Vec::new();
             out.shapes.iter().for_each(|c| texts(&c.shape, &mut all));
             self.clashes.extend(all.iter().filter(|t| t.contains('🔥')).cloned());
@@ -1900,6 +1973,8 @@ mod screen {
             rendered: 0,
             failed: 0,
             ended: false,
+            waits: false,
+            refused: None,
             job_done: false,
             stopped: false,
             error: None,
@@ -2043,11 +2118,7 @@ mod screen {
         let before = (s.app.still(&song, "footage", Moment::Drop), s.app.still(&song, "ocean", Moment::Drop));
 
         // The engine tells of a file that is shorter than the song.
-        let tell = |s: &mut Screen, told: serde_json::Value| {
-            let turn = s.app.footage.turn();
-            s.app.footage_told(song.title.clone(), turn, false, Ok(Box::new(serde_json::from_value(told).unwrap())));
-            s.settle();
-        };
+        let tell = |s: &mut Screen, told: serde_json::Value| answer(s, &song.title, || Ok(Box::new(serde_json::from_value(told.clone()).unwrap())));
         let about = |seconds: f64| json!({"width": 2560, "height": 1440, "fps": 60.0, "seconds": seconds});
         let short = "The look \"Footage\" is on screen and has no video from 1:05.2 to 3:18.0 (\"flight.mp4\" ends at 1:05.2).";
         let one = json!({"file": "D:\\films\\flight.mp4", "at": 0.0, "about": about(65.2)});
@@ -2102,6 +2173,20 @@ mod screen {
         s
     }
 
+    /// The engine answers what the footage of the song shown is, until nothing more is asked. (Where it names other files than the
+    /// list of songs did, these are asked about once more.)
+    fn answer(s: &mut Screen, song: &str, told: impl Fn() -> std::result::Result<Box<model::Footage>, String>) {
+        for _ in 0..3 {
+            let turn = s.app.footage.turn();
+            s.app.footage_told(song.into(), turn, false, told());
+            s.settle();
+            if s.app.footage.turn() == turn {
+                return;
+            }
+        }
+        panic!("it goes on asking");
+    }
+
     /// The engine's answer about files that begin at these moments.
     fn footage_of(files: &[(&str, f64)], missing: &[(f64, f64)]) -> std::result::Result<Box<model::Footage>, String> {
         let about = json!({"width": 2560, "height": 1440, "fps": 60.0, "seconds": 9.0});
@@ -2121,7 +2206,7 @@ mod screen {
             Ok(Box::new(info))
         };
         let (question, songs_asked) = (s.app.footage.turn(), s.app.saves_sent);
-        let save = s.app.footage.save();
+        let save = s.app.footage_saves("A Song", &pieces_of(&[("a.mp4", 10.0), ("b.mp4", 20.0)]));
         s.app.footage_told("A Song".into(), save, true, footage_of(&[("a.mp4", 10.0), ("b.mp4", 20.0)], &[]));
         assert_eq!(has(&s, 0), ["a.mp4", "b.mp4"]);
         let still = s.app.still(&s.app.info.as_ref().unwrap().songs[0].clone(), "footage", Moment::Drop);
@@ -2140,7 +2225,7 @@ mod screen {
         assert_eq!((has(&s, 0).len(), has(&s, 1)), (2, vec!["x.mp4".to_string()]));
 
         // Another song is shown while the first one's is being saved: it is asked about at once, and has nothing of the first one's.
-        let save = s.app.footage.save();
+        let save = s.app.footage_saves("A Song", &pieces_of(&[("a.mp4", 10.0), ("b.mp4", 20.0), ("c.mp4", 30.0)]));
         s.app.selected = ["B Song".to_string()].into();
         s.settle();
         let question = s.app.footage.turn();
@@ -2156,17 +2241,663 @@ mod screen {
         assert!(s.says("A Song: not saved. The disk is full.") && has(&s, 0).len() == 3);
     }
 
+    /// While a song's footage is being saved it cannot be changed again, not after another song was shown either: the list here is still
+    /// the one from before, and a change made of that would undo what is being saved.
+    #[test]
+    fn footage_is_not_changed_while_it_is_saved() {
+        let mut s = footage_screen();
+        let show = |s: &mut Screen, song: &str| {
+            s.app.selected = [song.to_string()].into();
+            s.settle();
+        };
+        let told = |s: &mut Screen, song: &str, turn: u64, saved: bool, files: &[(&str, f64)]| {
+            s.app.footage_told(song.into(), turn, saved, footage_of(files, &[]));
+        };
+        let locked = |s: &Screen| (s.off.contains(&"Remove".to_string()), s.off.contains(&"Saving…".to_string()));
+        let has = |s: &Screen, name: &str| s.words.iter().any(|w| w.starts_with(name));
+        answer(&mut s, "A Song", || footage_of(&[("a.mp4", 10.0)], &[]));
+        assert_eq!((locked(&s), s.find("Replace…").is_some()), ((false, false), true));
+
+        // b.mp4 is chosen. Then another song is shown, which can be changed at once, and then the first one again.
+        let both = [("a.mp4", 10.0), ("b.mp4", 20.0)];
+        let save = s.app.footage_saves("A Song", &pieces_of(&both));
+        s.settle();
+        assert_eq!(locked(&s), (true, true));
+        show(&mut s, "B Song");
+        answer(&mut s, "B Song", || footage_of(&[("x.mp4", 0.0)], &[]));
+        assert_eq!(locked(&s), (false, false));
+        let turn = s.app.footage.turn();
+        show(&mut s, "A Song");
+        assert_eq!((locked(&s), has(&s, "a.mp4")), ((true, true), true));
+        assert_eq!(s.app.footage.turn(), turn, "nothing is asked that would be old before it is told");
+        // Neither the answer to what was asked then nor a beginning that somebody sets opens it.
+        let late = s.app.footage.turn();
+        told(&mut s, "A Song", late, false, &[("a.mp4", 10.0)]);
+        s.app.footage.begin_at(50.0);
+        s.settle();
+        assert_eq!(locked(&s), (true, true));
+
+        // It is saved. What was asked before that is old by now, and is asked again.
+        told(&mut s, "A Song", save, true, &both);
+        told(&mut s, "A Song", late, false, &[("a.mp4", 10.0)]);
+        s.settle();
+        assert_eq!((locked(&s), has(&s, "a.mp4"), has(&s, "b.mp4")), ((false, false), true, true));
+        assert!(s.app.footage.turn() > late && s.says("0:50.0") && s.find("Choose…").is_some(), "the beginning that was set stays");
+
+        // One that could not be saved opens it as well, and says why.
+        let save = s.app.footage_saves("A Song", &[]);
+        show(&mut s, "B Song");
+        show(&mut s, "A Song");
+        assert!(locked(&s).0);
+        s.app.footage_told("A Song".into(), save, true, Err("The disk is full.".into()));
+        s.settle();
+        assert_eq!((locked(&s).0, has(&s, "b.mp4"), s.says("A Song: not saved. The disk is full.")), (false, true, true));
+        answer(&mut s, "A Song", || footage_of(&both, &[]));
+        assert_eq!((locked(&s), s.says("A Song: not saved. The disk is full.")), ((false, false), true));
+    }
+
+    fn pieces_of(files: &[(&str, f64)]) -> Vec<waveform_engine::footage::Piece> {
+        files.iter().map(|&(file, at)| waveform_engine::footage::Piece { file: file.into(), at }).collect()
+    }
+
+    /// The screen of `footage_screen` with an engine of which nothing is heard: what it would say is told by the test.
+    fn footage_screen_that_renders() -> Screen {
+        let mut s = footage_screen();
+        s.app.engine = Some(engine::tests::nowhere(std::sync::mpsc::channel().0));
+        s
+    }
+
+    /// The song being made is done, or the engine stopped without a word.
+    fn render_ends(s: &mut Screen, well: bool) {
+        let (ctx, run) = (s.ctx.clone(), s.app.runs);
+        if well {
+            s.app.handle(&ctx, engine::Msg::Render { run, event: model::Event::End { rendered: 1, failed: 0 } });
+        }
+        s.app.handle(&ctx, engine::Msg::RenderExited { run, code: well.then_some(0), log: String::new() });
+        s.settle();
+    }
+
+    fn pump(s: &mut Screen, until: impl Fn(&App) -> bool) {
+        let since = Instant::now();
+        while !until(&s.app) {
+            assert!(since.elapsed() < Duration::from_secs(120), "{:?}", s.words);
+            if let Ok(msg) = s.app.rx.recv_timeout(Duration::from_millis(20)) {
+                s.app.handle(&s.ctx.clone(), msg);
+            }
+            s.frame(vec![]);
+        }
+    }
+
+    /// Render pressed while the song's footage is being saved: its video starts when that is done, and never with the footage from
+    /// before.
+    #[test]
+    fn a_render_waits_for_its_songs_footage() {
+        const WAITS: &str = "Its footage is being saved. It starts after that.";
+        let waits = |s: &Screen| s.app.run.as_ref().is_some_and(|run| run.waits && !run.ended) && s.app.in_progress.is_none();
+        let making = |s: &Screen| s.app.in_progress.as_ref().map(|item| item.title.clone());
+        let saved = |s: &mut Screen, turn: u64| {
+            s.app.footage_told("A Song".into(), turn, true, footage_of(&[("a.mp4", 10.0)], &[]));
+            s.settle();
+        };
+        let mut s = footage_screen_that_renders();
+        let save = s.app.footage_saves("A Song", &pieces_of(&[("a.mp4", 10.0)]));
+        s.click("Render");
+        s.settle();
+        assert!(waits(&s) && s.says(WAITS) && s.app.runs == 0 && s.app.queue.len() == 1);
+        saved(&mut s, save);
+        assert_eq!((waits(&s), making(&s), s.app.runs, s.says(WAITS)), (false, Some("A Song".into()), 1, false));
+        // The engine stops: the song is first in the queue again, and the run has ended.
+        render_ends(&mut s, false);
+        assert_eq!((s.app.queue[0].title.as_str(), s.app.rendering()), ("A Song", false));
+
+        // It could not be saved: the song stays in the queue, the reason is there, and Render makes it with the footage it has.
+        let save = s.app.footage_saves("A Song", &pieces_of(&[("a.mp4", 10.0)]));
+        s.click("Render the queue");
+        s.settle();
+        assert!(waits(&s));
+        s.app.footage_told("A Song".into(), save, true, Err("The disk is full.".into()));
+        s.settle();
+        let run = s.app.run.as_ref().unwrap();
+        assert!(run.ended && run.error.as_ref().unwrap().contains("could not be saved: The disk is full."), "{:?}", run.error);
+        assert_eq!((s.app.queue.len(), s.app.runs, s.app.rendering()), (1, 1, false));
+        s.click("Render the queue");
+        assert_eq!((making(&s), s.app.runs), (Some("A Song".into()), 2));
+        render_ends(&mut s, false);
+
+        // Stopped while it waits: nothing starts when the footage is saved.
+        let save = s.app.footage_saves("A Song", &pieces_of(&[("a.mp4", 10.0)]));
+        s.click("Render the queue");
+        s.settle();
+        assert!(waits(&s));
+        s.app.stop_run();
+        s.settle();
+        assert!(s.app.run.as_ref().is_some_and(|run| run.ended && run.stopped));
+        saved(&mut s, save);
+        assert_eq!((making(&s), s.app.runs, s.app.queue.len()), (None, 2, 1));
+
+        // Taken out of the queue while it waits: there is nothing to do.
+        let save = s.app.footage_saves("A Song", &pieces_of(&[("a.mp4", 10.0)]));
+        s.click("Render the queue");
+        s.settle();
+        assert!(waits(&s));
+        s.app.queue.clear();
+        s.settle();
+        assert!(s.app.run.as_ref().is_some_and(|run| run.ended) && s.app.runs == 2);
+        saved(&mut s, save);
+
+        // Another song is first: that one is made meanwhile, and the next one waits when its turn comes.
+        let info = s.app.info.clone().unwrap();
+        s.app.add_to_queue(&info, &["B Song".to_string(), "A Song".to_string()], false);
+        let save = s.app.footage_saves("A Song", &pieces_of(&[("a.mp4", 10.0)]));
+        s.app.start_render(&info);
+        assert_eq!((making(&s), s.app.runs), (Some("B Song".into()), 3));
+        render_ends(&mut s, true);
+        assert!(waits(&s) && s.says(WAITS) && s.app.rendering());
+        saved(&mut s, save);
+        assert_eq!((waits(&s), making(&s), s.app.runs), (false, Some("A Song".into()), 4));
+    }
+
+    /// A song whose footage could not be saved is not made with the footage from before when its turn comes, however many songs were made
+    /// since. It is when somebody has chosen the footage again, or presses Render.
+    #[test]
+    fn a_failed_save_is_remembered_till_the_songs_turn() {
+        const MARK: &str = "Its footage was not saved";
+        let making = |s: &Screen| s.app.in_progress.as_ref().map(|item| item.title.clone());
+        let waiting = |s: &Screen| s.app.queue.iter().map(|item| item.title.clone()).collect::<Vec<_>>();
+        let save = |s: &mut Screen| s.app.footage_saves("A Song", &pieces_of(&[("new.mp4", 0.0)]));
+        let fail = |s: &mut Screen, turn: u64| {
+            s.app.footage_told("A Song".into(), turn, true, Err("The disk is full.".into()));
+            s.settle();
+        };
+        // The first of these is being made, A Song is the last one, and it has footage that would do.
+        let begin = |titles: &[&str], look: &str| {
+            let mut s = footage_screen_that_renders();
+            let mut info = s.app.info.clone().unwrap();
+            info.songs[0].footage = pieces_of(&[("old.mp4", 0.0)]);
+            info.songs.push(model::Song { title: "C Song".into(), ..info.songs[1].clone() });
+            s.app.info = Some(info.clone());
+            s.settle();
+            for title in titles {
+                s.app.picked = if *title == "A Song" { look } else { "footage" }.into();
+                s.app.add_to_queue(&info, &[title.to_string()], false);
+            }
+            s.app.picked = "footage".into();
+            s.app.start_render(&info);
+            assert_eq!((making(&s).as_deref(), s.app.runs), (Some(titles[0]), 1));
+            s
+        };
+        let refused = |s: &Screen, runs: u64| {
+            let run = s.app.run.as_ref().unwrap();
+            assert!(run.ended && !s.app.rendering(), "nothing is made any more");
+            assert_eq!((making(s), waiting(s), s.app.runs), (None, vec!["A Song".to_string()], runs));
+            let error = run.error.as_ref().unwrap();
+            assert!(error.contains("\"A Song\" was not started") && error.contains("The disk is full.") && s.says(MARK), "{error}");
+        };
+
+        // It fails while the song before it is being made, and that one is finished.
+        let mut s = begin(&["B Song", "A Song"], "footage");
+        let turn = save(&mut s);
+        fail(&mut s, turn);
+        assert!(making(&s).as_deref() == Some("B Song") && s.app.rendering() && s.says(MARK), "it is said at once");
+        render_ends(&mut s, true);
+        refused(&s, 1);
+        // Render makes it with what it had.
+        s.click("Render the queue");
+        assert_eq!((making(&s).as_deref(), s.app.runs, s.says(MARK)), (Some("A Song"), 2, false));
+
+        // The other way round, and with one more song between the two.
+        let mut s = begin(&["B Song", "A Song"], "footage");
+        let turn = save(&mut s);
+        render_ends(&mut s, true);
+        assert!(s.app.run.as_ref().is_some_and(|run| run.waits));
+        fail(&mut s, turn);
+        refused(&s, 1);
+        let mut s = begin(&["B Song", "C Song", "A Song"], "footage");
+        let turn = save(&mut s);
+        fail(&mut s, turn);
+        render_ends(&mut s, true);
+        assert_eq!((making(&s).as_deref(), waiting(&s), s.app.runs), (Some("C Song"), vec!["A Song".to_string()], 2));
+        render_ends(&mut s, true);
+        refused(&s, 2);
+
+        // Chosen again meanwhile, and saved: it is made in its turn. While that is being saved it waits.
+        for early in [true, false] {
+            let mut s = begin(&["B Song", "A Song"], "footage");
+            let turn = save(&mut s);
+            fail(&mut s, turn);
+            let turn = save(&mut s);
+            s.settle();
+            assert!(!s.says(MARK));
+            if early {
+                s.app.footage_told("A Song".into(), turn, true, footage_of(&[("new.mp4", 0.0)], &[]));
+            }
+            render_ends(&mut s, true);
+            if !early {
+                assert!(s.app.run.as_ref().is_some_and(|run| run.waits && !run.ended) && making(&s).is_none());
+                s.app.footage_told("A Song".into(), turn, true, footage_of(&[("new.mp4", 0.0)], &[]));
+                s.settle();
+            }
+            assert_eq!((making(&s).as_deref(), s.app.runs), (Some("A Song"), 2));
+        }
+
+        // In another look its footage is not on screen, so it does not matter.
+        let mut s = begin(&["B Song", "A Song"], "ocean");
+        let turn = save(&mut s);
+        fail(&mut s, turn);
+        assert!(!s.says(MARK));
+        render_ends(&mut s, true);
+        assert_eq!((making(&s).as_deref(), s.app.runs), (Some("A Song"), 2));
+    }
+
+    /// Render makes one song with the footage that it has: the one that the queue stopped at. The others whose footage could not be saved
+    /// still stop it, also after WaveForm was closed and opened again.
+    #[test]
+    fn render_takes_the_footage_from_before_for_one_song_only() {
+        const MARK: &str = "Its footage was not saved";
+        #[derive(Default)]
+        struct Kept(HashMap<String, String>);
+        impl eframe::Storage for Kept {
+            fn get_string(&self, key: &str) -> Option<String> {
+                self.0.get(key).cloned()
+            }
+            fn set_string(&mut self, key: &str, value: String) {
+                self.0.insert(key.into(), value);
+            }
+            fn remove_string(&mut self, key: &str) {
+                self.0.remove(key);
+            }
+            fn flush(&mut self) {}
+        }
+        let new = [("new.mp4", 0.0)];
+        let fail = |s: &mut Screen, song: &str| {
+            let turn = s.app.footage_saves(song, &pieces_of(&new));
+            s.app.footage_told(song.into(), turn, true, Err(format!("No room for {song}.")));
+            s.settle();
+        };
+        let save = |s: &mut Screen, song: &str| {
+            let turn = s.app.footage_saves(song, &pieces_of(&new));
+            s.app.footage_told(song.into(), turn, true, footage_of(&new, &[]));
+            s.settle();
+        };
+        let queue = |s: &mut Screen, titles: &[&str]| {
+            let info = s.app.info.clone().unwrap();
+            for title in titles {
+                s.app.add_to_queue(&info, &[title.to_string()], false);
+            }
+            s.settle();
+        };
+        // The song that is made, how many wait, how many of these are marked, and how many renders have begun.
+        let state = |s: &Screen| {
+            let making = s.app.in_progress.as_ref().map_or(String::new(), |item| item.title.clone());
+            (making, s.app.queue.len(), s.words.iter().filter(|w| *w == MARK).count(), s.app.runs)
+        };
+        let making = |song: &str, waiting: usize, marked: usize, runs: u64| (song.to_string(), waiting, marked, runs);
+        let stopped_at = |s: &Screen, song: &str| {
+            let run = s.app.run.as_ref().unwrap();
+            let why = format!("\"{song}\" was not started, because its footage could not be saved: No room for {song}.");
+            assert!(run.ended && s.app.queue[0].title == song && s.words.iter().any(|w| w.starts_with(&why)), "{:?} {:?}", run.error, s.words);
+        };
+        let begin = || {
+            let mut s = footage_screen_that_renders();
+            let info = s.app.info.as_mut().unwrap();
+            info.songs.push(model::Song { title: "C Song".into(), ..info.songs[1].clone() });
+            info.songs.iter_mut().for_each(|song| song.footage = pieces_of(&[("old.mp4", 0.0)]));
+            s
+        };
+        // B Song is made, and neither of the other two could be saved meanwhile.
+        let stopped = || {
+            let mut s = begin();
+            queue(&mut s, &["B Song", "A Song", "C Song"]);
+            s.click("Render the queue");
+            fail(&mut s, "A Song");
+            fail(&mut s, "C Song");
+            assert_eq!(state(&s), making("B Song", 2, 2, 1));
+            render_ends(&mut s, true);
+            assert_eq!(state(&s), making("", 2, 2, 1));
+            stopped_at(&s, "A Song");
+            s
+        };
+
+        // The first of the two is chosen again, or Render says that it is well as it is. The other one waits for a word of its own.
+        for again in [true, false] {
+            let mut s = stopped();
+            if again {
+                save(&mut s, "A Song");
+            }
+            s.click("Render the queue");
+            assert_eq!(state(&s), making("A Song", 1, 1, 2), "chosen again: {again}");
+            render_ends(&mut s, true);
+            assert_eq!(state(&s), making("", 1, 1, 2), "chosen again: {again}");
+            stopped_at(&s, "C Song");
+            s.click("Render the queue");
+            assert_eq!(state(&s), making("C Song", 0, 0, 3), "chosen again: {again}");
+        }
+
+        // It is chosen again and fails again: that is news, and said before anything is made. So is it of the next one when the first
+        // one is taken out of the queue.
+        let mut s = stopped();
+        fail(&mut s, "A Song");
+        s.click("Render the queue");
+        assert_eq!(state(&s), making("", 2, 2, 1));
+        stopped_at(&s, "A Song");
+        s.app.queue.remove(0);
+        s.settle();
+        s.click("Render the queue");
+        assert_eq!(state(&s), making("", 1, 1, 1));
+        stopped_at(&s, "C Song");
+        assert!(s.app.footage_failed.contains_key("A Song"));
+
+        // Another song's render takes nothing from those that are not in the queue.
+        let mut s = begin();
+        fail(&mut s, "A Song");
+        queue(&mut s, &["B Song"]);
+        s.click("Render the queue");
+        render_ends(&mut s, true);
+        queue(&mut s, &["A Song"]);
+        assert_eq!(state(&s), making("", 1, 1, 1));
+        s.click("Render the queue");
+        assert_eq!(state(&s), making("", 1, 1, 1));
+        stopped_at(&s, "A Song");
+        s.click("Render the queue");
+        assert_eq!(state(&s), making("A Song", 0, 0, 2));
+
+        // Closed and opened again. Only what waits is kept.
+        let mut s = stopped();
+        s.app.queue.pop();
+        let mut storage = Kept::default();
+        eframe::App::save(&mut s.app, &mut storage);
+        let saved: Saved = eframe::get_value(&storage, eframe::APP_KEY).unwrap();
+        let mut app = App::bare(saved, Arc::new(update::UpdateService::new(update::Version::default())));
+        assert_eq!(app.footage_failed.keys().collect::<Vec<_>>(), ["A Song"]);
+        (app.info, app.engine, app.settings) = (s.app.info.take(), s.app.engine.take(), s.app.settings.clone());
+        let mut s = Screen::sized(app, Vec2::new(1280.0, 1200.0));
+        s.settle();
+        assert_eq!(state(&s), making("", 1, 1, 0));
+        s.click("Render the queue");
+        assert_eq!(state(&s), making("", 1, 1, 0));
+        stopped_at(&s, "A Song");
+        s.click("Render the queue");
+        assert_eq!(state(&s), making("A Song", 0, 0, 1));
+    }
+
+    /// The window closed while a song's footage is being saved: it closes when that is done, and stays when it could not be.
+    #[test]
+    fn a_close_waits_for_a_songs_footage() {
+        use egui::ViewportCommand::{CancelClose, Close};
+        const SAYS: &str = "Saving a song's footage";
+        let mut s = footage_screen_that_renders();
+        s.close();
+        assert!(!s.told.contains(&CancelClose), "there is nothing to wait for");
+
+        let save = s.app.footage_saves("A Song", &pieces_of(&[("a.mp4", 10.0)]));
+        s.close();
+        assert!(s.told.contains(&CancelClose) && !s.told.contains(&Close));
+        s.settle();
+        assert!(s.says(SAYS) && !s.told.contains(&Close));
+        s.app.footage_told("A Song".into(), save, true, Err("The disk is full.".into()));
+        s.settle();
+        assert!(!s.says(SAYS) && !s.app.closing && s.words.iter().any(|w| w.contains("Still open: the footage of \"A Song\" was not saved.")));
+        assert!(s.says("The disk is full."), "{:?}", s.words);
+
+        // Stay open: it does, saved or not.
+        let save = s.app.footage_saves("A Song", &pieces_of(&[("a.mp4", 10.0)]));
+        s.close();
+        s.settle();
+        s.click("Stay open");
+        s.app.footage_told("A Song".into(), save, true, footage_of(&[("a.mp4", 10.0)], &[]));
+        s.settle();
+        assert!(!s.app.closing && !s.says(SAYS));
+
+        let save = s.app.footage_saves("A Song", &pieces_of(&[("a.mp4", 10.0)]));
+        s.close();
+        s.app.footage_told("A Song".into(), save, true, footage_of(&[("a.mp4", 10.0)], &[]));
+        s.frame(vec![]);
+        assert!(s.told.contains(&Close) && s.app.closing);
+        s.close();
+        assert!(!s.told.contains(&CancelClose));
+
+        // With a render the question is that one first. Its answer does not leave the footage behind.
+        let mut s = footage_screen_that_renders();
+        let save = s.app.footage_saves("A Song", &pieces_of(&[("a.mp4", 10.0)]));
+        s.click("Render");
+        s.settle();
+        s.close();
+        s.settle();
+        assert!(s.says("A render is running") && !s.says(SAYS));
+        s.click("Stop and close");
+        s.settle();
+        assert!(s.says(SAYS) && !s.app.closing && s.app.run.as_ref().is_some_and(|run| run.ended));
+        s.app.footage_told("A Song".into(), save, true, footage_of(&[("a.mp4", 10.0)], &[]));
+        s.frame(vec![]);
+        assert!(s.told.contains(&Close) && s.app.runs == 0);
+
+        let mut s = footage_screen_that_renders();
+        s.app.footage_saves("A Song", &pieces_of(&[("a.mp4", 10.0)]));
+        s.close();
+        s.settle();
+        assert!(s.words.iter().any(|w| w.contains("If you close it now, what you changed may not be saved.")), "{:?}", s.words);
+        s.click("Close now");
+        assert!(s.app.closing);
+    }
+
+    /// A question about the footage that has no answer is not taken for one that nothing is missing: it says why, and asks again when
+    /// somebody wants it. Where somebody has set the beginning a file can still be chosen.
+    #[test]
+    fn a_failed_question_about_footage_can_be_asked_again() {
+        let mut s = footage_screen();
+        let fail = |s: &mut Screen| {
+            let turn = s.app.footage.turn();
+            s.app.footage_told("A Song".into(), turn, false, Err("The song could not be read.".into()));
+            s.settle();
+            turn
+        };
+        let tell = |s: &mut Screen, missing: &[(f64, f64)]| answer(s, "A Song", || footage_of(&[("a.mp4", 42.5)], missing));
+        // The very first one.
+        let turn = fail(&mut s);
+        assert!(s.says("The song could not be read.") && s.off.contains(&"Choose…".to_string()) && !s.says("0:00.0"));
+        assert_eq!(s.app.footage.turn(), turn, "it does not ask by itself");
+        s.app.footage.begin_at(50.0);
+        s.settle();
+        assert!(!s.off.contains(&"Choose…".to_string()) && s.says("0:50.0"));
+        s.click("Try again");
+        s.settle();
+        assert!(s.app.footage.turn() == turn + 1 && s.find("Try again").is_none() && !s.says("The song could not be read."));
+        assert!(s.says("0:50.0"), "the beginning that was set stays");
+        tell(&mut s, &[(51.5, 61.0)]);
+
+        // Known for High, and not for Draft: what was missing there does not count here.
+        let mut s = footage_screen();
+        tell(&mut s, &[(51.5, 61.0)]);
+        assert!(s.says("0:51.5") && s.find("Choose…").is_some());
+        s.app.settings = json!({"video": {"quality": "draft"}});
+        s.settle();
+        fail(&mut s);
+        assert!(!s.says("0:51.5") && s.off.contains(&"Choose…".to_string()) && s.find("Try again").is_some());
+        assert!(s.words.iter().any(|w| w.starts_with("a.mp4") && w.contains("2560")), "what the file is stays in sight: {:?}", s.words);
+        s.click("Try again");
+        s.settle();
+        tell(&mut s, &[(52.0, 61.0)]);
+        assert!(s.says("0:52.0") && !s.off.contains(&"Choose…".to_string()));
+    }
+
+    /// A clip or a song that was written again is another one, also within a second: its footage is asked about again and its pictures
+    /// have other names. So it is when silence is cut off or not, which moves the whole song.
+    #[test]
+    fn a_file_written_again_is_asked_about_again() {
+        let dir = std::env::temp_dir().join(format!("waveform-again-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (song, clip) = (dir.join("A Song.wav"), dir.join("a.mp4"));
+        let write = |file: &std::path::Path, ms: u64| {
+            std::fs::write(file, "x").unwrap();
+            let at = std::time::UNIX_EPOCH + Duration::from_millis(1_800_000_000_000 + ms);
+            std::fs::File::options().append(true).open(file).unwrap().set_modified(at).unwrap();
+        };
+        write(&song, 0);
+        write(&clip, 0);
+        let mut s = footage_screen();
+        if let Some(info) = s.app.info.as_mut() {
+            info.songs[0].file = song.to_string_lossy().into_owned();
+            info.songs[0].footage = vec![waveform_engine::footage::Piece { file: clip.clone(), at: 0.0 }];
+        }
+        s.settle();
+        let now = |s: &Screen| {
+            let song = s.app.info.as_ref().unwrap().songs[0].clone();
+            (s.app.footage.turn(), s.app.still(&song, "footage", Moment::Drop), s.app.still(&song, "ocean", Moment::Drop))
+        };
+        let mut before = now(&s);
+        s.settle();
+        assert_eq!(now(&s), before, "nothing has changed");
+        type Change<'a> = &'a dyn Fn(&mut Screen);
+        let changes: [(&str, Change, bool); 3] = [
+            ("the clip", &|_| write(&clip, 300), false),
+            ("the song", &|_| write(&song, 300), true),
+            ("trim_silence", &|s| s.app.settings["timing"]["trim_silence"] = json!(false), true),
+        ];
+        for (what, change, others) in changes {
+            change(&mut s);
+            cache::forget_times(); // as each new list of songs does
+            s.settle();
+            let after = now(&s);
+            assert!(after.0 > before.0 && after.1 != before.1, "{what}");
+            assert_eq!(after.2 != before.2, others, "{what}: a look without footage");
+            before = after;
+        }
+
+        // It is written again after it was asked about, and the new list of songs comes just before the answer, which is about the file
+        // from before. That answer is not taken for one about this file. So it is with a file that is being saved.
+        let clips = [(clip.to_str().unwrap(), 0.0)];
+        let known = |s: &Screen| s.find("Choose…").is_some() && !s.off.contains(&"Choose…".to_string());
+        // A list of songs brings the settings as they are saved. After this one nothing changes but the file.
+        let listed = |s: &mut Screen| {
+            let (ctx, saves, info) = (s.ctx.clone(), s.app.saves_sent, s.app.info.clone().unwrap());
+            s.app.handle(&ctx, engine::Msg::Info { saves, result: Ok(Box::new(info)) });
+        };
+        listed(&mut s);
+        s.settle();
+        let turn = s.app.footage.turn();
+        listed(&mut s);
+        s.settle();
+        assert_eq!(s.app.footage.turn(), turn, "nothing has changed");
+        for (k, saved) in [(1, false), (2, true)] {
+            let turn = if saved { s.app.footage_saves("A Song", &pieces_of(&clips)) } else { s.app.footage.turn() };
+            write(&clip, 300 + k);
+            listed(&mut s);
+            let ctx = s.ctx.clone();
+            s.app.handle(&ctx, engine::Msg::Footage { song: "A Song".into(), turn, saved, result: footage_of(&clips, &[(9.0, 20.0)]) });
+            s.settle();
+            assert!(s.app.footage.turn() == turn + 1 && !known(&s), "it is asked about again, saved: {saved}");
+            answer(&mut s, "A Song", || footage_of(&clips, &[(12.0, 20.0)]));
+            assert!(s.app.footage.turn() == turn + 1 && known(&s) && s.says("0:12.0"), "saved: {saved}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The whole way with the engine: a clip is chosen and Render pressed at once. The video shows that clip and not the one before,
+    /// and one that is no video changes nothing.
+    #[test]
+    #[ignore]
+    fn a_clip_chosen_just_before_render_is_in_the_video() {
+        let _turn = engine::tests::turn();
+        let (engine, rx, dir) = engine::tests::setup_apart("clip-render");
+        let clip = |name: &str, color: &str| {
+            let file = dir.join(name);
+            let source = format!("color={color}:s=320x180:r=30:d=26");
+            let made =
+                std::process::Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", &source, "-pix_fmt", "yuv420p"]).arg(&file).status();
+            assert!(made.unwrap().success());
+            waveform_engine::footage::Piece { file, at: 0.0 }
+        };
+        let (old, new) = (clip("old.mp4", "red"), clip("new.mp4", "blue"));
+        std::fs::write(dir.join("text.mp4"), "no video").unwrap();
+        let kept = || std::fs::read_to_string(dir.join("root").join("user.json")).unwrap();
+        engine.save_settings(json!({"songs_dir": dir.join("songs"), "output_dir": dir.join("out"), "video": {"quality": "draft"}}));
+        let mut app = App::for_test();
+        (app.rx, app.engine) = (rx, Some(engine));
+        (app.mode, app.picked, app.selected_on_start) = (LookMode::Pick, "footage".into(), true);
+        let mut s = Screen::sized(app, Vec2::new(1280.0, 1200.0));
+        s.app.engine.as_ref().unwrap().info(0);
+        pump(&mut s, |app| app.info.is_some());
+        s.app.selected = ["One".to_string()].into();
+        s.settle();
+        let choose = |s: &mut Screen, piece: &waveform_engine::footage::Piece| {
+            let turn = s.app.footage_saves("One", std::slice::from_ref(piece));
+            let set = sets::Set::of("footage");
+            s.app.engine.as_ref().unwrap().footage("One", &set, "draft", Some(std::slice::from_ref(piece)), turn);
+        };
+        choose(&mut s, &old);
+        pump(&mut s, |app| app.footage_saving.is_empty());
+        assert!(kept().contains("old.mp4"));
+        // Saved beside another change: neither is lost.
+        choose(&mut s, &new);
+        s.app.settings["title"]["show"] = json!("off");
+        s.app.settings_dirty = Some(Instant::now());
+        s.frame(vec![]);
+        s.click("Render");
+        assert!(s.app.run.as_ref().is_some_and(|run| run.waits) && s.app.runs == 0);
+        pump(&mut s, |app| app.run.as_ref().is_some_and(|run| run.ended));
+        let run = s.app.run.as_ref().unwrap();
+        assert_eq!((run.rendered, &run.error), (1, &None), "{:?}", run.finished.iter().map(|f| &f.message).collect::<Vec<_>>());
+        assert!(kept().contains("new.mp4") && kept().contains("off") && !kept().contains("old.mp4"), "{}", kept());
+        let note: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("out").join("One.look.json")).unwrap()).unwrap();
+        assert!(note["footage"][0]["file"].as_str().unwrap().ends_with("new.mp4"), "{note}");
+        // The middle of its picture is blue.
+        let blue = |video: &std::path::Path| {
+            let raw = std::process::Command::new("ffmpeg")
+                .args(["-v", "error", "-ss", "12", "-i"])
+                .arg(video)
+                .args(["-frames:v", "1", "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+                .output()
+                .unwrap()
+                .stdout;
+            assert!(raw[2] > 150 && raw[0] < 60, "{raw:?}");
+        };
+        blue(&dir.join("out").join("One.mp4"));
+
+        let before = kept();
+        choose(&mut s, &waveform_engine::footage::Piece { file: dir.join("text.mp4"), at: 0.0 });
+        pump(&mut s, |app| app.footage_saving.is_empty());
+        s.settle();
+        assert!(kept() == before && s.words.iter().any(|w| w.contains("no video that ffmpeg can read")), "{:?}", s.words);
+
+        // The same while another song is being made, and this one is next: it is not made with the footage that it still has.
+        let files = |s: &Screen| s.app.run.as_ref().unwrap().finished.iter().filter_map(|f| f.path.clone()).collect::<Vec<_>>();
+        let info = s.app.info.clone().unwrap();
+        let other = info.visuals.iter().find(|v| v.id == "emblem").unwrap().id.clone();
+        s.app.redo = Redo::New; // One has a video by now
+        for (title, look) in [("Two", other), ("One", "footage".into())] {
+            s.app.picked = look;
+            s.app.add_to_queue(&info, &[title.to_string()], false);
+        }
+        s.app.start_render(&info);
+        pump(&mut s, |app| app.run.as_ref().is_some_and(|run| run.current.is_some()));
+        choose(&mut s, &waveform_engine::footage::Piece { file: dir.join("text.mp4"), at: 0.0 });
+        pump(&mut s, |app| app.footage_saving.is_empty());
+        assert!(s.app.in_progress.as_ref().is_some_and(|item| item.title == "Two"), "it failed while the first one was being made");
+        pump(&mut s, |app| app.run.as_ref().is_some_and(|run| run.ended));
+        let run = s.app.run.as_ref().unwrap();
+        assert!(run.rendered == 1 && run.error.as_ref().is_some_and(|why| why.contains("\"One\" was not started")), "{:?}", run.error);
+        assert!(files(&s).len() == 1 && files(&s)[0].contains("Two") && s.app.queue[0].title == "One" && kept() == before);
+        // Render makes it with the footage it has.
+        s.settle();
+        s.click("Render the queue");
+        pump(&mut s, |app| app.run.as_ref().is_some_and(|run| run.ended));
+        let run = s.app.run.as_ref().unwrap();
+        assert_eq!((run.rendered, &run.error, s.app.queue.len()), (1, &None, 0));
+        let video = std::path::PathBuf::from(&files(&s)[0]);
+        let note: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(video.with_extension("look.json")).unwrap()).unwrap();
+        assert!(note["footage"][0]["file"].as_str().unwrap().ends_with("new.mp4"), "{note}");
+        blue(&video);
+        s.app.engine.take().unwrap().shut_down();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Where the next file begins is where one is missing in a video of the quality chosen, once the engine has said so. Till then
     /// none can be chosen, for it would begin with the song. One that takes another one's place says that it does.
     #[test]
     fn the_next_footage_begins_where_some_is_missing() {
         let mut s = footage_screen();
         assert!(s.find("Reading…").is_some() && s.find("Choose…").is_none() && !s.says("0:00.0"));
-        let tell = |s: &mut Screen, files: &[(&str, f64)], missing: &[(f64, f64)]| {
-            let turn = s.app.footage.turn();
-            s.app.footage_told("A Song".into(), turn, false, footage_of(files, missing));
-            s.settle();
-        };
+        let tell = |s: &mut Screen, files: &[(&str, f64)], missing: &[(f64, f64)]| answer(s, "A Song", || footage_of(files, missing));
         tell(&mut s, &[], &[(42.5, 61.0)]);
         assert!(s.find("Choose…").is_some() && s.says("0:42.5"));
         tell(&mut s, &[("a.mp4", 42.5)], &[(51.5, 61.0)]);

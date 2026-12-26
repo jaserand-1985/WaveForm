@@ -67,13 +67,45 @@ Codex reviewed it (2026-12-26). All seven findings held and are fixed, each with
 - Frames show at their own times (`About::times`, read once with ffprobe, kept in `.cache/footage`). Before, an uneven file showed
   another frame after a jump than when played through.
 - A late answer cannot undo a newer save, and no file can be chosen before the app knows where one is missing (`FootageRow`, `footage_told`).
-- Two pieces on one frame of the video are refused. A dissolve is over before the piece that comes in ends.
+  While a song's footage is being saved it cannot be changed again, whichever song is shown meanwhile (`App::footage_saving`): a change
+  made of the list from before would undo that save.
+- No video is made with two pieces on one of its frames. A dissolve is over before the piece that comes in ends.
 - Jumping about in Play leaves no more files open than those that show and the one that comes next.
 - The note beside a video tells which files are in which part after one was made again (`footage`, `footage_redone`; `docs/FOOTAGE.md`).
 
 Still so: the note's drops and colors are those of the last part made again. The row judges by the Quality chosen beside Render, not by
 the one that a song waits in the queue with. Codex also proposed a planner that lists the shots a song needs from Unreal, on top of `missing` and `score`.
 It is not begun.
+
+Three more reviews by Codex and one by Gemini (2026-12-26) found more. Fixed, with tests that fail on the old code:
+
+- **Render and Close wait for a footage save.** Before, a render began after 30 s whatever was still being written, and closing gave up after 8.
+  A file is judged beside the other saves and only then written in turn with them (`Engine::footage`: `check`, then `checked`). A run whose
+  next song is being saved waits (`Run::waits`, `go_on_when_saved`), and so does a close (`close_when_saved`) and an update.
+  **Close now** gives no promise either way. A save that failed is remembered (`App::footage_failed`): when that song's turn comes the queue
+  stops, however many songs were made since, until its footage is chosen again or Render is pressed. Render then takes the footage from before
+  for that one song (`Run::refused`), not for the others, and the queue keeps these marks when WaveForm is closed (`Saved::footage_failed`).
+- A piece begins on the frame of a drop set to the same second: both are counted in whole thousandths (`Piece::frame`, `projection::frame_at`).
+- Files cut without encoding, frames without a time, two at one time, .avi and .ts: `About::parse` asks the decoder where the file's own list
+  does not do, `Roll::read` jumps only where ffmpeg finds a moment. A file that breaks off no longer shows an old frame for a missing one.
+  ffmpeg's number of frames a second is not used for times: it says 600 of an .avi made by copying, and 25 of any bare stream.
+  Even steps stand in for missing times only where all the known ones fit among them (`About::steps`).
+- A failed question about footage says so and can be asked again. A clip or song written again within the same second is noticed
+  (`cache::stamp`), and so is the setting for cutting off silence. An answer is about the files as they were when it was asked for
+  (`FootageRow::sent` for a save), and none is given while an earlier save is not written (`STILL_SAVING`).
+- Pieces of a song that is shorter now go one by one. Two on one frame matter only where somebody would see it. A part made again needs
+  the footage of its own frames only (`Reel::drawn_for`).
+- The first picture of a look that reads its past (`Stage::run_up`) has nothing of what was drawn before it.
+
+Checked with `WaveForm.exe` built from these sources: every test of the engine and the app, the ignored ones too, and `tests/api_test.py`.
+`a_clip_chosen_just_before_render_is_in_the_video` (the real engine, two songs in the queue, the picture of the video looked at) and
+`odd_files_are_shown_right_after_a_jump` (11 kinds of file) are among them. Not tried: a real song, and a clip from Unreal.
+
+What it does not do:
+
+- The rows for the timeline, lyrics and colors, and Play, still go on after 30 s with the settings from before if a save hangs that long.
+- A clip may end up to three pictures before the file says so, and its last picture stays for these.
+- An .avi or .ts is slow in Play after a jump, for it is read from its beginning.
 
 ## Footage: the look that shows a video from another program (2026-12-24; not released)
 

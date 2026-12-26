@@ -280,6 +280,29 @@ fn wait_for(writer: &Sender<Task>, limit: Duration) -> bool {
     writer.send(marker).is_ok() && wait.recv_timeout(limit).is_ok()
 }
 
+/// Why what depends on the saves asked for before it was not begun.
+const STILL_SAVING: &str = "What you changed last is still being saved. Try again in a moment.";
+
+/// What a command said: its last line, or why there is none.
+fn said(outcome: Result<(Option<i32>, String), String>, line: Option<Value>) -> Result<Value, String> {
+    match (outcome, line) {
+        (Ok(_), Some(line)) => match error_message(&line) {
+            Some(message) => Err(message),
+            None => Ok(line),
+        },
+        (Ok((_, tail)), None) => Err(format!("The engine stopped without an answer.\n{}", tail.trim())),
+        (Err(message), _) => Err(message),
+    }
+}
+
+/// One command from its start to its answer.
+fn answer(location: &Location, api_command: &str, request: &Value) -> Result<Value, String> {
+    let job = Job::new().ok_or("Windows refused to make a job object for the engine.")?;
+    let mut last = None;
+    let outcome = location.run(api_command, Some(request), &job, &mut |line| last = Some(line));
+    said(outcome, last)
+}
+
 /// The message the engine gives for a refused request (`{"event":"error","message":...}`).
 fn error_message(value: &Value) -> Option<String> {
     (value.get("event").and_then(Value::as_str) == Some("error"))
@@ -342,6 +365,8 @@ pub struct Engine {
     /// Everything that writes user.json, and the timeline that reads it, runs here one at a time in
     /// the order it was asked for: two saves never race, and a read sees every save before it.
     writer: Sender<Task>,
+    /// How long what reads user.json waits for the saves asked for before it. Each takes a moment.
+    patience: Duration,
 }
 
 impl Engine {
@@ -353,7 +378,7 @@ impl Engine {
                 task();
             }
         });
-        let engine = Engine { location, tx, ctx, render_job: Arc::default(), listen_job: Arc::default(), lane, writer };
+        let engine = Engine { location, tx, ctx, render_job: Arc::default(), listen_job: Arc::default(), lane, writer, patience: Duration::from_secs(30) };
         engine.start_lane();
         engine
     }
@@ -365,9 +390,9 @@ impl Engine {
 
     /// An engine of its own for the live preview: it draws a look while its song plays (live.rs).
     pub fn live(&self) -> Result<Show, String> {
-        let writer = self.writer.clone();
+        let (writer, patience) = (self.writer.clone(), self.patience);
         Show::start(self.location.command("play"), self.ctx.clone(), move || {
-            wait_for(&writer, Duration::from_secs(30));
+            wait_for(&writer, patience);
         })
     }
 
@@ -392,10 +417,15 @@ impl Engine {
         // in turn too, so that the saves arrive in order and flush_saves waits for them. Timing by listening takes
         // minutes, so that runs on its own.
         let writes_user = matches!(api_command, "settings" | "drops")
-            || (matches!(api_command, "colors" | "footage") && request.as_ref().is_some_and(|r| r.get("set").is_some()))
+            || (api_command == "colors" && request.as_ref().is_some_and(|r| r.get("set").is_some()))
             || (api_command == "lyrics"
                 && request.as_ref().is_some_and(|r| ["on", "style", "skip_parens", "timing", "forget_timing"].iter().any(|k| r.get(*k).is_some())));
-        let task = move || {
+        let task = move |saved: bool| {
+            // Where footage is missing depends on what is being saved: an answer from before that would be taken for one after it.
+            if !saved && api_command == "footage" {
+                done(Err(STILL_SAVING.into()));
+                return;
+            }
             let Some(job) = Job::new() else {
                 done(Err("Windows refused to make a job object for the engine.".into()));
                 return;
@@ -403,19 +433,16 @@ impl Engine {
             done(location.run(api_command, request.as_ref(), &job, &mut on_line));
         };
         if writes_user {
-            let _ = self.writer.send(Box::new(task));
+            let _ = self.writer.send(Box::new(move || task(true)));
         } else if matches!(api_command, "timeline" | "lyrics" | "colors" | "footage") {
             // It reads user.json, so it waits for the saves asked for before it; but a first analysis takes 10 to
             // 20 s, so it runs beside the writer, not in it, and never holds up a save. So do the lyrics asked for
             // (a read right after a timing was saved by hand must see it) and given or timed by listening (minutes),
             // which must not run while a timing by hand is being written.
-            let writer = self.writer.clone();
-            std::thread::spawn(move || {
-                wait_for(&writer, Duration::from_secs(30));
-                task();
-            });
+            let (writer, patience) = (self.writer.clone(), self.patience);
+            std::thread::spawn(move || task(wait_for(&writer, patience)));
         } else {
-            std::thread::spawn(task);
+            std::thread::spawn(move || task(true));
         }
     }
 
@@ -502,15 +529,7 @@ impl Engine {
             },
             move |outcome| {
                 let line = last.lock().ok().and_then(|mut slot| slot.take());
-                let result = match (outcome, line) {
-                    (Ok(_), Some(line)) => match error_message(&line) {
-                        Some(message) => Err(message),
-                        None => Ok(line),
-                    },
-                    (Ok((_, tail)), None) => Err(format!("The engine stopped without an answer.\n{}", tail.trim())),
-                    (Err(message), _) => Err(message),
-                };
-                send(reply(result));
+                send(reply(said(outcome, line)));
             },
         );
     }
@@ -548,18 +567,39 @@ impl Engine {
     }
 
     /// What the videos are that a song has for its picture in the look "Footage" (`footage`), and where a video of `quality`
-    /// with `look`, which shows them, would have none; with `set` the song gets these.
+    /// with `look`, which shows them, would have none; with `set` the song gets these. To read them takes seconds, minutes for a
+    /// long one on a slow drive, and other saves do not wait for that: only what is written down goes in turn with them.
     pub fn footage(&self, song: &str, look: &Set, quality: &str, set: Option<&[Piece]>, turn: u64) {
         let mut request = json!({"song": song, "look": look.look, "drop_look": look.drop, "parts": look.parts, "quality": quality});
-        if let Some(pieces) = set {
-            request["set"] = waveform_engine::footage::kept(pieces);
-        }
-        let (title, saved) = (song.to_string(), set.is_some());
-        self.ask("footage", request, move |result| Msg::Footage {
+        let title = song.to_string();
+        let msg = move |saved: bool, result: Result<Value, String>| Msg::Footage {
             song: title,
             turn,
             saved,
             result: result.and_then(|v| serde_json::from_value(v).map(Box::new).map_err(|e| format!("The engine's answer was not understood: {e}"))),
+        };
+        let Some(pieces) = set else {
+            self.ask("footage", request, move |result| msg(false, result));
+            return;
+        };
+        let write = json!({"song": song, "set": waveform_engine::footage::kept(pieces), "checked": true});
+        (request["set"], request["check"]) = (write["set"].clone(), json!(true));
+        let (send, location, writer, patience) = (self.sender(), self.location.clone(), self.writer.clone(), self.patience);
+        std::thread::spawn(move || {
+            if !wait_for(&writer, patience) {
+                send(msg(true, Err(STILL_SAVING.into())));
+                return;
+            }
+            let written = |location: Location| {
+                let (done, wait) = std::sync::mpsc::channel();
+                let task: Task = Box::new(move || {
+                    let _ = done.send(answer(&location, "footage", &write));
+                });
+                let _ = writer.send(task);
+                wait.recv().unwrap_or_else(|_| Err("WaveForm was closing.".into()))
+            };
+            let result = answer(&location, "footage", &request).and_then(|told| written(location).map(|_| told));
+            send(msg(true, result));
         });
     }
 
@@ -733,7 +773,7 @@ impl Engine {
     }
 
     /// Starts render number `run`. It begins once every save asked for before it is written, so the
-    /// engine reads the settings and drops the window shows.
+    /// engine reads the settings and drops the window shows, and it does not begin when they are not.
     pub fn render(&self, run: u64, job_request: Value) {
         let Some(job) = Job::new().map(Arc::new) else {
             (self.sender())(Msg::RenderExited { run, code: None, log: "Windows refused to make a job object for the engine.".into() });
@@ -742,9 +782,22 @@ impl Engine {
         if let Ok(mut slot) = self.render_job.lock() {
             *slot = Some(job.clone());
         }
-        let (send, location, slot, writer) = (self.sender(), self.location.clone(), self.render_job.clone(), self.writer.clone());
+        let (send, location, slot, writer, patience) = (self.sender(), self.location.clone(), self.render_job.clone(), self.writer.clone(), self.patience);
         std::thread::spawn(move || {
-            wait_for(&writer, Duration::from_secs(30));
+            let finished = || {
+                if let Ok(mut slot) = slot.lock()
+                    && slot.as_ref().is_some_and(|held| Arc::ptr_eq(held, &job))
+                {
+                    *slot = None;
+                }
+            };
+            if !wait_for(&writer, patience) {
+                finished();
+                let message = "What you changed last is still being saved, so the render was not started. Press Render again in a moment.".into();
+                send(Msg::Render { run, event: Event::Error { message } });
+                send(Msg::RenderExited { run, code: None, log: String::new() });
+                return;
+            }
             let mut on_line = |line: Value| match serde_json::from_value::<Event>(line.clone()) {
                 Ok(event) => {
                     // Every event but progress goes to engine.log: what ran, with which look and drops.
@@ -756,11 +809,7 @@ impl Engine {
                 Err(_) => log(&format!("render: unknown line {line}")),
             };
             let outcome = location.run("render", Some(&job_request), &job, &mut on_line);
-            if let Ok(mut slot) = slot.lock()
-                && slot.as_ref().is_some_and(|held| Arc::ptr_eq(held, &job))
-            {
-                *slot = None;
-            }
+            finished();
             let (code, log) = outcome.unwrap_or_else(|message| (None, message));
             send(Msg::RenderExited { run, code, log });
         });
@@ -1062,9 +1111,38 @@ pub mod tests {
         TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn root() -> PathBuf {
+        std::env::var_os("WAVEFORM_TEST_ROOT").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".."))
+    }
+
+    /// The same with a folder of its own for the engine, for what is kept in user.json.
+    pub fn setup_apart(name: &str) -> (Engine, std::sync::mpsc::Receiver<Msg>, PathBuf) {
+        let (old, _, dir) = setup(name);
+        old.shut_down();
+        let apart = dir.join("root");
+        fn copy(from: &std::path::Path, to: &std::path::Path) {
+            std::fs::create_dir_all(to).unwrap();
+            for entry in std::fs::read_dir(from).unwrap().flatten() {
+                let (from, to) = (entry.path(), to.join(entry.file_name()));
+                if from.is_dir() {
+                    copy(&from, &to)
+                } else {
+                    std::fs::copy(&from, &to).unwrap();
+                }
+            }
+        }
+        for folder in ["shaders", "assets"] {
+            copy(&root().join(folder), &apart.join(folder));
+        }
+        for file in ["config.toml", "palettes.json"] {
+            std::fs::copy(root().join(file), apart.join(file)).unwrap();
+        }
+        let (tx, rx) = channel();
+        (Engine::new(Location::at(&apart).expect("an engine folder"), tx, egui::Context::default()), rx, dir)
+    }
+
     pub fn setup(name: &str) -> (Engine, std::sync::mpsc::Receiver<Msg>, PathBuf) {
-        let root = std::env::var_os("WAVEFORM_TEST_ROOT").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".."));
-        let location = Location::at(&root).expect("an engine folder");
+        let location = Location::at(&root()).expect("an engine folder");
         let dir = std::env::temp_dir().join(format!("waveform-engine-test-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("songs")).unwrap();
@@ -1096,6 +1174,83 @@ pub mod tests {
     fn job(dir: &Path, songs: &[&str]) -> Value {
         json!({"songs": songs, "look": "default_v3", "redo": "new", "quality": "draft",
                "settings": {"songs_dir": dir.join("songs"), "output_dir": dir.join("out")}})
+    }
+
+    /// An engine that cannot start: what the window does before and after it can be seen.
+    pub fn nowhere(tx: Sender<Msg>) -> Engine {
+        let root = std::env::temp_dir();
+        Engine::new(Location { program: root.join("no such program.exe"), root, ffmpeg_dir: None }, tx, egui::Context::default())
+    }
+
+    /// A render reads what was chosen from user.json, so it does not begin while that is not written.
+    #[test]
+    fn a_render_does_not_begin_before_the_last_change_is_written() {
+        let (tx, rx) = channel();
+        let mut engine = nowhere(tx);
+        let (open, gate) = channel::<()>();
+        let held: Task = Box::new(move || {
+            let _ = gate.recv();
+        });
+        engine.writer.send(held).unwrap();
+        engine.patience = Duration::from_millis(100);
+        engine.render(7, json!({}));
+        let next = || rx.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert!(matches!(next(), Msg::Render { run: 7, event: Event::Error { message } } if message.contains("still being saved")));
+        assert!(matches!(next(), Msg::RenderExited { run: 7, code: None, .. }) && !engine.rendering());
+        // Nor is it told where footage is missing, or footage saved.
+        let look = Set::of("footage");
+        for set in [None, Some(&[][..])] {
+            engine.footage("One", &look, "draft", set, 1);
+            assert!(matches!(next(), Msg::Footage { saved, result: Err(why), .. } if saved == set.is_some() && why == STILL_SAVING));
+        }
+        // Then it does, and cannot be found.
+        drop(open);
+        engine.patience = Duration::from_secs(30);
+        engine.render(8, json!({}));
+        assert!(matches!(next(), Msg::RenderExited { run: 8, log, .. } if log.contains("could not start")));
+    }
+
+    /// Where footage is missing depends on what was changed before it, so nothing is told, and nothing saved, while that is not written.
+    #[test]
+    #[ignore]
+    fn footage_is_not_judged_before_the_last_change_is_written() {
+        let _turn = turn();
+        let (mut engine, rx, dir) = setup_apart("footage-saves");
+        let clip = dir.join("clip.mp4");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=64x36:r=30:d=26", "-pix_fmt", "yuv420p"])
+            .arg(&clip)
+            .status();
+        assert!(made.unwrap().success());
+        engine.save_settings(json!({"songs_dir": dir.join("songs"), "output_dir": dir.join("out")}));
+        assert!(engine.wait_for_writes(Duration::from_secs(30)));
+        let kept = || std::fs::read_to_string(dir.join("root").join("user.json")).unwrap();
+        let (look, pieces) = (Set::of("footage"), [Piece { file: clip.clone(), at: 0.0 }]);
+        // Its answer, and whether that is one to a save.
+        let next = || loop {
+            if let Msg::Footage { saved, result, .. } = rx.recv_timeout(Duration::from_secs(60)).unwrap() {
+                return (saved, result.map(|told| told.footage));
+            }
+        };
+        let (open, gate) = channel::<()>();
+        let held: Task = Box::new(move || {
+            let _ = gate.recv();
+        });
+        engine.writer.send(held).unwrap();
+        engine.patience = Duration::from_millis(100);
+        engine.footage("One", &look, "draft", None, 1);
+        assert_eq!(next(), (false, Err(STILL_SAVING.to_string())));
+        engine.footage("One", &look, "draft", Some(&pieces), 2);
+        assert_eq!(next(), (true, Err(STILL_SAVING.to_string())));
+        // Nor is it saved later, when nobody waits for it any more.
+        drop(open);
+        engine.patience = Duration::from_secs(30);
+        assert!(engine.wait_for_writes(Duration::from_secs(30)) && !kept().contains("clip.mp4"));
+        engine.footage("One", &look, "draft", Some(&pieces), 3);
+        assert_eq!(next(), (true, Ok(pieces.to_vec())));
+        assert!(kept().contains("clip.mp4"));
+        engine.shut_down();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

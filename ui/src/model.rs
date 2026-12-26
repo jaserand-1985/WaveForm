@@ -469,6 +469,12 @@ pub fn part_seconds([from, to]: [f64; 2]) -> f64 {
 }
 
 impl Queued {
+    /// Whether its video may show the song's footage. Which look a song keeps, and which one a part made again has, only the engine knows.
+    pub fn may_show_footage(&self) -> bool {
+        let looks = [&self.look].into_iter().chain(&self.drop_look).chain(self.parts.values());
+        self.part.is_some() || looks.into_iter().any(|look| matches!(look.as_str(), "footage" | "random" | "default"))
+    }
+
     /// The engine job that makes it.
     pub fn job(&self) -> Value {
         if let Some(part) = self.part {
@@ -532,6 +538,10 @@ pub struct Run {
     pub failed: usize,
     /// The whole run is over (the queue went empty, or it was stopped or broke).
     pub ended: bool,
+    /// The next song's footage is being saved, and its video starts after that.
+    pub waits: bool,
+    /// The song it stopped at, because its footage could not be saved: whoever presses Render now has been told of that one.
+    pub refused: Option<String>,
     /// The engine said `end` for the job in progress.
     pub job_done: bool,
     pub stopped: bool,
@@ -668,6 +678,8 @@ mod tests {
             rendered: 0,
             failed: 0,
             ended: false,
+            waits: false,
+            refused: None,
             job_done: false,
             stopped: false,
             error: None,
@@ -745,6 +757,8 @@ mod tests {
             rendered: 0,
             failed: 0,
             ended: false,
+            waits: false,
+            refused: None,
             job_done: false,
             stopped: false,
             error: None,

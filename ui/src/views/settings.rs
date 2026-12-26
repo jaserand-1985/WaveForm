@@ -296,8 +296,8 @@ impl App {
         let file = waveform_engine::logo::place(&root, &named);
         if !named.is_empty() {
             // Read again when it is another file, also one written over the last.
-            let age = crate::cache::file_age(&file.to_string_lossy());
-            let key = format!("{named}|{age}");
+            let (age, size) = crate::cache::stamp(&file);
+            let key = format!("{named}|{age}:{size}");
             if self.logo.as_ref().is_none_or(|(of, _)| *of != key) {
                 let shown = waveform_engine::logo::portrait(&file, 640).map(|p| {
                     let image = egui::ColorImage::from_rgba_premultiplied([p.width() as usize, p.height() as usize], p.as_raw());
@@ -800,6 +800,9 @@ impl App {
         }
         type Slot = Arc<std::sync::Mutex<Option<crate::Result<std::path::PathBuf>>>>;
         let Some(slot) = ctx.data(|d| d.get_temp::<Slot>(egui::Id::unique("update-download"))) else { return };
+        if !self.footage_saving.is_empty() {
+            return; // the answer to that comes here again
+        }
         let Some(outcome) = slot.lock().ok().and_then(|mut s| s.take()) else { return };
         if self.rendering() {
             // Render is off while installing, but one that started before the download must not be killed.

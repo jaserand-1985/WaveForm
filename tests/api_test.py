@@ -395,7 +395,35 @@ if True:
         code, out, err = call("render", {"songs": ["Odd Length"], "look": "footage", "quality": "draft", "settings": {"output_dir": str(Path(d) / "out")}})
         print("a draft of it:", code, out[-1])
         assert code != 0 and any(said["draft"][0] in e.get("message", "") for e in out) and not list((Path(d) / "out").glob("*.mp4")), (out, err[-800:])
+        # The app does it in two steps: what takes time is judged and nothing is written, then it is written and nothing judged.
+        def kept_of_odd():
+            return json.loads(USER.read_text(encoding="utf-8")).get("footage", {}).get("Odd Length")
         call("footage", {"song": "Odd Length", "set": None})
+        code, out, err = call("footage", {"song": "Odd Length", "look": "footage", "set": str(clip), "check": True})
+        assert code == 0 and Path(out[0]["footage"]) == clip and out[0]["pieces"] and kept_of_odd() is None, (out, err[-800:])
+        code, out, _ = call("footage", {"song": "Odd Length", "look": "footage", "set": str(Path(d) / "gone.mp4"), "check": True})
+        assert code == 2 and kept_of_odd() is None, out
+        code, out, err = call("footage", {"song": "Odd Length", "set": str(clip), "checked": True})
+        assert code == 0 and Path(kept_of_odd()) == clip, (out, err[-800:])
+        # Two on one frame of a draft and not of High: kept, and the draft says why it cannot be made. On one thousandth: never.
+        near = [{"file": str(clip), "at": 3.0}, {"file": str(clip), "at": 3.012}]
+        code, out, _ = call("footage", {"song": "Odd Length", "look": "footage", "quality": "draft", "set": near})
+        assert code == 0 and "begin on the same frame of the video (90 at 30 a second" in out[0]["problem"] and kept_of_odd() == near, out
+        assert "same frame" not in (call("footage", {"song": "Odd Length", "look": "footage", "quality": "high"})[1][0]["problem"] or ""), "High has a frame for each"
+        code, out, _ = call("footage", {"song": "Odd Length", "set": [near[0], {**near[1], "at": 3.0004}]})
+        assert code == 2 and kept_of_odd() == near, out
+        # The song is replaced by a shorter one, and both of its pieces begin after its end: they go one by one, however their paths
+        # are written. None can be put there anew.
+        late = [{"file": str(clip), "at": 8.0}, {"file": str(clip), "at": 9.0}]
+        assert call("footage", {"song": "Odd Length", "set": late})[0] == 0
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.5*sin(400*t)*exp(-12*mod(t\\,0.5)):s=48000:d=5", str(odd)], check=True)
+        for bad in ([{**late[0], "at": 7.0}], [late[0], {**late[1], "at": 9.5}]):
+            code, out, _ = call("footage", {"song": "Odd Length", "set": bad})
+            assert code == 2 and "the song ends at 0:05.0" in out[0]["message"] and kept_of_odd() == late, out
+        code, out, _ = call("footage", {"song": "Odd Length", "set": [{**late[1], "file": str(clip).upper().replace("\\", "/")}]})
+        assert code == 0 and [piece["at"] for piece in kept_of_odd()] == [9.0], out
+        code, out, _ = call("footage", {"song": "Odd Length", "set": None})
+        assert code == 0 and kept_of_odd() is None, out
         odd.unlink()
         # The song written down for the program that makes footage: a row for each frame.
         code, out, err = call("score", {"song": title, "fps": 30, "out": str(Path(d) / "score.json")})

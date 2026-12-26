@@ -864,7 +864,8 @@ pub fn cmd_colors(root: &Path, req: &Value) -> Result<i32, String> {
 }
 
 /// The videos that are a song's picture in the look "Footage", and where they would leave a look without one: which they are,
-/// or with "set" which they shall be.
+/// or with "set" which they shall be. To judge them takes seconds and to write them down none, so the app does it in two steps: with
+/// "check" they are judged and nothing is written, and with "checked" they are written and nothing is judged.
 pub fn cmd_footage(root: &Path, req: &Value) -> Result<i32, String> {
     let asked = req.get("song").and_then(Value::as_str).ok_or("missing: 'song'")?;
     let song = find_song_path(root, asked)?;
@@ -872,6 +873,11 @@ pub fn cmd_footage(root: &Path, req: &Value) -> Result<i32, String> {
     let cfg = config::load(None, root, true)?;
     let before = footage::of(&cfg, &title);
     let pieces = req.get("set").map_or_else(|| Ok(before.clone()), footage_set)?;
+    if req.get("set").is_some() && req["checked"] == true {
+        keep_footage(root, &title, &pieces)?;
+        say(&json!({ "title": title, "footage": footage::kept(&pieces) }));
+        return Ok(0);
+    }
 
     // The video's frames are where it is judged, and a draft has half as many.
     let quality = req.get("quality").and_then(Value::as_str).or(cfg["video"]["quality"].as_str()).unwrap_or("high");
@@ -881,25 +887,20 @@ pub fn cmd_footage(root: &Path, req: &Value) -> Result<i32, String> {
     let (film, on_screen) = footage_in(root, &cfg, (&song, &track), look.as_ref(), fps, &pieces)?;
     let (told, seconds) = (film.told(), on_screen.len() as f64 / fps as f64);
     if req.get("set").is_some() {
-        // One that cannot be read is not taken. One that the song has stays until it is taken away, whatever became of its file.
-        let new = |piece: &Piece| before.iter().all(|have| have.file != piece.file);
-        if let Some(why) = pieces.iter().zip(&told).filter(|(piece, _)| new(piece)).find_map(|(_, one)| one["problem"].as_str()) {
+        // One that cannot be read is not taken, nor one that begins after the song. Those that the song has stay until they are taken
+        // away, one by one, whatever became of their files and of the song.
+        let has = |piece: &Piece| before.iter().any(|have| config::norm_case(&have.file) == config::norm_case(&piece.file));
+        if let Some(why) = pieces.iter().zip(&told).filter(|(piece, _)| !has(piece)).find_map(|(_, one)| one["problem"].as_str()) {
             return Err(why.into());
         }
-        if let Some(late) = pieces.iter().find(|piece| (piece.at * fps as f64).round() >= on_screen.len() as f64) {
+        let late = |piece: &&Piece| piece.frame(fps) >= on_screen.len() && !before.iter().any(|have| have.is(piece));
+        if let Some(late) = pieces.iter().find(late) {
             let name = late.file.file_name().unwrap_or_default().to_string_lossy();
             return Err(format!("\"{name}\" would begin at {}, and the song ends at {}.", clock(late.at), clock(seconds)));
         }
-        let mut user = read_user(root)?;
-        let table = user.entry("footage").or_insert_with(|| json!({})).as_object_mut().ok_or("footage must be a table")?;
-        match footage::kept(&pieces) {
-            Value::Null => drop(table.remove(&title)),
-            kept => drop(table.insert(title.clone(), kept)),
+        if req["check"] != true {
+            keep_footage(root, &title, &pieces)?;
         }
-        if table.is_empty() {
-            user.remove("footage");
-        }
-        write_user(root, &user)?;
     }
     let to_ms = |t: f64| (t * 1000.).round() / 1000.;
     let missing: Vec<_> = film.gaps(&on_screen).iter().map(|gap| [to_ms(gap.from), to_ms(gap.to)]).collect();
@@ -909,6 +910,20 @@ pub fn cmd_footage(root: &Path, req: &Value) -> Result<i32, String> {
         "problem": film.problem(&on_screen).filter(|_| !pieces.is_empty()),
     }));
     Ok(0)
+}
+
+/// Write down which videos are a song's footage.
+fn keep_footage(root: &Path, title: &str, pieces: &[Piece]) -> Result<(), String> {
+    let mut user = read_user(root)?;
+    let table = user.entry("footage").or_insert_with(|| json!({})).as_object_mut().ok_or("footage must be a table")?;
+    match footage::kept(pieces) {
+        Value::Null => drop(table.remove(title)),
+        kept => drop(table.insert(title.to_string(), kept)),
+    }
+    if table.is_empty() {
+        user.remove("footage");
+    }
+    write_user(root, &user)
 }
 
 /// A song's footage in a video of `fps` frames a second, and for each of these whether the look shows it. Without a look all do.

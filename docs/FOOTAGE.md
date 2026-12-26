@@ -14,9 +14,11 @@ rest. Which of the two draws what is decided with [UNREAL_OR_WAVEFORM.md](UNREAL
    for up to 2 seconds after the part, while the next look comes in.
 3. Add each file with the second of the song where it begins. The field holds the first second that has none.
 
-- A piece shows from its second on until it ends or the next one begins. It begins on the video's frame that is nearest to its second.
-  Two that begin on the same frame are refused, for one of them would never show. A draft has 30 frames a second in place of 60, so two
-  that begin a sixtieth apart can meet there only.
+- A piece shows from its second on until it ends or the next one begins. It begins on the video's frame that is nearest to its second,
+  the one on which a drop set to the same second lands.
+- Two that begin on the same frame: the first of them would never show, so no video is made while the look is on screen between them and
+  the next one, and the message names them. They are kept all the same, for it depends on the quality: a draft has 30 frames a second in
+  place of 60, and two that begin a sixtieth apart meet there only. Two at the same thousandth of a second are not taken at all.
 - Footage has to be there only while the look is on screen, coming and going included. Everywhere else none is needed, and a file that
   is too long is no harm. Where some is missing no video is made, and the message names the seconds and the file that ends too soon.
 - **Joins.** A look of WaveForm's and footage blend as two looks of a story do: a drop cuts in as it lands, everywhere else one look opens
@@ -24,6 +26,8 @@ rest. Which of the two draws what is decided with [UNREAL_OR_WAVEFORM.md](UNREAL
   picture the first ends with. For a dissolve let the first go on after the second has begun: it takes as long as both have pictures, a
   second at most, and is over with the last frame of the shorter one. For a cut on a drop let it end there.
 - Every frame depends on its moment alone. Make a part again, going on after a stop, pictures and Play work across every join.
+- **Make a part again** needs the footage of the frames that it draws: the part, 2 seconds before it and 1 after it (2.5 to 5 more before
+  it where a look reads its own past). The rest of the video is copied, so the files that made it may be gone.
 
 ## What a file has to be
 
@@ -35,6 +39,18 @@ rest. Which of the two draws what is decided with [UNREAL_OR_WAVEFORM.md](UNREAL
   from the file's first picture. For that WaveForm reads through the whole file once, 2 to 3 s for 4 to 5 GB, and keeps what it found in
   `.cache/footage` until the file changes. It is scaled to fill the picture, and what stands over at the sides or at the top is cut
   off. Best is the size and rate the video is made with (2560 × 1440, 60 a second).
+- An .mp4, .mov, .mkv or .webm. In an .avi (or a .ts, which only the command takes) ffmpeg does not find a moment, so it is read from its
+  beginning after every jump: right, but slow in Play. A file that was cut without being encoded again shows from its first whole
+  picture on.
+- It says when each of its pictures comes, or it is refused. Where the file leaves that out for some of them, their times come from:
+  - the steps in which the file is read, if these are even all through and every time that it does say has a place of its own in them
+    (most .avi files);
+  - else what the decoder tells of every picture. In an .avi with pictures left out it does not know the last few: these follow one
+    after another at the .avi's own rate, unless the file says that one comes later. Any other file is refused if a single picture has
+    no time.
+  - A bare stream (.h264, .hevc) says nothing, so it is refused: ffmpeg takes any of them for 25 a second.
+- A file that ffmpeg finds broken is refused when it is chosen. If one breaks off all the same, making the video stops and says so.
+  Only at the very end up to three pictures fewer than the file says are let pass, and the last one that is there stays.
 - Full quality: it is encoded once more. `libx264 -crf 8 -preset fast -pix_fmt yuv444p` or finer is enough. BT.709, and marked so.
 - Its own sound is not used.
 - No text or logo of its own at the beginning: the glass logo opens over the first seconds, if Settings have one.
@@ -44,8 +60,14 @@ rest. Which of the two draws what is decided with [UNREAL_OR_WAVEFORM.md](UNREAL
 Pick the look, or a story that has it. The row under the gallery names the song's files, each with its beginning, size, speed and length.
 **Another begins at** and **Choose…** add one. The time there is where the first one is missing, and nothing can be chosen until WaveForm
 has worked that out. Where a file begins at that very moment the button says **Replace…**; with nothing missing that is the first file's
-beginning, so set another time to add one. **Remove** forgets one. All this is judged for the **Quality** chosen beside Render. The files stay where
-they are; only their paths are kept, in `user.json` under `footage`, by the song's title:
+beginning, so set another time to add one. **Remove** forgets one. All this is judged for the **Quality** chosen beside Render, and again when
+a file, the song or a setting changes that it depends on. If it cannot be judged the row says why and has **Try again**.
+
+A file that is chosen is read before it is saved, a few seconds. Meanwhile the song's files cannot be changed, a render of that song waits,
+and WaveForm closes only when it is done. (**Close now** does not wait: the change may be saved then or not.) If it cannot be saved the
+song keeps what it had. It is not made with that when its turn in the queue comes: the queue stops there and says why. Choose the footage
+again, or press Render to have this one song made with what it had. Any other song whose footage could not be saved stops the queue in its own
+turn, also after WaveForm was closed and opened again. The files stay where they are; only their paths are kept, in `user.json` under `footage`, by the song's title:
 
 ```json
 "footage": {
@@ -61,14 +83,21 @@ The `.look.json` beside a video says which files its picture is made of:
 | Key | What it holds |
 | --- | --- |
 | `footage` | when the whole video was made, for each file: `file`, `at`, its size in `bytes`, and when it was `written` (seconds since 1970), which tell two files of one name apart |
-| `footage_redone` | for each part made again since, the oldest first: `from`, `to` and the `footage` the song had then. Where two of them cover a moment the later one holds, and everywhere else `footage` does |
+| `footage_redone` | for each part made again since, the oldest first: `from`, `to` and the `footage` the song had then, an empty list for none |
+
+`from` and `to` are seconds of the song: the part has the frame at `from` and those after it, not the one at `to`. For a moment take the last
+entry that covers it, and `footage` where none does. Each names all the files that the song had, on screen there or not. A video made
+before there were pieces has its file's path alone, which begins with the song.
 
 ## The two commands
 
 `WaveForm.exe --engine --root <folder> <command>` reads a request from its input and answers with one line of JSON.
 
 - `footage`: `{"song": <title>}` tells what a song has. `"set"` gives it others: a file, a list as in `user.json`, or null for none.
-  A new file that is no video is refused. `"look"`, `"drop_look"` and `"parts"` name the look as for `still`
+  Refused are a new file that cannot be read, a piece that is new or moved and begins after the song, and two at one thousandth of a
+  second. What the song has already may stay, so that pieces can be taken away one by one when files are gone or the song is shorter now.
+  With `"check": true` as well it is judged and not written; with `"checked": true` it is written and not judged, and `title` and `footage`
+  are the whole answer (the app does the one and then the other). `"look"`, `"drop_look"` and `"parts"` name the look as for `still`
   (`{"look": "first_light", "parts": {"drop": "footage", "last": "footage"}}`), and only what that look shows is judged; without them the whole song is. `"quality"` is the one the video will have (the one
   chosen in the app without it): a draft has half the frames, and what is just long enough for one can be a frame short for the other.
 

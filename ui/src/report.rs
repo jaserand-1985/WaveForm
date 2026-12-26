@@ -88,7 +88,7 @@ pub fn started() -> Option<String> {
 
 /// What WaveForm is doing now, kept for the next start in case it ends here (a render: the song and how far).
 pub fn note(doing: &str) {
-    if screenshot_run() {
+    if screenshot_run() || cfg!(test) {
         return;
     }
     let _ = std::fs::create_dir_all(crate::cache::data_dir());

@@ -170,12 +170,7 @@ impl App {
                 let considered = self.stop_asked_at.is_some_and(|at| at.elapsed() > std::time::Duration::from_millis(500));
                 if self.stop_asked && !considered {
                 } else if self.stop_asked {
-                    if let Some(run) = self.run.as_mut() {
-                        run.stopped = true;
-                    }
-                    if let Some(engine) = &self.engine {
-                        engine.stop();
-                    }
+                    self.stop_run();
                     self.stop_asked = false;
                 } else {
                     self.stop_asked = true;
@@ -281,6 +276,10 @@ impl App {
                         let again = if (made || self.second_video(&item.title, i)) && item.redo != Redo::Skip { " · a new video beside its own" } else { "" };
                         let detail = format!("{}{again}", item.words());
                         ui.add(egui::Label::new(RichText::new(&detail).font(theme::small()).color(theme::QUIET)).truncate()).on_hover_text(&detail);
+                        if let Some(why) = self.footage_failed.get(&item.title).filter(|_| item.may_show_footage()) {
+                            let line = RichText::new("Its footage was not saved").font(theme::small()).color(theme::CAUTION);
+                            ui.add(egui::Label::new(line).truncate()).on_hover_text(why);
+                        }
                     });
                 },
                 |ui| {
@@ -531,6 +530,12 @@ impl App {
 
     /// Starts making the queue, a song at a time.
     pub fn start_render(&mut self, info: &crate::model::Info) {
+        // Whoever presses Render after a run that stopped at a song wants that one all the same. Of the others nobody was told, so
+        // they still stop it, each in its turn.
+        let told = self.run.take().and_then(|run| run.refused);
+        if let Some(song) = told.filter(|song| self.queue.first().is_some_and(|next| next.title == *song)) {
+            self.footage_failed.remove(&song);
+        }
         self.run = Some(Run {
             id: 0,
             quality: info.quality.clone(),
@@ -540,6 +545,8 @@ impl App {
             rendered: 0,
             failed: 0,
             ended: false,
+            waits: false,
+            refused: None,
             job_done: false,
             stopped: false,
             error: None,
@@ -554,14 +561,74 @@ impl App {
         }
     }
 
-    /// The next song of the queue, as its own engine job with its own choices. False when the queue is empty.
+    /// Stops the render at once. The run ends when its engine has, and one that only waits has none.
+    pub fn stop_run(&mut self) {
+        if let Some(run) = self.run.as_mut() {
+            run.stopped = true;
+        }
+        if let Some(engine) = &self.engine {
+            engine.stop();
+        }
+        if self.run.as_ref().is_some_and(|run| run.waits) {
+            self.end_run();
+        }
+    }
+
+    /// The run is over: the queue is empty, or it was stopped or broke.
+    pub fn end_run(&mut self) {
+        if let Some(run) = self.run.as_mut() {
+            (run.ended, run.waits) = (true, false);
+        }
+        crate::report::note("open"); // no render now: a later end is not "rendering"
+        self.noted.clear();
+        self.stop_asked = false;
+        // Pictures that failed or were not asked for meanwhile are asked for again.
+        self.failed.clear();
+        self.absent.clear();
+        self.refresh();
+    }
+
+    /// A run that waits for a song's footage goes on once that is saved, or the song is out of the queue.
+    pub fn go_on_when_saved(&mut self) {
+        let waits = self.run.as_ref().is_some_and(|run| run.waits && !run.ended);
+        if waits && !self.next_is_saving() && !self.start_next() {
+            self.end_run();
+        }
+    }
+
+    /// The footage of the song that is made next is being saved.
+    fn next_is_saving(&self) -> bool {
+        self.queue.first().is_some_and(|next| next.may_show_footage() && self.footage_saving.contains(&next.title))
+    }
+
+    /// The next song of the queue, as its own engine job with its own choices. False when the queue is empty. One whose footage is
+    /// being saved starts when that is done (`go_on_when_saved`). One whose footage could not be saved does not, however long ago that
+    /// was: a video of it would show what somebody has taken away. It stays first in the queue, and the run ends.
     pub fn start_next(&mut self) -> bool {
         if self.queue.is_empty() || self.engine.is_none() {
             return false;
         }
         // A change made a moment ago goes out first (the next song's drops too); the engine starts once it is written.
-        self.save_settings_now();
-        self.save_drops_now();
+        self.send_saves();
+        let waits = self.next_is_saving();
+        if let Some(run) = self.run.as_mut() {
+            run.waits = waits;
+        }
+        if waits {
+            crate::report::note("open");
+            self.noted.clear();
+            return true;
+        }
+        let failed = self.queue.first().filter(|next| next.may_show_footage()).and_then(|next| self.footage_failed.get_key_value(&next.title));
+        if let Some((song, why)) = failed {
+            let error = format!(
+                "\"{song}\" was not started, because its footage could not be saved: {why} Choose it again, or press Render to make it with the footage it had before."
+            );
+            if let Some(run) = self.run.as_mut() {
+                (run.error, run.refused) = (Some(error), Some(song.clone()));
+            }
+            return false;
+        }
         let mut item = self.queue.remove(0);
         // A song kept in the queue across a restart or an update may be gone, or its look: it is listed as not made
         // and the next one starts (one song must not stop the whole queue).
@@ -616,6 +683,11 @@ impl App {
 
     /// The song being made: its look, how far it is, the time left.
     fn current_song(&self, ui: &mut egui::Ui, run: &Run) {
+        if let Some(next) = self.queue.first().filter(|_| run.waits) {
+            ui.add(egui::Label::new(RichText::new(&next.title).font(theme::semibold(15.0)).color(TEXT)).truncate());
+            views::quiet(ui, "Its footage is being saved. It starts after that.");
+            ui.add_space(10.0);
+        }
         if let Some(current) = &run.current {
             ui.add(egui::Label::new(RichText::new(&current.title).font(theme::semibold(15.0)).color(TEXT)).truncate());
             match &current.look {

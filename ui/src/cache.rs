@@ -34,18 +34,20 @@ pub fn forget_times() {
     }
 }
 
-/// (modified time in seconds, size in bytes); (0, 0) when the file is not there.
-fn stamp(path: &Path) -> (u64, u64) {
-    let read = || {
-        std::fs::metadata(path).ok().map_or((0, 0), |m| {
-            let secs = m.modified().ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-            (secs, m.len())
-        })
-    };
+/// Which file it is now, as `forget_times` remembers it: when it was written, in billionths of a second since 1970, for two may be
+/// written in one second, and its size in bytes. (0, 0) when it is not there.
+pub fn stamp(path: &Path) -> (u64, u64) {
     match TIMES.lock() {
-        Ok(mut times) => *times.get_or_insert_default().entry(path.to_path_buf()).or_insert_with(read),
-        Err(_) => read(),
+        Ok(mut times) => *times.get_or_insert_default().entry(path.to_path_buf()).or_insert_with(|| read_stamp(path)),
+        Err(_) => read_stamp(path),
     }
+}
+
+fn read_stamp(path: &Path) -> (u64, u64) {
+    std::fs::metadata(path).ok().map_or((0, 0), |m| {
+        let written = m.modified().ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok());
+        (written.map_or(0, |since| u64::try_from(since.as_nanos()).unwrap_or(u64::MAX)), m.len())
+    })
 }
 
 fn modified(path: &Path) -> u64 {
@@ -113,11 +115,6 @@ pub fn delete_old_speech(speech: &Path) {
     }
 }
 
-/// A file's modified time in seconds (remembered like the stills' keys).
-pub fn file_age(path: &str) -> u64 {
-    modified(Path::new(path))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,6 +128,25 @@ mod tests {
         assert_ne!(a, still_path(root, "Song", "x.mp4", "ocean", "calm", ""));
         assert_ne!(a, still_path(root, "Song", "x.mp4", "blob", "drop", ""));
         assert_ne!(a, still_path(root, "Song", "x.mp4", "ocean", "drop", "emblem|true|[50.0]"));
+    }
+
+    /// A file written over another one within the same second, or of the same time and another size, is another file.
+    #[test]
+    fn a_file_written_again_has_another_stamp() {
+        let file = std::env::temp_dir().join(format!("waveform-stamp-{}.bin", std::process::id()));
+        let at = SystemTime::UNIX_EPOCH + Duration::new(1_800_000_000, 100);
+        let write = |bytes: &[u8], at: SystemTime| {
+            std::fs::write(&file, bytes).unwrap();
+            std::fs::File::options().append(true).open(&file).unwrap().set_modified(at).unwrap();
+            read_stamp(&file)
+        };
+        let first = write(b"one", at);
+        assert_eq!(first, (1_800_000_000_000_000_100, 3));
+        assert_ne!(write(b"two", at + Duration::from_millis(400)), first);
+        assert_ne!(write(b"three", at), first);
+        assert_eq!(write(b"one", at), first);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(read_stamp(&file), (0, 0));
     }
 
     #[test]

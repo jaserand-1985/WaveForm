@@ -172,6 +172,12 @@ impl Reel<'_> {
         self.stage.frame(&self.act, i, fade, overlay)
     }
 
+    /// The frames that are drawn to make those of `at` again: `RUN_UP` before them, and a second after them for the flashes.
+    fn drawn_for(&self, at: &Range<usize>) -> Range<usize> {
+        let second = self.fps as usize;
+        at.start.saturating_sub(RUN_UP * second)..(at.end + second).min(self.frames)
+    }
+
     /// Get ready to draw frame `i` without those before it.
     fn run_up(&mut self, i: usize) -> Result<(), String> {
         self.stage.run_up(&self.act, i.saturating_sub(self.opening))
@@ -283,9 +289,6 @@ impl Film<'_> {
             None => cover::song_tuning(self.root, cfg, &song.title),
         };
         let act = stage.prepare(cfg, song, look, own.as_ref(), fps as usize)?;
-        if let Some(why) = &act.unfilmed {
-            return Err(why.clone());
-        }
         let opening = act.opening();
         let curtain = Curtain::new(cfg, act.show.at(0).duration, stage.draw.sung(), act.signs());
         curtain.hang(&mut stage, cfg, &song.title)?;
@@ -305,6 +308,9 @@ impl Film<'_> {
     fn encode(&self, gpu: Option<&'static GpuEncoder>, progress: &mut dyn FnMut(usize, usize)) -> Result<Made, Trouble> {
         let started = Instant::now();
         let (mut reel, coder) = (self.reel()?, self.coder(gpu));
+        if let Some(why) = &reel.act.unfilmed {
+            return Err(why.clone().into());
+        }
         let mut work = Unfinished::open(self.out, &self.made_of(&reel, &coder), reel.fps)?;
         let (video, light) = match self.draw(&mut reel, &coder, &mut work, progress) {
             Ok(made) => made,
@@ -387,6 +393,13 @@ impl Film<'_> {
         if span[0] >= span[1] || at.is_empty() {
             return Err("The part to make again ends before it begins, or the song is over by then.".into());
         }
+        // Footage has to be there for the frames that are drawn. The others are the video's own, whatever became of their files.
+        let drawn = reel.drawn_for(&at);
+        let first = reel.stage.runs_up_from(&reel.act, drawn.start.saturating_sub(opening));
+        let films = reel.act.films_in(first..drawn.end.saturating_sub(opening).max(first + 1));
+        if let Some(why) = reel.stage.draw.unfilmed(&films) {
+            return Err(why);
+        }
 
         let work = Unfinished::open(self.out, &json!({ "title": self.song.title }), fps)?;
         let replaced = self.replace(&mut reel, &coder, &work, (old, &blocks, at.clone()), progress);
@@ -399,9 +412,9 @@ impl Film<'_> {
         };
         // Each frame's flashes are those of the second after it, so a second before the new frames changed as well.
         let second = fps as usize;
-        let (drawn, first) = (at.start.saturating_sub(RUN_UP * second), at.start.saturating_sub(second));
+        let first = at.start.saturating_sub(second);
         let new = flash::rate(&light, second, flash::CEILING);
-        let new = &new[first - drawn..at.end - drawn];
+        let new = &new[first - drawn.start..at.end - drawn.start];
         let flashes = match note.get("flashes").and_then(|runs| unrolled(runs, frames)) {
             Some(mut all) => {
                 all[first..at.end].copy_from_slice(new);
@@ -457,8 +470,7 @@ impl Film<'_> {
             return Err(Trouble::Other(why.into()));
         }
 
-        let second = reel.fps as usize;
-        let drawn = at.start.saturating_sub(RUN_UP * second)..(at.end + second).min(reel.frames);
+        let drawn = reel.drawn_for(&at);
         reel.run_up(drawn.start)?;
         let (mut light, mut ffmpeg) = (Vec::with_capacity(drawn.len()), Some(coder.open(&work.next(), reel)?));
         for i in drawn.clone() {
@@ -808,7 +820,7 @@ mod tests {
         let made = |cfg: &Value, out: &Path| {
             Film { root, cfg, quality: "test", song: &song, look: &look, out, asked: &Value::Null }.make(&mut |_, _| {}).map(|_| ()).map_err(|e| e.to_string())
         };
-        assert!(made(&cfg, &out).unwrap_err().contains("has none yet"));
+        assert!(made(&cfg, &out).unwrap_err().contains("has none yet") && !out.exists());
         cfg["footage"]["Tone"] = json!(short);
         assert!(made(&cfg, &out).unwrap_err().contains("no video from 0:05.0 to 0:09.0 (\"short.mkv\" ends at 0:05.0)"));
         cfg["footage"]["Tone"] = json!(clip);
@@ -877,7 +889,7 @@ mod tests {
             Film { root: Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(), cfg, quality: "test", song, look, out, asked: &Value::Null }
         }
         let of = (&song, &look);
-        let refused = |cfg: &Value| story(cfg, of, &out).reel().err().unwrap();
+        let refused = |cfg: &Value| story(cfg, of, &out).reel().unwrap().act.unfilmed.unwrap();
         // The share of a frame's points that are those of frame `n` of a film.
         let like = |drawn: &[u8], film: usize, n: usize| {
             drawn.iter().zip(&films[film][n * 320 * 180 * 3..]).filter(|(a, b)| a.abs_diff(**b) <= 8).count() as f64 / drawn.len() as f64
@@ -994,9 +1006,127 @@ mod tests {
         assert_eq!((&last["footage"], redone.len(), &redone[0]), (&first["footage"], 2, part));
         assert_eq!(footage::pieces(&redone[1]["footage"]), footage::pieces(&cfg["footage"]["Tone"]));
         assert_ne!(redone[1]["footage"][0]["written"], first["footage"][0]["written"]);
+        // Parts that lie over one another, the last without any footage: each has its own list, and the one that comes last goes for its
+        // frames. A note from before there were pieces names one file.
+        let mut older = beside(&out);
+        older["footage"] = json!(clips[3]);
+        fs::write(out.with_extension("look.json"), older.to_string()).unwrap();
+        let [first_part, over, none] = ["Part.mp4", "Over.mp4", "None.mp4"].map(|name| dir.join(name));
+        let mut bare = cfg.clone();
+        bare["footage"].as_object_mut().unwrap().remove("Tone");
+        story(&other, of, &first_part).mend(&out, [5.5, 6.4], &mut |_, _| {}).unwrap();
+        story(&cfg, of, &over).mend(&first_part, [6., 7.], &mut |_, _| {}).unwrap();
+        story(&bare, of, &none).mend(&over, [1., 1.4], &mut |_, _| {}).unwrap();
+        let note = beside(&none);
+        let redone = note["footage_redone"].as_array().unwrap();
+        assert_eq!((footage::pieces(&note["footage"]), redone.len()), (footage::pieces(&json!(clips[3])), 3));
+        assert_eq!((&redone[2]["footage"], footage::pieces(&redone[2]["footage"])), (&json!([]), vec![]));
+        assert!(redone[1]["from"].as_f64() < redone[0]["to"].as_f64() && redone[1]["to"].as_f64() > redone[0]["to"].as_f64(), "{redone:?}");
+        let at = |t: f64| redone.iter().rfind(|part| part["from"].as_f64().unwrap() <= t && t < part["to"].as_f64().unwrap());
+        assert_eq!(footage::pieces(&at(6.3).unwrap()["footage"]), footage::pieces(&cfg["footage"]["Tone"]));
+
+        // A part needs the footage that it is drawn with, and none of the rest: the last film is gone, and has another start.
+        let away = dir.join("away.mkv");
+        fs::rename(&clips[2], &away).unwrap();
+        cfg["footage"]["Tone"][2]["at"] = json!(15.004);
+        let nearby = dir.join("Nearby.mp4");
+        assert!(refused(&cfg).contains("\"three.mkv\" is not there any more"));
+        let mend = |out: &Path, span: [f64; 2]| story(&cfg, of, out).mend(&over, span, &mut |_, _| {}).map(|_| ()).map_err(|e| e.to_string());
+        mend(&nearby, [5.5, 6.4]).unwrap();
+        let no = dir.join("No.mp4");
+        // Two seconds are drawn before it, and one after it.
+        for span in [[15.5, 16.], [13.8, 14.6], [21.9, 22.4]] {
+            let why = mend(&no, span).unwrap_err();
+            assert!(why.contains("\"three.mkv\" is not there any more") && !no.exists() && !dir.join("No.part").exists(), "{span:?}: {why}");
+        }
+        assert!(story(&cfg, of, &no).make(&mut |_, _| panic!("drawn")).err().unwrap().to_string().contains("not there any more"));
+        fs::rename(&away, &clips[2]).unwrap();
+
         // Made as a whole it is one film again.
         story(&other, of, &twice).make(&mut |_, _| {}).unwrap();
         assert!(beside(&twice).get("footage_redone").is_none() && beside(&twice).get("redone").is_none());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A clip whose frames are not evenly apart, each with its number on it: every frame of the video shows the one that its moment has,
+    /// in a video made in one go, in one that went on after a stop, and in one where the join of two clips was made again.
+    #[test]
+    #[ignore = "needs ffmpeg and OpenGL 3.3"]
+    fn an_uneven_clip_keeps_its_frames_however_the_video_is_made() {
+        let dir = std::env::temp_dir().join(format!("waveform-numbers-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let sound = dir.join("Tone.wav");
+        ffmpeg(&["-f", "lavfi", "-i", "aevalsrc=0.5*sin(400*t)*exp(-12*mod(t\\,0.5)):s=48000:d=9"], &sound);
+        // Every third frame is late, and one stands for half a second. The number is written in eight bars, black for 0 and white for 1,
+        // with grain over it: so little of a plain picture is written that a stopped video would begin again.
+        let comes = |n: usize| n as f64 / 30. + if n % 3 == 1 { 0.012 } else { 0. } + if n >= 50 { 0.5 } else { 0. };
+        let clip = |name: &str, first: usize| {
+            let bars = format!("geq=lum='16+219*mod(floor((N+{first})/pow(2,floor(X/40))),2)':cb=128:cr=128");
+            let when = "settb=1/90000,setpts='(N/30+if(eq(mod(N,3),1),0.012)+if(gte(N,50),0.5))/TB'";
+            let source = format!("color=black:s=320x180:r=30:d=4,{bars},noise=alls=30:allf=t,{when}");
+            let as_it_is = ["-fps_mode", "passthrough", "-enc_time_base", "1/90000", "-pix_fmt", "yuv420p", "-crf", "8"];
+            ffmpeg(&[&["-f", "lavfi", "-i", &source][..], &as_it_is].concat(), &dir.join(name));
+            dir.join(name)
+        };
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut cfg = config::load(None, root, false).unwrap();
+        cfg["quality"]["test"] = json!({ "width": 320, "height": 180, "fps": 60, "samples": 1 });
+        cfg["title"]["show"] = json!("off");
+        cfg["video"]["crf"] = json!(10);
+        (cfg["timing"]["fade_in"], cfg["timing"]["fade_out"]) = (json!(0.), json!(0.));
+        cfg["footage"]["Tone"] = json!([{ "file": clip("one.mp4", 0), "at": 0. }, { "file": clip("two.mp4", 128), "at": 4.5 }]);
+        let song = Song::new(&sound, Track::decode(&sound, false).unwrap(), vec![], RgbImage::from_pixel(64, 64, Rgb([90, 40, 160])));
+        let look = Look { main: "footage".into(), palette: "cover".into(), seed: 0.5, ..Look::default() };
+        let [out, stopped, mended] = ["Tone.mp4", "Stopped.mp4", "Mended.mp4"].map(|name| dir.join(name));
+        let film = |out| Film { root, cfg: &cfg, quality: "test", song: &song, look: &look, out, asked: &Value::Null };
+        film(&out).make(&mut |_, _| {}).unwrap();
+        // Stopped in the second clip, a second and a half after the join.
+        let stop = std::panic::AssertUnwindSafe(|| film(&stopped).make(&mut |i, _| assert!(i < 360, "stopped here")));
+        assert!(std::panic::catch_unwind(stop).is_err() && !stopped.exists());
+        let mut first = 0;
+        film(&stopped).make(&mut |i, _| first = if first == 0 { i } else { first }).unwrap();
+        assert!((61..=360).contains(&first), "it went on from {first}");
+        film(&mended).mend(&out, [4.2, 4.9], &mut |_, _| {}).unwrap();
+        let wanted: Vec<usize> = (0..540)
+            .map(|i| {
+                let (from, t) = if i < 270 { (0, i as f64 / 60.) } else { (128, i as f64 / 60. - 4.5) };
+                from + (0..120).rposition(|n| comes(n) <= t + 0.0005).unwrap()
+            })
+            .collect();
+        for video in [&out, &stopped, &mended] {
+            let raw = ffmpeg(&["-i", video.to_str().unwrap(), "-f", "rawvideo", "-pix_fmt", "gray"], Path::new("-"));
+            let number = |frame: &[u8]| (0..8).map(|bar| usize::from(frame[90 * 320 + 40 * bar + 20] > 128) << bar).sum::<usize>();
+            let shown: Vec<usize> = raw.chunks_exact(320 * 180).map(number).collect();
+            let wrong: Vec<_> = (0..540).filter(|&i| shown.get(i) != Some(&wanted[i])).map(|i| (i, shown.get(i), wanted[i])).collect();
+            assert!(shown.len() == 540 && wrong.is_empty(), "{}, made on from {first}: {wrong:?}", video.display());
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The song's first frame has no past, also when a later one was drawn just before on the same stage.
+    #[test]
+    #[ignore = "needs OpenGL 3.3"]
+    fn the_first_frame_of_a_look_that_reads_its_past_has_none() {
+        let dir = std::env::temp_dir().join(format!("waveform-past-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let sound = dir.join("Tone.wav");
+        ffmpeg(&["-f", "lavfi", "-i", "aevalsrc=0.5*sin(400*t)*exp(-12*mod(t\\,0.5)):s=48000:d=9"], &sound);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut cfg = config::load(None, root, false).unwrap();
+        cfg["quality"]["test"] = json!({ "width": 160, "height": 90, "fps": 30, "samples": 1 });
+        cfg["title"]["show"] = json!("off");
+        let song = Song::new(&sound, Track::decode(&sound, false).unwrap(), vec![], RgbImage::from_pixel(64, 64, Rgb([90, 40, 160])));
+        let look = Look { main: "_smoke".into(), palette: "cover".into(), seed: 0.5, ..Look::default() };
+        let out = dir.join("Tone.mp4");
+        let film = Film { root, cfg: &cfg, quality: "test", song: &song, look: &look, out: &out, asked: &Value::Null };
+        let still = |reel: &mut Reel, i: usize| reel.stage.still(&reel.act, i).unwrap();
+        let mut reel = film.reel().unwrap();
+        let first = still(&mut reel, 0);
+        let later = still(&mut reel, 200);
+        assert_ne!(first, later);
+        assert!(still(&mut reel, 0) == first, "what was drawn before shows in the first frame");
+        assert!(still(&mut reel, 200) == later);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1033,7 +1163,7 @@ mod tests {
             json!([{ "file": short, "at": 3.017 }, { "file": long, "at": 4.517 }]),
             json!([{ "file": long, "at": 3. }, { "file": short, "at": 3.012 }, { "file": long, "at": 4.4 }]),
         ];
-        // What it says is why no video is made (`Film::reel`).
+        // What it says is why no video is made (`Film::encode`).
         let mut stage = Stage::new(root, 64, 36, 1).unwrap();
         let mut said = vec![];
         for fps in [24, 25, 30, 50, 60] {

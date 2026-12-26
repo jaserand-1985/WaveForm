@@ -17,6 +17,7 @@ use sha1::{Digest, Sha1};
 use crate::config;
 use crate::encode;
 use crate::hits::ease;
+use crate::projection;
 use crate::video::clock;
 
 /// Frames read ahead while the last one is drawn.
@@ -41,6 +42,19 @@ pub struct Piece {
     pub file: PathBuf,
     /// The second of the song where it begins.
     pub at: f64,
+}
+
+impl Piece {
+    /// The frame of a video of `fps` that it begins on: counted in whole thousandths of a second, as a drop set by ear is, so that
+    /// the two meet where they are set to the same time.
+    pub fn frame(&self, fps: usize) -> usize {
+        projection::frame_at((self.at * 1000.).round() as usize, 1000, fps)
+    }
+
+    /// Whether it is this file from this moment on, however its path is written.
+    pub fn is(&self, other: &Piece) -> bool {
+        self.frame(1000) == other.frame(1000) && config::norm_case(&self.file) == config::norm_case(&other.file)
+    }
 }
 
 /// The pieces that the settings keep for a song, in the order in which they begin.
@@ -81,6 +95,9 @@ pub struct About {
     times: Vec<f64>,
     /// How long after the file's own beginning the first one comes: its sound may begin before it.
     late: f64,
+    /// Whether ffmpeg finds a moment in it. In a file without a list of its frames (.ts, .avi) it lands on another one, so those are
+    /// read from their first frame on, whichever is wanted.
+    exact: bool,
 }
 
 impl About {
@@ -88,7 +105,7 @@ impl About {
     pub fn of(root: &Path, file: &Path) -> Result<Self, String> {
         let place = || {
             let (bytes, _, stamp) = config::stat_key(file).ok()?;
-            let key = Sha1::digest(format!("v1|{}|{bytes}|{stamp}", config::real_path(file).display()).as_bytes());
+            let key = Sha1::digest(format!("v4|{}|{bytes}|{stamp}", config::real_path(file).display()).as_bytes());
             Some(root.join(".cache").join("footage").join(format!("{key:x}.json")))
         };
         let kept = place();
@@ -108,50 +125,136 @@ impl About {
         if !path.is_file() {
             return Err(format!("The footage \"{name}\" is not there any more. Choose it again."));
         }
-        let mut cmd = encode::quiet_command("ffprobe");
-        let wanted = "stream=width,height,avg_frame_rate,time_base,color_space,pix_fmt:format=start_time:packet=pts,duration,flags";
-        cmd.args(["-v", "error", "-select_streams", "v:0", "-show_entries", wanted, "-of", "json"]).arg(path);
-        let out = encode::run_with_timeout(cmd, Duration::from_secs(600)).map_err(|e| format!("The footage \"{name}\" could not be read ({e})."))?;
-        let told: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
-        Self::parse(&told).ok_or_else(|| format!("\"{name}\" is no video that ffmpeg can read."))
+        let ask = |wanted: &str, span: &[&str]| {
+            let mut cmd = encode::quiet_command("ffprobe");
+            // V: the cover that some files carry is a video of one frame, and not meant.
+            cmd.args(["-v", "error", "-select_streams", "V:0"]).args(span).args(["-show_entries", wanted, "-of", "json"]).arg(path);
+            let failed = |why: String| Unread::Other(format!("The footage \"{name}\" could not be read ({why})."));
+            let out = encode::run_with_timeout(cmd, Duration::from_secs(600)).map_err(failed)?;
+            Self::heard(out.status.success(), serde_json::from_slice(&out.stdout).unwrap_or_default())
+        };
+        let told = ask("stream=width,height,avg_frame_rate,time_base,color_space,pix_fmt:format=start_time,format_name:packet=pts,dts,duration,flags", &[]);
+        // The frames as they come out of it, those of its beginning or all, for a file whose own account of them does not do.
+        let decoded = |all: bool| ask("stream=width:frame=best_effort_timestamp,duration", if all { &[] } else { &["-read_intervals", "%+#90"] });
+        told.and_then(|told| Self::parse(&told, decoded)).map_err(|why| match why {
+            Unread::Video => format!("\"{name}\" is no video that ffmpeg can read."),
+            Unread::Times => {
+                format!("The footage \"{name}\" does not say when each of its pictures comes, so it cannot go with the song. Save it as an .mp4 again.")
+            }
+            Unread::Broken => format!("The footage \"{name}\" could not be read to its end. Is the file whole?"),
+            Unread::Other(why) => why,
+        })
     }
 
-    fn parse(told: &Value) -> Option<Self> {
+    /// What ffprobe told, if it got to the end. What it said before it failed is a part of the file, and not taken for all of it.
+    fn heard(well: bool, told: Value) -> Result<Value, Unread> {
+        match well {
+            true => Ok(told),
+            false if ["streams", "packets", "frames"].iter().all(|what| told[what][0].is_null()) => Err(Unread::Video),
+            false => Err(Unread::Broken),
+        }
+    }
+
+    fn parse(told: &Value, decoded: impl Fn(bool) -> Result<Value, Unread>) -> Result<Self, Unread> {
         let stream = &told["streams"][0];
-        let side = |key: &str| stream[key].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0);
+        let side = |key: &str| stream[key].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0).ok_or(Unread::Video);
         let ratio = |key: &str| {
             let (over, under) = stream[key].as_str()?.split_once('/')?;
             let (over, under) = (over.parse::<f64>().ok()?, under.parse::<f64>().ok()?);
             (over > 0. && under > 0.).then_some((over, under))
         };
-        let (fps, base) = (ratio("avg_frame_rate")?, ratio("time_base")?);
+        let (fps, base) = (ratio("avg_frame_rate").ok_or(Unread::Video)?, ratio("time_base").ok_or(Unread::Video)?);
         let (fps, time) = (fps.0 / fps.1, |ticks: i64| ticks as f64 * base.0 / base.1);
         let size = (side("width")?, side("height")?);
         let written = |key: &str| stream[key].as_str().unwrap_or("");
         let rgb = ["rgb", "bgr", "gbr", "pal8", "gray"].iter().any(|kind| written("pix_fmt").contains(kind));
         // As players do: a file that does not say is taken for what files of its size are.
         let matrix = (!rgb && matches!(written("color_space"), "" | "unknown")).then(|| if size.1 >= 720 { "bt709" } else { "bt601" }.to_string());
+        let format = told["format"]["format_name"].as_str().unwrap_or("");
+        let exact = format.contains("mp4") || format.contains("matroska");
 
         // One packet is one frame. Those marked D are only there for others to be made from.
-        let shown: Vec<&Value> = told["packets"].as_array()?.iter().filter(|p| !p["flags"].as_str().unwrap_or("").contains('D')).collect();
-        // When each comes and how long it stays. They are stored in the order in which they are read, which is another one.
-        let mut come: Vec<(i64, i64)> = shown.iter().filter_map(|p| Some((p["pts"].as_i64()?, p["duration"].as_i64().unwrap_or(0)))).collect();
-        come.sort_unstable();
-        let (first, last) = (*come.first().unwrap_or(&(0, 0)), *come.last().unwrap_or(&(0, 0)));
-        let (times, seconds, late): (Vec<f64>, f64, f64) = if come.len() == shown.len() {
-            let stays = if last.1 > 0 { time(last.0 - first.0 + last.1) } else { time(last.0 - first.0) + 1. / fps };
-            let begins = told["format"]["start_time"].as_str().and_then(|s| s.parse::<f64>().ok());
-            (come.iter().map(|c| time(c.0 - first.0)).collect(), stays, begins.map_or(0., |begins| (time(first.0) - begins).max(0.)))
-        } else {
-            // Some files (.avi) do not say when: theirs are evenly apart.
-            ((0..shown.len()).map(|n| n as f64 / fps).collect(), shown.len() as f64 / fps, 0.)
+        let packets: Vec<&Value> = told["packets"].as_array().into_iter().flatten().filter(|p| !p["flags"].as_str().unwrap_or("").contains('D')).collect();
+        // How many a second there are is no help where a file only has places for frames: of an .avi that was made by copying ffmpeg
+        // says 600, and of a bare stream 25.
+        let step = if exact { None } else { Self::steps(&packets) };
+        // An .avi has places for its frames, one after another, and some of them may be empty.
+        let place = step.or_else(|| {
+            let steps = packets.windows(2).filter_map(|two| two[1]["dts"].as_i64()?.checked_sub(two[0]["dts"].as_i64()?));
+            steps.filter(|step| *step > 0 && format == "avi").min()
+        });
+        let fps = place.map_or(fps, |place| 1. / time(place));
+        // When each comes and how long it stays, if all of them say so.
+        let when = |one: &Value, key: &str| Some((one[key].as_i64()?, one["duration"].as_i64().unwrap_or(0)));
+        let list = |told: &Value| told["frames"].as_array().map(|list| list.iter().map(|one| when(one, "best_effort_timestamp")).collect::<Vec<_>>());
+        let all = |told: &Value| list(told)?.into_iter().collect::<Option<Vec<_>>>();
+        let mut come: Vec<(i64, i64)> = match packets.iter().map(|p| when(p, "pts")).collect() {
+            Some(come) => come,
+            // Some say when and some do not, or none does. They are in even steps if they are read in even steps, as in most .avi files.
+            None if let Some(step) = step => (0..packets.len() as i64).map(|n| (n * step, step)).collect(),
+            // What comes out of the decoder may still know, and nothing is made up here. In an .avi with frames left out it does but for
+            // the last ones: it takes the time from a frame that is read later. They follow one place after another.
+            None => {
+                let told = decoded(true)?;
+                match (list(&told), place) {
+                    (Some(mut frames), Some(place)) => {
+                        let known = frames.iter().rposition(Option::is_some).ok_or(Unread::Times)?;
+                        for k in known..frames.len() {
+                            frames[k] = Some((frames[k].map_or_else(|| frames[k - 1].map_or(0, |before| before.0 + place), |own| own.0), place));
+                        }
+                        // Not if the file says of one that it comes later than that.
+                        let said = packets.iter().filter_map(|p| p["pts"].as_i64()).max();
+                        frames.into_iter().collect::<Option<Vec<_>>>().filter(|come| said <= come.iter().map(|c| c.0).max())
+                    }
+                    _ => all(&told),
+                }
+                .ok_or(Unread::Times)?
+            }
         };
-        (!times.is_empty()).then_some(Self { size, fps, seconds, matrix, times, late })
+        // Frames that come before the one that is stored first are those that a cut left without the ones they are made from. So are
+        // the first ones of all where none of them is a whole picture.
+        let stored_first = come.first().ok_or(Unread::Video)?.0;
+        if come.iter().any(|c| c.0 < stored_first) || !packets[0]["flags"].as_str().unwrap_or("").contains('K') {
+            let begins = all(&decoded(false)?).ok_or(Unread::Times)?.iter().map(|c| c.0).min().ok_or(Unread::Times)?;
+            come.retain(|c| c.0 >= begins);
+        }
+        // They are stored in the order in which they are read, which is another one.
+        come.sort_by_key(|c| c.0);
+        let (first, last) = (*come.first().ok_or(Unread::Times)?, *come.last().ok_or(Unread::Times)?);
+        let stays = place.unwrap_or(last.1);
+        let seconds = if stays > 0 { time(last.0 - first.0 + stays) } else { time(last.0 - first.0) + 1. / fps };
+        // ffmpeg counts from there when it is told where to begin, and from nought where the file does not say.
+        let begins = told["format"]["start_time"].as_str().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.);
+        Ok(Self { size, fps, seconds, matrix, times: come.iter().map(|c| time(c.0 - first.0)).collect(), late: time(first.0) - begins, exact })
+    }
+
+    /// How far apart the frames are read, if that is the same all through and what is said of when some of them come agrees: each of these
+    /// has a place of its own, and they lie no further apart than there are frames. (They come in another order than they are read.)
+    fn steps(packets: &[&Value]) -> Option<i64> {
+        let read = packets.iter().map(|p| p["dts"].as_i64()).collect::<Option<Vec<_>>>()?;
+        let step = read.get(1)?.checked_sub(read[0]).filter(|step| *step > 0)?;
+        let mut come: Vec<_> = packets.iter().filter_map(|p| p["pts"].as_i64()).collect();
+        come.sort_unstable();
+        let far = come.last().zip(come.first()).map_or(0, |(last, first)| (last - first) / step);
+        let placed = come.iter().all(|at| (at - read[0]) % step == 0) && come.windows(2).all(|two| two[0] < two[1]) && far < read.len() as i64;
+        (placed && read.windows(2).all(|two| two[1] - two[0] == step)).then_some(step)
     }
 
     pub fn told(&self) -> Value {
         json!({ "width": self.size.0, "height": self.size.1, "fps": (self.fps * 1000.).round() / 1000., "seconds": (self.seconds * 1000.).round() / 1000. })
     }
+}
+
+/// Why a file cannot be footage.
+#[derive(Debug, PartialEq)]
+enum Unread {
+    /// There is no video in it.
+    Video,
+    /// It does not say when its frames come.
+    Times,
+    /// It ends before it should, or is broken.
+    Broken,
+    Other(String),
 }
 
 /// ffmpeg at work, and the frames that come from it. Dropping it stops it.
@@ -174,7 +277,8 @@ struct Roll {
     path: PathBuf,
     /// What it is, or why it cannot be read.
     about: Result<About, String>,
-    /// The second of the song where it begins, on a frame of the video.
+    /// The frame of the video that it begins on, and the second of the song that this is.
+    start: usize,
     begins: f64,
     size: (u32, u32),
     reading: Option<Reading>,
@@ -222,10 +326,14 @@ impl Roll {
             frame = Some(next);
             reading.next += 1;
         }
-        if reading.next <= wanted && wanted + FEWER > last {
-            // The file says it is a frame or two longer than it is. The last one that it has is the same whoever asks for it.
-            let from = wanted.saturating_sub(FEWER);
-            frame = self.read(from)?.frames.iter().take(wanted - from).last();
+        if reading.next <= wanted {
+            // It ended before that one. What it gave last is another one, and nothing more comes.
+            (self.reading, frame) = (None, None);
+            if wanted + FEWER > last {
+                // The file says it is a frame or two longer than it is. The last one that it has is the same whoever asks for it.
+                let from = wanted.saturating_sub(FEWER);
+                frame = self.read(from)?.frames.iter().take(wanted - from).last();
+            }
         }
         self.frame = frame.ok_or_else(|| format!("The footage \"{}\" could not be read at {} of the song. Is the file whole?", self.name(), clock(t)))?;
         self.shown = Some(wanted);
@@ -243,16 +351,25 @@ impl Roll {
         let (w, h) = self.size;
         let mut cmd = encode::quiet_command("ffmpeg");
         cmd.args(["-v", "error", "-nostdin"]);
-        if first > 0 {
-            // Halfway from the frame before it, so that rounding never lands on the wrong side.
-            cmd.args(["-ss", &format!("{:.6}", about.late + (about.times[first - 1] + about.times[first]) / 2.)]);
-        }
+        // Halfway from the frame before it, so that rounding never lands on the wrong side. Of several that come at one moment that is
+        // the first: ffmpeg only knows moments.
+        let from = about.times.partition_point(|comes| *comes < about.times[first]);
+        let moment = from.checked_sub(1).map(|before| about.late + (about.times[before] + about.times[from]) / 2.);
+        let skip = match moment.filter(|at| about.exact && *at > 0.) {
+            Some(at) => {
+                cmd.args(["-ss", &format!("{at:.6}")]);
+                first - from
+            }
+            None => first,
+        };
+        let skip = if skip > 0 { format!("trim=start_frame={skip},") } else { String::new() };
         let matrix = about.matrix.as_ref().map(|m| format!(":in_color_matrix={m}")).unwrap_or_default();
-        // It fills the frame. What is too much on one side is cut off.
+        // It fills the frame. What is too much on one side is cut off. The frames go out numbered: ffmpeg complains of two that come
+        // closer to each other than the average.
         let fill = format!(
-            "scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos+accurate_rnd+full_chroma_int+full_chroma_inp{matrix}:out_range=pc,crop={w}:{h},format=rgba"
+            "{skip}scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos+accurate_rnd+full_chroma_int+full_chroma_inp{matrix}:out_range=pc,crop={w}:{h},format=rgba,setpts=N/TB"
         );
-        cmd.arg("-i").arg(&self.path).args(["-map", "0:v:0", "-fps_mode", "passthrough", "-vf", &fill, "-f", "rawvideo", "-"]);
+        cmd.arg("-i").arg(&self.path).args(["-map", "0:V:0", "-fps_mode", "passthrough", "-vf", &fill, "-f", "rawvideo", "-"]);
         let mut ffmpeg = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).spawn().map_err(|e| format!("ffmpeg: {e}"))?;
         let mut pipe = ffmpeg.stdout.take().expect("piped");
         let (send, frames) = sync_channel(AHEAD);
@@ -332,7 +449,8 @@ impl Footage {
         let roll = |piece: &Piece| Roll {
             path: piece.file.clone(),
             about: About::of(root, &piece.file),
-            begins: (piece.at * fps as f64).round() / fps as f64,
+            start: piece.frame(fps),
+            begins: piece.frame(fps) as f64 / fps as f64,
             size,
             reading: None,
             shown: None,
@@ -452,10 +570,15 @@ impl Footage {
         gaps.into_iter().filter(|(_, all_held)| !all_held).map(|(gap, _)| gap).collect()
     }
 
-    /// Two pieces that begin on the same frame of a video at this rate: the first of them would never show.
-    fn crowded(&self) -> Option<String> {
-        let two = self.rolls.windows(2).find(|two| two[0].begins == two[1].begins)?;
-        let (frame, fps) = ((two[0].begins * self.fps as f64).round(), self.fps);
+    /// Two pieces that begin on the same frame of a video at this rate, and the look is on screen before the next one begins: the
+    /// first of the two would never show.
+    fn crowded(&self, on_screen: &[bool]) -> Option<String> {
+        let start = |k: usize| self.rolls.get(k).map_or(on_screen.len(), |roll| roll.start.min(on_screen.len()));
+        let meet = |k: &usize| self.rolls[k - 1].start == self.rolls[*k].start;
+        // Of three on one frame the last one has the frames that follow.
+        let seen = |k: &usize| (k + 1..=self.rolls.len()).find(|j| start(*j) > start(*k)).is_some_and(|j| on_screen[start(*k)..start(j)].contains(&true));
+        let k = (1..self.rolls.len()).filter(meet).find(seen)?;
+        let (two, frame, fps) = (&self.rolls[k - 1..=k], self.rolls[k].start, self.fps);
         Some(format!(
             "\"{}\" and \"{}\" begin on the same frame of the video ({frame} at {fps} a second, {}), so the first would never show. Remove one, or let it begin elsewhere.",
             two[0].name(),
@@ -466,7 +589,7 @@ impl Footage {
 
     /// Why no video can be made with it, in words for the owner: they name the seconds of the song that have no footage.
     pub fn problem(&self, on_screen: &[bool]) -> Option<String> {
-        if let Some(why) = self.crowded().filter(|_| on_screen.contains(&true)) {
+        if let Some(why) = self.crowded(on_screen) {
             return Some(why);
         }
         let gaps = self.gaps(on_screen);
@@ -526,15 +649,23 @@ mod tests {
     fn a_file_says_what_it_is() {
         let told = |space: &str, pixels: &str, height: u32| {
             json!({ "streams": [{ "width": 2560, "height": height, "avg_frame_rate": "60000/1001", "time_base": "1/60000", "color_space": space, "pix_fmt": pixels }],
-                    "packets": (0..600).map(|n| json!({ "pts": n * 1001, "duration": 1001, "flags": "___" })).collect::<Vec<_>>() })
+                    "format": { "format_name": "mov,mp4,m4a,3gp,3g2,mj2" },
+                    "packets": (0..600).map(|n| json!({ "pts": n * 1001, "duration": 1001, "flags": if n == 0 { "K__" } else { "___" } })).collect::<Vec<_>>() })
         };
-        let about = About::parse(&told("bt709", "yuv420p", 1440)).unwrap();
-        assert_eq!((about.size, about.seconds, about.matrix, about.times.len()), ((2560, 1440), 10.01, None, 600));
+        // The decoder is not asked where the file itself says all.
+        let parse = |told: &Value| About::parse(told, |_| panic!("nothing to ask"));
+        let about = parse(&told("bt709", "yuv420p", 1440)).unwrap();
+        assert_eq!((about.size, about.seconds, about.matrix, about.times.len(), about.exact), ((2560, 1440), 10.01, None, 600, true));
         assert!((about.fps - 59.94).abs() < 0.001);
-        assert_eq!(About::parse(&told("unknown", "yuv420p", 1440)).unwrap().matrix.as_deref(), Some("bt709"));
-        assert_eq!(About::parse(&told("", "yuv420p", 480)).unwrap().matrix.as_deref(), Some("bt601"));
-        assert_eq!(About::parse(&told("unknown", "gbrp", 1440)).unwrap().matrix, None);
-        assert_eq!(About::parse(&json!({ "streams": [] })), None);
+        assert_eq!(parse(&told("unknown", "yuv420p", 1440)).unwrap().matrix.as_deref(), Some("bt709"));
+        assert_eq!(parse(&told("", "yuv420p", 480)).unwrap().matrix.as_deref(), Some("bt601"));
+        assert_eq!(parse(&told("unknown", "gbrp", 1440)).unwrap().matrix, None);
+        assert_eq!(parse(&json!({ "streams": [] })), Err(Unread::Video));
+        // What was told before it failed is not taken for all of it, whatever is missing in it.
+        let part = |what: &str| json!({ what: [{ "best_effort_timestamp": 0 }] });
+        assert_eq!(About::heard(true, part("frames")), Ok(part("frames")));
+        assert_eq!(["frames", "packets", "streams"].map(|what| About::heard(false, part(what)).unwrap_err()), [Unread::Broken, Unread::Broken, Unread::Broken]);
+        assert_eq!(About::heard(false, json!({ "streams": [], "packets": [] })), Err(Unread::Video));
 
         // Frames that are not evenly apart, in the order in which they are read, after two that are not shown and a sound that begins
         // half a second earlier.
@@ -542,15 +673,87 @@ mod tests {
         (uneven["streams"][0]["time_base"], uneven["format"]["start_time"]) = (json!("1/1000"), json!("1.000000"));
         let packet = |(pts, long, flags): (i64, i64, &str)| json!({ "pts": pts, "duration": long, "flags": flags });
         uneven["packets"] = [(1450, 25, "KD_"), (1475, 25, "_D_"), (1500, 40, "K__"), (1700, 300, "___"), (1540, 160, "___")].map(packet).into();
-        let about = About::parse(&uneven).unwrap();
+        let about = parse(&uneven).unwrap();
         assert_eq!((&about.times[..], about.seconds, about.late), (&[0., 0.04, 0.2][..], 0.5, 0.5));
-        // A file that does not say when its frames come has them evenly apart.
-        uneven["packets"][3]["pts"] = Value::Null;
-        let about = About::parse(&uneven).unwrap();
-        assert_eq!((about.times.len(), about.late), (3, 0.));
-        assert!((about.times[2] - 2. * 1001. / 60000.).abs() < 1e-9 && (about.seconds - 3. * 1001. / 60000.).abs() < 1e-9);
+        // ffmpeg counts from nought where a file does not say when it begins, and a picture may come before the sound.
+        uneven["format"]["start_time"] = Value::Null;
+        assert_eq!(parse(&uneven).unwrap().late, 1.5);
+        uneven["format"]["start_time"] = json!("1.7");
+        assert!((parse(&uneven).unwrap().late + 0.2).abs() < 1e-9);
         uneven["packets"] = json!([]);
-        assert_eq!(About::parse(&uneven), None);
+        assert_eq!(parse(&uneven), Err(Unread::Video));
+    }
+
+    /// Where a file leaves out when some of its frames come, the decoder is asked, and nothing is made up.
+    #[test]
+    fn a_file_that_does_not_say_when_its_frames_come() {
+        let told_read = |format: &str, packets: &[(Option<i64>, &str)], read: &dyn Fn(i64) -> Option<i64>| {
+            let one = |(n, (pts, flags)): (usize, &(Option<i64>, &str))| json!({ "pts": pts, "dts": read(n as i64), "duration": 40, "flags": flags });
+            let packets: Vec<Value> = packets.iter().enumerate().map(one).collect();
+            json!({ "streams": [{ "width": 64, "height": 36, "avg_frame_rate": "25/1", "time_base": "1/1000", "pix_fmt": "yuv420p" }],
+                    "format": { "format_name": format, "start_time": "0.000000" }, "packets": packets })
+        };
+        let told = |format: &str, packets: &[(Option<i64>, &str)]| told_read(format, packets, &|_| None);
+        let frames =
+            |times: &[Option<i64>]| json!({ "frames": times.iter().map(|t| json!({ "best_effort_timestamp": t, "duration": 40 })).collect::<Vec<_>>() });
+        let some = [(Some(0), "K__"), (Some(100), "___"), (None, "___"), (Some(140), "___")];
+        // One is late, so frames that are evenly apart would be other ones.
+        let about = About::parse(&told("matroska,webm", &some), |all| {
+            assert!(all);
+            Ok(frames(&[0, 40, 100, 140].map(Some)))
+        });
+        assert_eq!(about.unwrap().times, [0., 0.04, 0.1, 0.14]);
+        assert_eq!(About::parse(&told("matroska,webm", &some), |_| Ok(frames(&[Some(0), None, Some(100), Some(140)]))), Err(Unread::Times));
+        assert_eq!(About::parse(&told("matroska,webm", &some), |_| Err(Unread::Broken)), Err(Unread::Broken));
+        // The frames of an .avi are in the even steps in which they are read, whatever number a second it claims, and ffmpeg does not
+        // find a moment in it.
+        let ask = |_: bool| -> Result<Value, Unread> { panic!("nothing to ask") };
+        let none = some.map(|(_, flags)| (None, flags));
+        for packets in [none, [(Some(0), "K__"), (Some(120), "___"), (None, "___"), (None, "___")]] {
+            let about = About::parse(&told_read("avi", &packets, &|n| Some(n * 40 - 40)), ask).unwrap();
+            assert_eq!((&about.times[..], about.fps, about.seconds, about.late, about.exact), (&[0., 0.04, 0.08, 0.12][..], 25., 0.16, 0., false));
+        }
+        // Not where some were left out: two after the first. The decoder knows it, but for the time of the last one.
+        let left_out = told_read("avi", &none, &|n| Some(if n < 1 { 0 } else { n * 40 + 80 }));
+        let about = About::parse(&left_out, |_| Ok(frames(&[Some(40), Some(160), Some(200), None]))).unwrap();
+        assert_eq!((&about.times[..], about.seconds), (&[0., 0.12, 0.16, 0.2][..], 0.24));
+        assert_eq!(About::parse(&left_out, |_| Ok(frames(&[Some(40), None, Some(200), None]))), Err(Unread::Times));
+        // Nor where something else is said of when one comes, and nothing is known of a bare stream.
+        let other = [(Some(0), "K__"), (Some(50), "___"), (None, "___"), (None, "___")];
+        assert_eq!(About::parse(&told_read("mpeg", &other, &|n| Some(n * 40)), |_| Ok(frames(&[Some(0), None, None, None]))), Err(Unread::Times));
+        assert_eq!(About::parse(&told("h264", &none), |_| Ok(frames(&[None; 4]))), Err(Unread::Times));
+        // Even steps with a time that is further on than they go: one was left out, and what the file does say stays. The same with two at
+        // one time. Nothing is made up that would come before it.
+        let gap = [(Some(0), "K__"), (Some(40), "___"), (None, "___"), (Some(200), "___")];
+        let twice = [(Some(0), "K__"), (Some(40), "___"), (None, "___"), (Some(40), "___")];
+        for format in ["mpeg", "avi"] {
+            let read = |packets| told_read(format, packets, &|n| Some(n * 40));
+            let decoded = |times: [Option<i64>; 4]| move |all: bool| if all { Ok(frames(&times)) } else { Err(Unread::Broken) };
+            let about = About::parse(&read(&gap), decoded([0, 40, 80, 200].map(Some))).unwrap();
+            assert_eq!((&about.times[..], about.seconds, about.fps), (&[0., 0.04, 0.08, 0.2][..], 0.24, 25.), "{format}");
+            assert_eq!(About::parse(&read(&twice), decoded([0, 40, 40, 80].map(Some))).unwrap().times, [0., 0.04, 0.04, 0.08], "{format}");
+            assert_eq!(About::parse(&read(&gap), decoded([Some(0), Some(40), Some(80), None])), Err(Unread::Times), "{format}");
+            // As far on as they go is no further, whichever is read first.
+            let last = [(Some(120), "K__"), (Some(0), "___"), (None, "___"), (Some(80), "___")];
+            assert_eq!(About::steps(&read(&last)["packets"].as_array().unwrap().iter().collect::<Vec<_>>()), Some(40), "{format}");
+        }
+        // A cut that left the two frames before its first whole picture without those that they are made from: they never come.
+        let cut = [(Some(200), "K__"), (Some(120), "___"), (Some(160), "___"), (Some(280), "___"), (Some(240), "___")];
+        let decoded = |all: bool| {
+            assert!(!all, "its beginning will do");
+            Ok(frames(&[200, 240, 280].map(Some)))
+        };
+        let about = About::parse(&told("matroska,webm", &cut), decoded).unwrap();
+        assert_eq!((&about.times[..], about.late), (&[0., 0.04, 0.08][..], 0.2));
+        assert_eq!(
+            About::parse(&told("mpegts", &[(Some(120), "___"), (Some(160), "___"), (Some(200), "K__"), (Some(240), "___"), (Some(280), "___")]), decoded)
+                .unwrap()
+                .times
+                .len(),
+            3
+        );
+        // Two at one moment are two.
+        assert_eq!(About::parse(&told("matroska,webm", &[(Some(0), "K__"), (Some(0), "K__"), (Some(66), "K__")]), ask).unwrap().times, [0., 0., 0.066]);
     }
 
     fn piece(file: &str, at: f64) -> Piece {
@@ -576,11 +779,20 @@ mod tests {
         let mut film = Footage::open(Path::new("."), &[], (16, 16), fps, seconds);
         for &(name, at, long) in pieces {
             let times = |seconds: f64| (0..(seconds * 30.).round() as usize).map(|n| n as f64 / 30.).collect();
-            let about = long.map(|seconds| About { size: (16, 16), fps: 30., seconds, matrix: None, times: times(seconds), late: 0. });
+            let about = long.map(|seconds| About { size: (16, 16), fps: 30., seconds, matrix: None, times: times(seconds), late: 0., exact: true });
             let about = about.ok_or(format!("\"{name}\" is gone."));
-            let begins = (at * fps as f64).round() / fps as f64;
+            let start = piece(name, at).frame(fps);
             film.pieces.push(piece(name, at));
-            film.rolls.push(Roll { path: name.into(), about, begins, size: (16, 16), reading: None, shown: None, frame: vec![] });
+            film.rolls.push(Roll {
+                path: name.into(),
+                about,
+                start,
+                begins: start as f64 / fps as f64,
+                size: (16, 16),
+                reading: None,
+                shown: None,
+                frame: vec![],
+            });
         }
         film
     }
@@ -666,7 +878,51 @@ mod tests {
         assert!(same.contains("\"a.mp4\" and \"b.mp4\" begin on the same frame of the video (300 at 60 a second, 0:05.0)"), "{same}");
         assert!(says([5., 5.012], 30).unwrap().contains("(150 at 30 a second"));
         assert!(!says([5., 5.012], 60).unwrap().contains("same frame"));
-        assert_eq!(told(&[("a.mp4", 5., Some(9.)), ("b.mp4", 5.005, Some(9.))], 60, 14.).problem(&[false; 840]), None, "nobody sees it");
+        // Halfway between two frames is the later one: these are 8.075 s and frame 484.5, 8.45 s and frame 253.5, 0.58 s and 14.5.
+        for (two, fps, frame) in [([8.075, 8.08], 60, 485), ([8.45, 8.46], 30, 254), ([0.58, 0.6], 25, 15)] {
+            assert_eq!(two.map(|at| piece("a.mp4", at).frame(fps)), [frame; 2]);
+            assert!(says(two, fps).unwrap().contains(&format!("({frame} at {fps} a second")), "{two:?} at {fps}");
+        }
+    }
+
+    /// Only where the look is on screen between the two of them and the next one is a picture lost.
+    #[test]
+    fn pieces_that_nobody_sees_may_begin_on_one_frame() {
+        let film = told(&[("a.mp4", 5., Some(9.)), ("b.mp4", 5.005, Some(9.)), ("c.mp4", 10., Some(9.))], 60, 14.);
+        let on = |from: usize, to: usize| (0..840).map(|i| (from..to).contains(&i)).collect::<Vec<bool>>();
+        assert_eq!(film.problem(&on(0, 0)), None);
+        assert_eq!(film.problem(&on(600, 840)), None, "the third one has begun by then");
+        assert!(film.problem(&on(599, 840)).unwrap().contains("\"a.mp4\" and \"b.mp4\" begin on the same frame"));
+        assert!(film.problem(&on(300, 301)).unwrap().contains("same frame"));
+        // Three on one frame are two that never show.
+        let three = told(&[("a.mp4", 5., Some(9.)), ("b.mp4", 5.004, Some(9.)), ("c.mp4", 5.008, Some(9.))], 60, 14.);
+        assert!(three.problem(&on(400, 401)).unwrap().contains("\"a.mp4\" and \"b.mp4\""));
+        assert_eq!(
+            told(&[("a.mp4", 15., Some(9.)), ("b.mp4", 15.004, Some(9.)), ("c.mp4", 0., Some(14.))], 60, 14.).crowded(&[true; 840]),
+            None,
+            "after the song"
+        );
+    }
+
+    /// A piece that is set to the time of a drop begins on the drop's frame, at every rate and every thousandth of a second.
+    #[test]
+    fn a_piece_meets_the_drop_that_it_is_set_to() {
+        use crate::projection::{EXACT, frame_at};
+        for fps in [24, 25, 30, 50, 60] {
+            for ms in 0..20_000_usize {
+                // As the app sends it, and as a drop set by ear is counted (`drops::placed`, `projection::events_on`).
+                let at = piece("a.mp4", ms as f64 / 1000.).frame(fps);
+                assert_eq!(at, frame_at(ms * 3, EXACT, fps), "{ms} ms at {fps}");
+                assert_eq!(at, (2 * ms * fps + 1000) / 2000, "{ms} ms at {fps}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_piece_is_the_same_however_its_path_is_written() {
+        assert!(piece(r"C:\Clips\One.mp4", 5.).is(&piece(r"C:\Clips\One.mp4", 5.0004)));
+        assert_eq!(piece(r"C:\Clips\One.mp4", 5.).is(&piece("c:/clips/one.MP4", 5.)), cfg!(windows));
+        assert!(!piece("a.mp4", 5.).is(&piece("a.mp4", 5.001)) && !piece("a.mp4", 5.).is(&piece("b.mp4", 5.)));
     }
 
     /// Whatever order they are asked for in, and at whatever rate, each moment has its own frame.
@@ -737,6 +993,22 @@ mod tests {
             about.seconds += 2. / 30.;
             before.map(|i| seen(&mut film, i));
             assert!((seen(&mut film, 242).unwrap() - rising(119)).abs() <= 1, "after {before:?}");
+        }
+        // One that is cut off in the middle: what was read last is not taken for what is missing, there or a moment later, and what
+        // it has is still shown.
+        film = Footage::open(&dir, &whole(&clip), (64, 48), 60, 9.);
+        let about = film.rolls[0].about.as_mut().unwrap();
+        about.times.extend((120..200).map(|n| n as f64 / 30.));
+        about.seconds = 200. / 30.;
+        seen(&mut film, 220);
+        for i in [300, 300, 301, 238, 241] {
+            if i == 238 {
+                assert!((seen(&mut film, i).unwrap() - rising(119)).abs() <= 1);
+                continue;
+            }
+            let why = film.at(i as f64 / 60.).unwrap_err();
+            assert!(why.contains("\"clip.mp4\" could not be read at 0:0") && why.contains("Is the file whole?"), "frame {i}: {why}");
+            assert!(film.rolls[0].reading.is_none(), "it starts anew after frame {i}");
         }
         // Play has the next piece open before it comes, and what it has open goes on being read.
         film = open();
@@ -844,6 +1116,93 @@ mod tests {
         assert_eq!(About::of(&dir, &file), About::read(&file));
         std::fs::copy(dir.join("uneven.mp4"), &file).unwrap();
         assert!(About::of(&dir, &file).unwrap().seconds > 4.);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Files that are cut without being made anew, that do not say when some of their frames come, that have two at one moment, a
+    /// cover, or no list of their frames: whichever frame is asked for is the one that comes there when the file is read through.
+    #[test]
+    #[ignore = "needs ffmpeg"]
+    fn odd_files_are_shown_right_after_a_jump() {
+        let dir = std::env::temp_dir().join(format!("waveform-odd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |more: &[&str], out: &str| {
+            let mut cmd = encode::quiet_command("ffmpeg");
+            cmd.current_dir(&dir).args(["-v", "error", "-y"]).args(more).arg(out);
+            let done = encode::run_with_timeout(cmd, Duration::from_secs(60)).unwrap();
+            assert!(done.status.success(), "{out}: {}", String::from_utf8_lossy(&done.stderr));
+        };
+        // Frame n is a gray that rises with n, so each one is another.
+        let gray = "color=black:s=64x36:r=30:d=4,geq=lum=16+N*1.7:cb=128:cr=128";
+        let open = ["-c:v", "libx264", "-crf", "4", "-g", "30", "-bf", "3", "-x264-params", "open-gop=1:scenecut=0", "-pix_fmt", "yuv420p"];
+        run(&[&["-f", "lavfi", "-i", gray, "-f", "lavfi", "-i", "sine=d=5"][..], &open].concat(), "base.mp4");
+        run(&[&["-f", "lavfi", "-i", gray][..], &open].concat(), "base.ts");
+        run(&["-f", "lavfi", "-i", "color=red:s=200x200", "-frames:v", "1"], "cover.png");
+        // The file, how it comes to be, and how many frames ffmpeg gives of it.
+        let twice = format!("{gray},settb=1/1000,setpts='floor(N/2)*66'");
+        // After frame 60 five were left out, as by a recorder that could not keep up.
+        let left_out = format!("{gray},settb=1/30,setpts='N+if(gt(N,60),5)'");
+        let as_it_is = ["-fps_mode", "passthrough", "-enc_time_base", "1/30"];
+        run(&[&["-f", "lavfi", "-i", &left_out][..], &open, &as_it_is].concat(), "left out.mp4");
+        // Where nothing is said here, only the number of frames is looked at.
+        type Time<'a> = Option<&'a (dyn Fn(usize) -> f64 + Sync)>;
+        let even: Time = Some(&|n| n as f64 / 30.);
+        let gap: Time = Some(&|n| if n > 60 { n + 5 } else { n } as f64 / 30.);
+        let odd: [(&str, &[&str], usize, Time); 11] = [
+            ("cut.mp4", &["-ss", "1.5", "-i", "base.mp4", "-c", "copy"], 75, None),
+            ("cut.mkv", &["-ss", "1.5", "-i", "base.mp4", "-c", "copy"], 90, None),
+            ("cut.ts", &["-ss", "1.5", "-i", "base.ts", "-c", "copy"], 60, None),
+            ("twice.mkv", &["-f", "lavfi", "-i", &twice, "-c:v", "ffv1", "-fps_mode", "passthrough", "-enc_time_base", "1/1000"], 120, None),
+            ("plain.avi", &["-i", "base.mp4", "-map", "0:v", "-c:v", "mpeg4", "-q:v", "1"], 120, even),
+            ("b.avi", &["-i", "base.mp4", "-map", "0:v", "-c:v", "mpeg4", "-bf", "2", "-q:v", "1"], 120, even),
+            ("copy.avi", &["-i", "base.mp4", "-map", "0:v", "-c", "copy"], 120, even),
+            ("left out.avi", &["-i", "left out.mp4", "-c:v", "mpeg4", "-bf", "2", "-q:v", "1", "-fps_mode", "passthrough"], 120, gap),
+            ("left out copy.avi", &["-i", "left out.mp4", "-c", "copy"], 120, gap),
+            ("again.ts", &["-i", "base.ts", "-c", "copy"], 120, even),
+            // A cover is a video too, of one frame.
+            ("cover.mp4", &["-i", "cover.png", "-i", "base.mp4", "-map", "0", "-map", "1:v", "-c", "copy", "-disposition:v:0", "attached_pic"], 120, even),
+        ];
+        std::thread::scope(|all| {
+            for (name, how, frames, comes) in odd {
+                let (dir, run) = (&dir, &run);
+                all.spawn(move || {
+                    run(how, name);
+                    let piece = [Piece { file: dir.join(name), at: 0. }];
+                    let open = || Footage::open(dir, &piece, (64, 36), 60, 9.);
+                    let about = open().rolls[0].about.clone().unwrap();
+                    // What ffmpeg gives when it reads the file from one end to the other.
+                    let mut cmd = encode::quiet_command("ffmpeg");
+                    cmd.args(["-v", "error", "-i"]).arg(&piece[0].file).args(["-map", "0:V:0", "-fps_mode", "passthrough", "-vf"]);
+                    let matrix = about.matrix.as_deref().unwrap();
+                    cmd.args([&format!("scale=in_color_matrix={matrix}:out_range=pc,format=rgba"), "-f", "rawvideo", "-"]);
+                    let raw = encode::run_with_timeout(cmd, Duration::from_secs(60)).unwrap().stdout;
+                    let grays: Vec<i32> = raw.chunks_exact(64 * 36 * 4).map(|frame| i32::from(frame[4 * 500])).collect();
+                    assert_eq!((grays.len(), about.times.len()), (frames, frames), "{name}");
+                    assert!(grays.windows(2).all(|two| two[0] < two[1]), "{name}: {grays:?}");
+                    if let Some(comes) = comes {
+                        assert!(about.times.iter().enumerate().all(|(n, t)| (t - comes(n)).abs() < 0.001), "{name}: {:?}", about.times);
+                        assert!((about.seconds - comes(frames)).abs() < 0.04 && (about.fps - 30.).abs() < 1.5, "{name}: {}, {}", about.seconds, about.fps);
+                    }
+                    let n = frames;
+                    for wanted in [1, 2, 7, 31, n / 2, n - 3, n - 1, 0, 30, 40] {
+                        let mut film = open();
+                        // Of two at one moment the later one is shown.
+                        let shown = about.times.partition_point(|comes| *comes <= about.times[wanted]) - 1;
+                        assert_eq!(film.rolls[0].turn_to(about.times[wanted]).unwrap(), shown, "{name}");
+                        let got = i32::from(film.rolls[0].frame[4 * 500]);
+                        assert!((got - grays[shown]).abs() <= 1, "{name}: frame {shown} is {got}, not {}", grays[shown]);
+                    }
+                });
+            }
+        });
+        // The first begins before nought, which the format cannot say: its first pictures have no time at all. The other says nothing.
+        run(&["-itsoffset", "-0.2", "-i", "base.mp4", "-map", "0:v", "-c", "copy", "-avoid_negative_ts", "disabled"], "early.mkv");
+        run(&["-i", "base.mp4", "-map", "0:v", "-c", "copy", "-bsf:v", "h264_mp4toannexb"], "bare.h264");
+        for name in ["early.mkv", "bare.h264"] {
+            let why = About::read(&dir.join(name)).unwrap_err();
+            assert!(why.contains(&format!("\"{name}\" does not say when each of its pictures comes")), "{why}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
