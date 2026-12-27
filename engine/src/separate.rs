@@ -179,43 +179,98 @@ impl Layer {
     }
 }
 
-#[inline(always)]
-fn fused<const FUSED: bool>(a: f32, b: f32, c: f32) -> f32 {
-    if FUSED { a.mul_add(b, c) } else { a * b + c }
-}
-
+/// `PLACES` places of the outcome at a time, `LANES` numbers of each.
 #[inline(always)]
 fn add<const FUSED: bool>(x: &[f32], places: &[[usize; PLACES]], w: &[f32], ins: usize, out: &mut [[f32; LANES]; PLACES]) {
-    let mut sum = *out;
+    #[cfg(target_arch = "x86_64")]
+    if FUSED {
+        // Safe: only `run_fused` asks for it.
+        return unsafe { fused::add(x, places, w, ins, out) };
+    }
     for (at, w) in places.iter().zip(w.chunks_exact(ins * LANES)) {
-        let x: [&[f32]; PLACES] = std::array::from_fn(|p| &x[at[p]..at[p] + ins]);
         for (i, w) in w.as_chunks::<LANES>().0.iter().enumerate() {
-            for (sum, x) in sum.iter_mut().zip(&x) {
-                let v = x[i];
+            for (sum, at) in out.iter_mut().zip(at) {
+                let v = x[at + i];
                 for (sum, w) in sum.iter_mut().zip(w) {
-                    *sum = fused::<FUSED>(v, *w, *sum);
+                    *sum += v * w;
                 }
             }
         }
     }
-    *out = sum;
 }
 
 #[inline(always)]
 fn dot<const FUSED: bool>(x: &[f32], p: usize, places: &[[usize; PLACES]], w: &[f32], ins: usize) -> f32 {
-    let (mut sum, mut rest) = ([0.; LANES], 0.);
-    for (at, w) in places.iter().zip(w.chunks_exact(ins)) {
-        let (x, w) = (x[at[p]..at[p] + ins].chunks_exact(LANES), w.chunks_exact(LANES));
-        for (x, w) in x.remainder().iter().zip(w.remainder()) {
-            rest = fused::<FUSED>(*x, *w, rest);
+    #[cfg(target_arch = "x86_64")]
+    if FUSED {
+        // Safe: only `run_fused` asks for it.
+        return unsafe { fused::dot(x, p, places, w, ins) };
+    }
+    places.iter().zip(w.chunks_exact(ins)).map(|(at, w)| x[at[p]..at[p] + ins].iter().zip(w).map(|(x, w)| x * w).sum::<f32>()).sum()
+}
+
+/// `add` and `dot` in the processor's own words. Left to the compiler, the same lines came out five times as slow in WaveForm.exe as in a
+/// small program.
+#[cfg(target_arch = "x86_64")]
+mod fused {
+    use super::{LANES, PLACES};
+    use std::arch::x86_64::{__m256, _mm256_fmadd_ps, _mm256_loadu_ps, _mm256_set1_ps, _mm256_setzero_ps, _mm256_storeu_ps};
+
+    /// The eight numbers of a register.
+    const WIDE: usize = 8;
+
+    #[inline]
+    #[target_feature(enable = "avx2,fma")]
+    fn load(from: &[f32; WIDE]) -> __m256 {
+        // Safe: eight numbers are there.
+        unsafe { _mm256_loadu_ps(from.as_ptr()) }
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2,fma")]
+    fn store(from: __m256) -> [f32; WIDE] {
+        let mut to = [0.; WIDE];
+        // Safe: there is room for eight.
+        unsafe { _mm256_storeu_ps(to.as_mut_ptr(), from) };
+        to
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2,fma")]
+    pub fn add(x: &[f32], places: &[[usize; PLACES]], w: &[f32], ins: usize, out: &mut [[f32; LANES]; PLACES]) {
+        let mut sums = [[_mm256_setzero_ps(); LANES / WIDE]; PLACES];
+        for (at, w) in places.iter().zip(w.chunks_exact(ins * LANES)) {
+            let x: [&[f32]; PLACES] = std::array::from_fn(|p| &x[at[p]..at[p] + ins]);
+            for (i, w) in w.as_chunks::<LANES>().0.iter().enumerate() {
+                let w: [__m256; LANES / WIDE] = std::array::from_fn(|k| load(&w.as_chunks().0[k]));
+                for (sums, x) in sums.iter_mut().zip(&x) {
+                    let v = _mm256_set1_ps(x[i]);
+                    for (sum, w) in sums.iter_mut().zip(w) {
+                        *sum = _mm256_fmadd_ps(v, w, *sum);
+                    }
+                }
+            }
         }
-        for (x, w) in x.zip(w) {
-            for ((sum, x), w) in sum.iter_mut().zip(x).zip(w) {
-                *sum = fused::<FUSED>(*x, *w, *sum);
+        for (to, sums) in out.iter_mut().zip(sums) {
+            for (to, sum) in to.as_chunks_mut().0.iter_mut().zip(sums) {
+                *to = store(sum);
             }
         }
     }
-    rest + sum.iter().sum::<f32>()
+
+    #[inline]
+    #[target_feature(enable = "avx2,fma")]
+    pub fn dot(x: &[f32], p: usize, places: &[[usize; PLACES]], w: &[f32], ins: usize) -> f32 {
+        let (mut sum, mut rest) = (_mm256_setzero_ps(), 0.);
+        for (at, w) in places.iter().zip(w.chunks_exact(ins)) {
+            let ((x, last), (w, last_w)) = (x[at[p]..at[p] + ins].as_chunks(), w.as_chunks());
+            for (x, w) in x.iter().zip(w) {
+                sum = _mm256_fmadd_ps(load(x), load(w), sum);
+            }
+            rest += last.iter().zip(last_w).map(|(x, w)| x * w).sum::<f32>();
+        }
+        rest + store(sum).iter().sum::<f32>()
+    }
 }
 
 /// Brings each of the numbers of a place to the size the network expects.

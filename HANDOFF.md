@@ -41,13 +41,14 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   (Settings, Drums; off by default, so that every look and video stays as it was) puts the song's kicks, snares and toms in place of every sudden sound:
   `u_kick`, the rings, the tape and the `drums` and `kick` of a score. The beat and the drops are found in the whole sound as before.
   Without it a look's pulse is for deep hits only and a snare hardly ever shows; with it a snare or a high tom gives about half the light, and no push of the camera.
-- `engine/src/separate.rs` is the drum network of Deezer's Spleeter (4 stems, MIT, code and weights) in plain Rust on the processor: about 1 s for a
+- `engine/src/separate.rs` is the drum network of Deezer's Spleeter (4 stems, MIT, code and weights) in plain Rust on the processor: about 2 s more for a
   four-minute song, no new library. Demucs is better known, but nobody grants a licence for its weights. The other three networks take
   four times as long and change about 4 % of the hits, so only the drum one is kept (39 MB of a download of 146 MB, in `%LOCALAPPDATA%\WaveForm\drums`).
+  Its inner loop is written in the processor's own instructions: the compiler made it five times as slow in `WaveForm.exe` as in a small program. Time the real program.
 - `engine/src/drums.rs` decides what is a drum: a sudden sound in the drums that is loud enough, a large enough part of what is heard, and rises out of
   nothing. Hats and clicks are left out on purpose. Its hits are kept for each song in `.cache/analysis-rs/drums-v1-*.json`: change the rule, change the number.
-- Measured on five made-up songs whose drums are known: 210 of 213 drums found, at most 4 ms off, with 1 false one in 781 notes and clicks.
-  Every sudden sound, as before: 207 of 213, with 387 false ones. Two of the three it misses are toms in a fast roll.
+- Measured on five made-up songs whose drums are known: 209 of 213 drums found, at most 4 ms off, with 1 false one in 781 notes and clicks.
+  Every sudden sound, as before: 207 of 213, with 387 false ones. The four it misses are toms.
 - On seven real songs, listened to and not rendered, about half of the strong hits the looks answered were no drums.
 - The finder of drops and kicks (`structure.rs`, `drops.rs`, `beats.rs`, `hits.rs`, `onsets.rs`) is unchanged.
 - The user has not judged it on a song of their own yet.
