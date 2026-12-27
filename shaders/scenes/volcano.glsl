@@ -2,7 +2,7 @@
 {"title": "Volcano", "family": "nature", "roles": ["pick"], "energy": 3, "mood": [0.72, 0.30],
  "demo_palette": "ember", "affinity": ["volcano", "lava"],
  "disc": [0.0, 0.46, 0.20], "rings": ["none"], "particles": 545000,
- "clock": [0.45, 0.0, 1.35], "hit_soft": 0.3, "ring_soft": 0.6, "soft_rise": 0.0,
+ "maps": [[4096, 4096]], "clock": [0.45, 0.0, 1.35], "hit_soft": 0.3, "ring_soft": 0.6, "soft_rise": 0.0,
  "ring_fx": {"shade": 0.0, "rays": 0.0, "dust": 0.0, "shock": 0.0, "rim": 0.0, "pulse": 0.5},
  "post": {"bloom": 0.66, "threshold": 0.72, "vignette": 0.42, "ca": 0.18, "grain": 0.45, "punch": 0.35, "punch_impact": 0.60, "flash": 0.10}}
 */
@@ -118,6 +118,18 @@ float height(vec2 P, bool close_){
         h += smoothstep(5.2, 3.2, r) * (0.075 * (abs(2.0 * g - 1.0) - 0.4) + 0.034 * (abs(2.0 * k - 1.0) - 0.4) + 0.018 * (tnoise(vec3(P * 27.0, 4.0)) - 0.5));
     }
     return h;
+}
+// The mountain never changes, so what makes it differ from a cone is drawn once: x near by, y from afar. Nothing does past LAND.
+uniform sampler2D u_map0;
+const float LAND = 5.25;
+#ifdef WF_MAP
+vec2 map(vec2 uv){ vec2 P = LAND * (2.0 * uv - 1.0); return 0.5 + 0.7 * (vec2(height(P, true), height(P, false)) - cone(length(P))); }
+#endif
+float ground_(vec2 P, bool close_){
+    float r = length(P);
+    if(r > LAND) return 0.0;
+    vec2 h = (textureLod(u_map0, 0.5 + 0.5 * P / LAND, 0.0).rg - 0.5) / 0.7;
+    return cone(r) + (close_ ? h.x : h.y);
 }
 vec2 onGround(vec3 p){ return rot(turn()) * (p.xz - vec2(0.0, CAM)); }
 
@@ -306,9 +318,9 @@ vec3 plates(vec2 P){
 vec3 ground(vec3 pos, vec3 rd, float t){
     vec2 P = onGround(pos);
     float r = length(P), i, x = valley(P, r, i), wide, d = river(x, i, r, wide), e = u_energy, D = opening(), px = 1.6 * t / FOC / u_res.y;
-    float s = 0.0035 * t, h = height(P, true);
+    float s = 0.0035 * t, h = ground_(P, true);
     mat2 back = rot(-turn());
-    vec2 g = vec2(height(P + vec2(s, 0.0), true) - h, height(P + vec2(0.0, s), true) - h) / s;
+    vec2 g = vec2(ground_(P + vec2(s, 0.0), true) - h, ground_(P + vec2(0.0, s), true) - h) / s;
     float slope = smoothstep(5.1, 4.0, r + 0.7 * (tnoise(vec3(P * 1.4, 6.0)) - 0.5)), plain = 1.0 - slope;
     vec3 n = normalize(vec3(-(back * g), 1.0).xzy);
 
@@ -375,7 +387,7 @@ float land(vec3 ro, vec3 rd, out float near){               // how far a ray goe
     for(int i = 0; i < 64; i++){
         vec3 p = ro + rd * t;
         if(p.y > TOP + 0.25 && rd.y > 0.0) return 99.0;
-        float h = p.y - height(onGround(p), i > 24);
+        float h = p.y - ground_(onGround(p), i > 24);
         if(h < 0.0012 * t){ return t; }
         near = min(near, h / t);
         was = t;

@@ -35,6 +35,27 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
 - Still Python: `tests\api_test.py` (it asks `WaveForm.exe` what the app asks), scripts in `tools\`, CI's `reference` job.
   `tools\drop_score.py` scores the Python drop finder only: before the Rust finder is changed it needs a Rust counterpart.
 
+## Five looks draw faster (2026-12-26; not released)
+
+- The user of this fork asked what else could make WaveForm faster, and chose "Faster looks". Shapes that never change are now drawn once into a map
+  (`"maps"`, `docs/SCENES.md` 1f) instead of being worked out hundreds of times a pixel. Milliseconds a frame, 2560x1440, 4 samples, RTX 2060 SUPER:
+
+  | Look | before | now | what is on its map |
+  |---|---|---|---|
+  | Gargantua (`periapsis`) | 115 | 61 | the rock round the inlet |
+  | Ocean | 92 | 63 | the numbers its noise is made of |
+  | Phoenix Rising | 111 | 79 | the mountain |
+  | Volcano | 51 | 29 | the mountain |
+  | Shieldwall, on its hill (the first and the last act) | 110 | 74 | the hill |
+
+- Same pictures: 0.3 of 255 apart on the average at most, 2.4 % of the points at most by more than 2, all along edges a ray only just meets; side by side at
+  180 to 2160 rows nobody would tell which is which, and nine frames in a row flicker as much as before.
+- The engine: a map may read `u_seed`; it is drawn again when a video with another seed comes (`Renderer::seed`). `u_map_size` is there for `map()` itself.
+  A look takes about half a second longer to be ready.
+- **These looks need the `WaveForm.exe` and `look.exe` built with them**: an older one cannot draw Ocean and gives the others the wrong seed.
+- No gain, so left alone: Aurora, Aurora II (5 %), Clouds, Heartwood, Inscribed, Voltage. Nebula, Blob and Revolution have nothing that stands still. Fewer
+  samples where the picture is even, and drawing small and enlarging, were tried and rejected: 1.0 to 1.17 times as fast, and visibly softer.
+
 ## First Light: solid models in WaveForm's own renderer (2026-12-26; not released)
 
 - The user of this fork asked what 3D drawing inside WaveForm would take, had a ten-second test of it made in another engine (Bevy), and said

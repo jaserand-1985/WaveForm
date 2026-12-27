@@ -150,7 +150,6 @@ void main(){
 }";
 
 const MAP_FOOT: &str = "
-uniform vec2 u_map_size;
 out vec4 o_color;
 void main(){ o_color = vec4(clamp(map(gl_FragCoord.xy / u_map_size), 0.0, 1.0), 0.0, 1.0); }";
 
@@ -234,7 +233,7 @@ impl Source {
 
     /// One of the maps that a scene draws once, before anything else: its file with WF_MAP defined as the map's number.
     pub fn map(root: &Path, meta: &Value, number: usize) -> Result<Self, String> {
-        Ok(Self { vertex: screen_vertex(), fragment: Self::more(root, meta, &format!("#define WF_MAP {number}\n"), MAP_FOOT)? })
+        Ok(Self { vertex: screen_vertex(), fragment: Self::more(root, meta, &format!("#define WF_MAP {number}\nuniform vec2 u_map_size;\n"), MAP_FOOT)? })
     }
 
     /// A scene's file with something more defined, and another end.

@@ -217,6 +217,35 @@ void ribbon(out vec3 light, out vec3 through){ light = vec3(0.0); through = vec3
     }
 }
 
+/// A map that asks for the video's seed is drawn again for another one, and is what it was when the first comes back. One that does not
+/// ask stays.
+#[test]
+#[ignore = "needs a graphics card with OpenGL 3.3"]
+fn a_map_is_drawn_for_the_videos_seed() {
+    const CHART: &str = r#"/* meta {"title": "Chart", "family": "test", "roles": ["pick"], "energy": 1, "demo_palette": "static", "maps": [[64, 64], [64, 64]],
+ "cover": "world", "rings": ["none"], "post": {"bloom": 0.0, "grain": 0.0, "ca": 0.0, "vignette": 0.0}} */
+uniform sampler2D u_map0, u_map1;
+#ifdef WF_MAP
+vec2 map(vec2 uv){ return WF_MAP == 0 ? vec2(u_seed) : vec2(0.4); }
+#endif
+vec4 scene(vec2 p, vec2 uv){ return vec4(texture(u_map0, uv).r, texture(u_map1, uv).r, 0.2, 0.0); }
+"#;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let (with, cfg, song) = (with_a_look("chart", CHART), config::load(None, root, false).unwrap(), song());
+    let mut stage = Stage::new(&with, 320, 180, 2).unwrap();
+    let mut drawn = |seed: f64| {
+        let act = stage.prepare(&cfg, &song, &Look { main: "chart".into(), palette: "static".into(), seed, ..Look::default() }, None, 60).unwrap();
+        let rgb = stage.still(&act, 4 * 60).unwrap();
+        let middle = 3 * (90 * 320 + 160);
+        (rgb[middle..middle + 3].to_vec(), rgb)
+    };
+    let ((low, first), (high, _), (_, again)) = (drawn(0.2), drawn(0.7), drawn(0.2));
+    std::fs::remove_dir_all(&with).unwrap();
+    assert!(high[0] > low[0] + 40, "red is the seed's: {low:?}, then {high:?}");
+    assert!(low[1] > 60 && high[1] > 60, "green stays: {low:?}, then {high:?}");
+    assert!(first == again, "another picture for the same seed");
+}
+
 /// Switched off while a look plays, titles are gone from the next picture on: from the corner and from under the owner's logo.
 #[test]
 #[ignore = "needs a graphics card with OpenGL 3.3"]

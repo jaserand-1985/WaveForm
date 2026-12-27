@@ -2,7 +2,7 @@
 {"title": "Shieldwall", "family": "nature", "roles": ["pick"], "energy": 3, "mood": [0.98, 0.15],
  "demo_palette": "ember", "affinity": ["shield", "warrior", "stripling"],
  "disc": [0.0, 0.0, 0.20], "cover": "world", "rings": ["none"], "particles": 3000, "ribbons": 2400,
- "clock": [0.45, 0.0, 1.35], "hit_soft": 0.3, "ring_soft": 0.6,
+ "maps": [[4096, 4096]], "clock": [0.45, 0.0, 1.35], "hit_soft": 0.3, "ring_soft": 0.6,
  "ring_fx": {"shade": 0.0, "rays": 0.0, "dust": 0.0, "shock": 0.0, "rim": 0.0, "pulse": 0.6},
  "post": {"bloom": 0.60, "threshold": 0.80, "vignette": 0.42, "ca": 0.15, "grain": 0.45, "punch": 0.3, "flash": 0.1}}
 */
@@ -261,6 +261,17 @@ float hillLand(vec2 x, int fine){
         if(z < 5.5) for(int i = 0; i < 6; i++){ d = x - HILTS[i].xy; h += 0.052 * exp(-dot(d, d) / 0.0075) * (0.35 + 0.8 * n3(vec3(26.0 * x, 2.0)) + 0.5 * n3(vec3(61.0 * x, 4.0))); }
     }
     return h;
+}
+// It never changes, and a ray asks for it at every step, so it is drawn once: x from afar, y near by. As it is seen from where the
+// eye goes, the farther the coarser. What is not on it is worked out.
+uniform sampler2D u_map0;
+#ifdef WF_MAP
+vec2 map(vec2 uv){ float z = 0.7 * exp(4.5 * uv.y); vec2 x = vec2(3.0 * (uv.x - 0.5) * z, z - 1.6); return 0.125 * (1.0 + vec2(hillLand(x, 0), hillLand(x, 1))); }
+#endif
+float hillAt(vec2 x, int fine){
+    float z = max(x.y + 1.6, 0.01); vec2 uv = vec2(x.x / (3.0 * z) + 0.5, log(z / 0.7) / 4.5);
+    if(any(greaterThan(abs(uv - 0.5), vec2(0.499)))) return hillLand(x, fine);
+    vec2 h = 8.0 * textureLod(u_map0, uv, 0.0).rg - 1.0; return fine > 0 ? h.y : h.x;
 }
 // Where the hero's shield stands before what is behind it.
 float heroHides(vec2 p){
@@ -1094,7 +1105,7 @@ void banner(out vec3 light, out vec3 through){
 // Over a half where the ground stands before a place, seen from the eye.
 float behindHill(vec3 P){
     float s = -1.0; vec3 d = EYE - P;
-    for(int i = 1; i <= 9; i++){ float a = 0.34 * sq(float(i) / 9.0) + 0.004; vec3 Q = P + d * a; s = max(s, hillLand(Q.xz, 0) - Q.y); }
+    for(int i = 1; i <= 9; i++){ float a = 0.34 * sq(float(i) / 9.0) + 0.004; vec3 Q = P + d * a; s = max(s, hillAt(Q.xz, 0) - Q.y); }
     return sat(0.49 + s / 0.8);
 }
 // Over a half where the gorge bends and its rock stands before a place, seen from the eye.
@@ -1106,7 +1117,7 @@ float gorgeHides(vec3 P){
 // The edge of the land where the picture's column X is, and what of it something nearer hides.
 float rimAt(vec2 e){
     float s = farRidge(atan(e.x, e.y));
-    if(SET == S_HILL) for(int i = 0; i < 30; i++){ float t = 8.0 + 1.25 * float(i); s = max(s, (hillLand(EYE.xz + t * e, 0) - EYE.y) / t); }
+    if(SET == S_HILL) for(int i = 0; i < 30; i++){ float t = 8.0 + 1.25 * float(i); s = max(s, (hillAt(EYE.xz + t * e, 0) - EYE.y) / t); }
     if(SET == S_WALL) for(int i = 0; i < 26; i++){ float t = 14.0 + 3.6 * float(i); s = max(s, (wallLand(EYE.xz + t * e) - EYE.y) / t); }
     return s;
 }
@@ -1346,7 +1357,7 @@ void particle(int id, out vec2 p, out float radius, out vec3 light){
     vec3 f = fract(r + (v * t - C) / L), P = C + (f - 0.5) * L; P += (motes ? 0.05 : 0.35) * (vec3(n32(vec3(0.8 * P.xy, 0.5 * t)), n3(vec3(0.8 * P.zx, 0.5 * t + 5.0))) - 0.5) * (SET == S_CITY ? 4.0 : 1.0);
     vec3 o = onto(P); if(o.z < 0.35) return; f = 1.0 - abs(2.0 * f - 1.0); float in_ = smoothstep(0.0, 0.25, f.x) * smoothstep(0.0, 0.25, f.y) * smoothstep(0.0, 0.25, f.z), beat = sin(t * (5.0 + 9.0 * own) + 40.0 * r.x);
     p = o.xy; radius = max((SET == S_CITY ? 0.055 : motes ? 0.0022 : 0.0075) * (0.6 + 0.8 * r.y) * FOC / o.z, 0.75 * px); float fall = min(sq((SET == S_CITY ? 0.055 : motes ? 0.0022 : 0.0075) * FOC / o.z / radius) * 2.0, 1.0);
-    if(motes){ if(P.y < hillLand(P.xz, 0)) return; light = in_ * fall * (DAWN > 0.5 ? goldlight() * (0.10 + 1.1 * pow(max(dot(normalize(P - EYE), SUN), 0.0), 8.0)) : nightlight() * 0.05) * (0.6 + 0.4 * beat) * LIT; return; }
+    if(motes){ if(P.y < hillAt(P.xz, 0)) return; light = in_ * fall * (DAWN > 0.5 ? goldlight() * (0.10 + 1.1 * pow(max(dot(normalize(P - EYE), SUN), 0.0), 8.0)) : nightlight() * 0.05) * (0.6 + 0.4 * beat) * LIT; return; }
     if(SET == S_CITY){ vec3 Q = P - CITY; if(length(Q.xz) > 46.0 || Q.y < 2.0 || (Q.y < 25.0 && cityWay(Q, 0) < 0.4)) return; in_ *= cityHides(P) > 0.5 ? 0.0 : 1.0; }
     if(SET == S_CANYON && canyonWay(P, 0) < 0.1) return;
     light = in_ * fall * mix(emberlight(), goldlight(), 0.5 * r.z) * (1.1 + 0.7 * beat) * (0.10 + 2.6 * sq(sq(hash11(float(id) + 4000.5)))) * (SET == S_CANYON ? sat(counted() * 6.0) : 1.0) * (0.7 + 0.8 * kicked(0.3)) * LIT;
@@ -1446,7 +1457,7 @@ vec3 hillScene(vec3 D, out float far){
     // the ground
     float t = 0.35, h = 0.0, last = t; bool hit = false;
     for(int i = 0; i < 110; i++){
-        vec3 P = EYE + t * D; h = P.y - hillLand(P.xz, t < 14.0 ? 1 : 0);
+        vec3 P = EYE + t * D; h = P.y - hillAt(P.xz, t < 14.0 ? 1 : 0);
         if(h < 0.0006 * t){ hit = true; break; }
         last = t; t += max(h * (t < 14.0 ? 0.62 : 0.70), 0.0025 * t);
         if(t > 90.0 || (D.y > 0.0 && P.y > 9.0)) break;
@@ -1523,7 +1534,7 @@ vec3 hillMist(vec3 D, vec2 p, vec3 c, float far){
     vec3 glow_ = vec3(0.0); float end = min(far, 8.0), j = ign(gl_FragCoord.xy), T = 1.0;
     for(int i = NIL; i < 10; i++){
         float x = (float(i) + j) / 10.0, a = 0.5 + (end - 0.5) * x, w = (end - 0.5) / 10.0;
-        vec3 P = EYE + a * D; float y = P.y - hillLand(P.xz, 0);
+        vec3 P = EYE + a * D; float y = P.y - hillAt(P.xz, 0);
         float n = n3(vec3(P.xz * 0.75 + vec2(0.10 * u_clock, 0.03 * u_clock), 0.6 * y + 0.07 * u_clock)) * 0.65 + 0.35 * n3(vec3(P.xz * 2.3 + vec2(0.16 * u_clock, 0.0), 2.0 * y));
         float k = 0.9 * exp(-max(y, 0.0) / 0.10) * smoothstep(0.42, 0.78, n) * (0.6 + 0.8 * smoothstep(0.1, 0.8, u_bass)) * w;
         vec3 to = heroLight() - P;

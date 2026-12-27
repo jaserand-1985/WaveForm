@@ -3,6 +3,7 @@
  "affinity": ["sea", "ocean", "tidal", "undertow"],
  "disc": [0.0, 0.212, 0.27], "rings": ["spikes"],
  "ring_fx": {"shade": 0.0, "rays": 0.6, "dust": 0.0, "shock": 0.3},
+ "maps": [[2048, 2048]],
  "post": {"bloom": 0.9, "threshold": 0.75}}
 */
 // ocean -- night sea under a low moon, and the moon is the album disc, with the spectrum round it as
@@ -61,16 +62,34 @@ float swell(vec2 q){
     return pow(s, 1.5) * smoothstep(3.0, 7.5, d) * far * sqrt(far) * (1.0 - 0.55 * f);
 }
 
+// The sea asks for the same noise hundreds of times a pixel. Its numbers are drawn once, for each point its own and the next row's, so two
+// reads get the four that a place lies between. They are mixed here: a texture's own filter is where the facets come from (see sea()).
+uniform sampler2D u_map0;
+#ifdef WF_MAP
+vec2 map(vec2 uv){                                                               // drawn twice as fine as it is kept
+    float side = 0.5 * u_map_size.x; vec2 i = floor(uv * side) - 0.5 * side;
+    return vec2(hash21(i), hash21(i + vec2(0.0, 1.0)));
+}
+#endif
+float known(vec2 p){
+    vec2 i = floor(p), f = p - i, u = f * f * (3.0 - 2.0 * f);
+    int half_ = textureSize(u_map0, 0).x / 2;
+    if(any(greaterThan(abs(i), vec2(half_ - 2)))) return vnoise(p);
+    ivec2 at = ivec2(i) + half_;
+    vec2 a = texelFetch(u_map0, at, 0).rg, b = texelFetch(u_map0, at + ivec2(1, 0), 0).rg, c = mix(a, b, u.x);
+    return mix(c.x, c.y, u.y);
+}
+
 // Uses the hash noise, not the noise texture: the normals are differences of this function and
 // the texture's 8-bit filtering shows up in them as a grid of facets.
 float sea(vec2 q, int oct, float chop){
-    vec2 w = q + 3.0 * (vec2(vnoise(q * 0.09 + vec2(0.0, 0.02 * WT)), vnoise(q * 0.09 + vec2(13.0, 0.02 * WT))) - 0.5);
+    vec2 w = q + 3.0 * (vec2(known(q * 0.09 + vec2(0.0, 0.02 * WT)), known(q * 0.09 + vec2(13.0, 0.02 * WT))) - 0.5);
     float h = 0.0, a = 0.5, f = 0.42;
     for (int i = 0; i < oct; i++){
         float fi = float(i);
         float ang = 0.55 * fi * (mod(fi, 2.0) < 0.5 ? 1.0 : -1.0);               // fan the trains around the swell direction
         vec2 d = vec2(sin(ang), cos(ang));
-        float g = vnoise(w * f * 0.30 + 17.0 * fi + 0.03 * WT);                  // wave groups: where this train is tall, and its phase slip
+        float g = known(w * f * 0.30 + 17.0 * fi + 0.03 * WT);                  // wave groups: where this train is tall, and its phase slip
         float c = pow(max(0.5 + 0.5 * sin(dot(w, d) * f + 1.4 * sqrt(f) * WT + 1.7 * fi + 5.0 * g), 0.0), chop);   // deep water: short waves run slower
         h += a * (0.45 + 1.1 * g) * (c - 0.42);
         w += 0.6 * d * (c - 0.42) * a;                                           // each train drags the next: crests bunch up
@@ -142,8 +161,8 @@ vec2 ripple(vec2 xz, float foot){
         float fi = float(i), k = exp(-foot * foot * f * f);
         if (k > 0.02){
             vec2 q = xz * vec2(0.6, 1.0) * f + vec2(0.23 * fi - 0.3, -0.55 - 0.21 * fi) * WT * (1.0 + 0.45 * fi) + 7.3 * fi;
-            float n0 = vnoise(q);
-            g += a * k * f * vec2(0.6 * (vnoise(q + vec2(0.3, 0.0)) - n0), vnoise(q + vec2(0.0, 0.3)) - n0) / 0.3;
+            float n0 = known(q);
+            g += a * k * f * vec2(0.6 * (known(q + vec2(0.3, 0.0)) - n0), known(q + vec2(0.0, 0.3)) - n0) / 0.3;
         }
         f *= 2.0; a *= 0.52;
     }

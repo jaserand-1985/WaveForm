@@ -516,7 +516,7 @@ drawn from its moment alone, so parts, previews and a render that goes on work a
 |---|---|
 | `"solids": "ice"` | The look has a camera, and models in front of it. `engine/src/solid.rs` makes their shapes, `engine/src/flight.rs` flies the eye and lays the ice. Another kind of model is another name in `flight::FIELDS`. Not together with `ribbons` or `feedback`. |
 | `"veil": true` | It has something thin before and between the models as well, such as the rings. |
-| `"maps": [[4096, 2048], …]` | Up to four pictures that the look draws once, when it is chosen: what is too much work for every frame. The sizes are for 1080 rows and more, half of that under 1080 and a quarter under 400. Each point has two numbers from 0 to 1. |
+| `"maps": [[4096, 2048], …]` | Up to four pictures that the look draws once, when it is chosen: what is too much work for every frame. The sizes are for 1080 rows and more, half of that under 1080 and a quarter under 400. Each point has two numbers from 0 to 1. One that reads `u_seed` is drawn again for a video with another seed. |
 
 The scene file is compiled once more for each, with one name defined:
 
@@ -533,6 +533,10 @@ The scene file is compiled once more for each, with one name defined:
 - A copy that is small against its way from one sub-frame to the next would be a trail of dots: it is left out. Where all of them rush by, as when
   the eye goes through the rings, the frame is made of up to four times as many pictures.
 - What it costs: 15 to 26 ms a frame at 1440p with 4 samples on an RTX 2060 SUPER, and about 3 s for the maps when the look is chosen.
+- Maps are for every look, not only for those with models. Land that a ray is walked over is the best case: Gargantua takes 61 ms a frame with its rock on
+  a map and took 115 without. What to know: a point outside the map has to be worked out as before; keep the rest of the numbers inside 0 to 1 (`0.35 + 0.4 * h`);
+  `u_map_size` is how large the map is while `map()` draws it, twice what `textureSize()` says later (up to 4096); random numbers must not be mixed by the texture's filter
+  (`known()` in `ocean.glsl` reads the points themselves).
 - Fine lines in a map need a map that is drawn finer than they are. The planet's clouds follow the wind back 80 short steps; 40 long ones made
   them grainy.
 

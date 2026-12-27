@@ -1,7 +1,7 @@
 /* meta
 {"title":"Gargantua","family":"space","roles":["pick"],"energy":2,"mood":[0.54,0.46],
  "cover":"world","rings":["none"],"demo_palette":"ember",
- "clock":[0.48,0.065,0.61],"ring_hold":3.6,"soft_rise":0.18,
+ "maps":[[4096,2048]],"clock":[0.48,0.065,0.61],"ring_hold":3.6,"soft_rise":0.18,
  "eye":{"at":[-0.167,0.363,0.36],"sway":[0.082,0.019,0.015],"pace":[0.061,0.072,0.072]},
  "ring_fx":{"shade":0.0,"rays":0.0,"dust":0.0,"shock":0.0,"rim":0.0},
  "post":{"bloom":0.44,"threshold":0.77,"vignette":0.29,"ca":0.095,"grain":0.42,
@@ -462,6 +462,18 @@ float terrain(vec2 xz){
     return height;
 }
 
+// The rock never changes, and the walk along a ray asks for it hundreds of times, so it is drawn once.
+uniform sampler2D u_map0;
+const vec2 LAND_AT=vec2(-2.2,-0.1), LAND_SIZE=vec2(4.4,1.5);
+#ifdef WF_MAP
+vec2 map(vec2 uv){ return vec2(0.35+0.4*terrain(LAND_AT+LAND_SIZE*uv),0.0); }
+#endif
+float walked(vec2 xz){
+    vec2 at=(xz-LAND_AT)/LAND_SIZE;
+    if(any(greaterThan(abs(at-0.5),vec2(0.499)))) return terrain(xz);
+    return (textureLod(u_map0,at,0.0).r-0.35)*2.5;
+}
+
 // At most one visible surface per ray. Refine the first crossing so the
 // rims, the half-lit faces of the rock, and their reflections all agree.
 vec3 cliffs(vec3 skyColor, vec2 p, bool mirror, View eye, Light L){
@@ -474,7 +486,7 @@ vec3 cliffs(vec3 skyColor, vec2 p, bool mirror, View eye, Light L){
     float dz=0.006;
     for(int i=0;i<320;i++){
         if(z<endZ) break;
-        float gap=p.y-(WATER+slope*z)-terrain(vec2(p.x,z));
+        float gap=p.y-(WATER+slope*z)-walked(vec2(p.x,z));
         if(gap<0.0){
             hit=true;
             break;
@@ -486,13 +498,13 @@ vec3 cliffs(vec3 skyColor, vec2 p, bool mirror, View eye, Light L){
     float stepZ=dz*0.5;
     for(int j=0;j<6;j++){
         z=min(z+stepZ,mirror ? waterZ : 1.26);
-        if(p.y>(WATER+slope*z)+terrain(vec2(p.x,z))) z-=stepZ;
+        if(p.y>(WATER+slope*z)+walked(vec2(p.x,z))) z-=stepZ;
         stepZ*=0.50;
     }
     vec2 xz=vec2(p.x,z);
-    float h=terrain(xz);
+    float h=walked(xz);
     vec2 ep=vec2(0.0036+0.47*PIX,0.0);
-    vec2 grad=vec2(terrain(xz-ep)-terrain(xz+ep),terrain(xz-ep.yx)-terrain(xz+ep.yx));
+    vec2 grad=vec2(walked(xz-ep)-walked(xz+ep),walked(xz-ep.yx)-walked(xz+ep.yx));
     vec3 normal=normalize(vec3(grad.x,ep.x*2.0,grad.y));
     float source=eye.center.x+1.21*eye.scale;
     vec3 lamp=normalize(vec3(0.62*(source-p.x),0.79,-0.61-0.32*z));
@@ -505,7 +517,7 @@ vec3 cliffs(vec3 skyColor, vec2 p, bool mirror, View eye, Light L){
     float shade=1.0;
     float dist=0.015;
     for(int i=0;i<6;i++){
-        float gap=h+lamp.y*dist-terrain(xz+lamp.xz*dist);
+        float gap=h+lamp.y*dist-walked(xz+lamp.xz*dist);
         shade=min(shade,smoothstep(-0.32*dist,0.29*dist,gap));
         dist*=1.9;
     }

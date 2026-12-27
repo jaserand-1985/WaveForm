@@ -142,8 +142,7 @@ pub struct Scene {
     particles: usize,
     ribbons: Option<Ribbons>,
     solids: Option<Solids>,
-    /// What it drew once, before anything else.
-    maps: Vec<Texture>,
+    maps: Vec<Map>,
     pace: Pace,
     eye: Option<Eye>,
     /// The scene reads its own last frame, so it has two pictures and draws into them in turn.
@@ -188,6 +187,14 @@ impl Scene {
     pub fn reads(&self, uniform: &str) -> bool {
         self.programs().any(|p| p.uniforms.contains_key(uniform))
     }
+}
+
+/// A picture that a scene draws once, before anything else, and reads in every frame.
+struct Map {
+    size: (u32, u32),
+    /// What draws it, for one that asks for the video's seed: it is drawn again for another.
+    seeded: Option<Program>,
+    drawn: Option<(Texture, f64)>,
 }
 
 /// The ribbons of a scene, which it draws over its full-screen pass and under its particles, each over the ones before it.
@@ -493,8 +500,8 @@ impl Renderer {
         Ok(Some(Solids { program, veil, models, shapes: shapes.len(), levels: cuts, sheet: self.context.deep_target(w, h, Format::Light)? }))
     }
 
-    /// Draw a scene's maps. A small picture has smaller ones.
-    fn maps(&self, id: &str, meta: &Value) -> Result<Vec<Texture>, String> {
+    /// A scene's maps, drawn but for those that ask for a seed. A small picture has smaller ones.
+    fn maps(&self, id: &str, meta: &Value) -> Result<Vec<Map>, String> {
         let less = match self.size.1 {
             0..400 => 4,
             400..1080 => 2,
@@ -507,10 +514,36 @@ impl Renderer {
                 let program =
                     self.context.program(&source).map_err(|e| format!("scene '{id}': its map {k} failed to compile (line numbers are for {id}.glsl):\n{e}"))?;
                 self.units(&program);
-                self.context.bind_cube(4, self.noise);
-                self.context.map(&program, (w / less).max(4), (h / less).max(4))
+                let mut map = Map { size: ((w / less).max(4), (h / less).max(4)), seeded: None, drawn: None };
+                if program.uniforms.contains_key("u_seed") {
+                    map.seeded = Some(program);
+                } else {
+                    map.drawn = Some((self.map(&program, map.size, 0.)?, 0.));
+                }
+                Ok(map)
             })
             .collect()
+    }
+
+    fn map(&self, program: &Program, (width, height): (u32, u32), seed: f64) -> Result<Texture, String> {
+        self.context.bind_cube(4, self.noise);
+        self.context.start(program).set("u_seed", seed);
+        self.context.map(program, width, height)
+    }
+
+    /// Draw the maps that another video's seed made, or none yet.
+    fn seed(&self, scene: &mut Scene, seed: f64) -> Result<(), String> {
+        for map in &mut scene.maps {
+            if let Some(program) = &map.seeded
+                && map.drawn.is_none_or(|(_, of)| of != seed)
+            {
+                if let Some((old, _)) = map.drawn.take() {
+                    self.context.free(old);
+                }
+                map.drawn = Some((self.map(program, map.size, seed)?, seed));
+            }
+        }
+        Ok(())
     }
 
     /// The song's own videos for the look that shows them, in a video of `fps` frames a second of a song of `seconds`.
@@ -664,11 +697,14 @@ impl Renderer {
         show: &Playback,
         i: usize,
         main: &mut Scene,
-        drop: Option<&mut Scene>,
-        ring: Option<&mut Scene>,
-        drop_ring: Option<&mut Scene>,
+        mut drop: Option<&mut Scene>,
+        mut ring: Option<&mut Scene>,
+        mut drop_ring: Option<&mut Scene>,
         shot: &Shot,
     ) -> Result<Vec<u8>, String> {
+        for scene in [Some(&mut *main), drop.as_deref_mut(), ring.as_deref_mut(), drop_ring.as_deref_mut()].into_iter().flatten() {
+            self.seed(scene, shot.seed)?;
+        }
         self.context.write(self.spectrum, SPECTRUM as u32, HISTORY as u32, Format::Grey, &show.spectrum(i));
         self.context.mipmap(self.spectrum);
         let wave: Vec<u8> = show.wave(i).as_flattened().iter().flat_map(|v| v.to_le_bytes()).collect();
@@ -801,7 +837,7 @@ impl Renderer {
             }
         }
         for (k, map) in scene.maps.iter().enumerate() {
-            gpu.bind(MAPS_AT + k as u32, *map);
+            gpu.bind(MAPS_AT + k as u32, map.drawn.map_or(self.black, |(texture, _)| texture));
         }
         let tape = scene.reads("u_tape").then(|| show.tape());
         if let Some(tape) = tape {

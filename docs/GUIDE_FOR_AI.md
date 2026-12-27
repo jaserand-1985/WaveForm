@@ -384,7 +384,9 @@ vec4 scene(vec2 p, vec2 uv){                                             // the 
 `first_light.glsl` is the full one, 15 to 26 ms a frame. For another kind of model: a shape in `solid.rs`, its places and the camera's
 way in a file like `flight.rs`, its name in `FIELDS`.
 
-**Maps work in every look**, not only with solids: up to four pictures that are drawn once, when the look is chosen. Put slow noise there.
+**Maps work in every look**, not only with solids: up to four pictures that are drawn once, when the look is chosen. Put slow noise there: land that a
+ray walks over, a crust, the edge of a mountain. A map may read `u_seed` and nothing else of what changes: no time, no sound, no palette.
+`volcano.glsl` is the short example (its mountain: 51 ms a frame before, 29 now), section 7 has the recipe.
 
 ### 6e. Feedback
 
