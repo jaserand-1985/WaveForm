@@ -92,7 +92,7 @@ pub fn command(req: &Value) -> Result<i32, String> {
 /// The drum hits of a song, in rows like those of `hits::detect`. They are kept for the next time.
 pub fn hits(root: &Path, song: &Path, pcm: &[[f32; 2]]) -> Result<Vec<[f32; 6]>, String> {
     static NETWORK: OnceLock<Result<Network, String>> = OnceLock::new();
-    let kept = analyze::cache_path(root, song, false, "drums-v1")?;
+    let kept = analyze::cache_path(root, song, false, "drums-v3")?;
     if let Some(rows) = fs::read(&kept).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
         return Ok(rows);
     }
@@ -121,26 +121,39 @@ impl Loudness {
         let [a, b] = [from, to].map(|ms| (ms.round().max(0.) as usize).min(self.0.len() - 1));
         (self.0[b] - self.0[a]) / b.saturating_sub(a).max(1) as f64 + 1e-12
     }
+
+    /// How long what sounds between two moments takes, from a tenth of its power to a larger part of it.
+    fn length(&self, from: f64, to: f64, part: f64) -> f64 {
+        let [a, b] = [from, to].map(|ms| (ms.round().max(0.) as usize).min(self.0.len() - 1));
+        let all = self.0[b] - self.0[a];
+        let when = |part: f64| {
+            let sum = self.0[a] + part * all;
+            let i = a + self.0[a..=b].partition_point(|&s| s < sum).clamp(1, b - a);
+            i as f64 - (self.0[i] - sum) / (self.0[i] - self.0[i - 1])
+        };
+        if all > 0. { when(part) - when(0.1) } else { 0. }
+    }
 }
 
 /// What is struck in the drums of a song (`drums`: their sound alone, `mono`: the song's).
 ///
-/// The hits are found as they are in any sound. But a separated sound is never quite empty: a note leaves a trace of itself.
-/// A drum is loud next to the song's loud parts, a good part of what is heard at that moment, and starts from less. A hi-hat
-/// and a click are neither loud nor deep, so they are left out too.
+/// The hits are found as they are in any sound. But a separated sound is never quite empty: a note leaves a trace of itself,
+/// and often the whole of the click it starts with. A drum is a good part of what is heard at that moment, and starts from less.
+/// It may be soft, in a soft part of the song or under loud music, but then it starts from far less, and lasts longer than the knock
+/// a plucked note starts with. And whatever it is, it has a body: a click is over at once, and a hi-hat has nothing but its highs.
 fn struck(mono: &[f32], drums: &[f32]) -> Result<Vec<[f32; 6]>, String> {
     let (song, own) = (Loudness::new(mono), Loudness::new(drums));
-    // Below 130 Hz: a kick drum or a low tom is there, a snare hardly.
-    let (pass, mut one, mut two) = (1. - (-std::f32::consts::TAU * 130. / SR as f32).exp(), 0., 0.);
-    let deep: Vec<f32> = drums
-        .iter()
-        .map(|v| {
+    let below = |hz: f32| {
+        let (pass, mut one, mut two) = (1. - (-std::f32::consts::TAU * hz / SR as f32).exp(), 0., 0.);
+        let low = drums.iter().map(|v| {
             one += pass * (v - one);
             two += pass * (one - two);
             two
-        })
-        .collect();
-    let deep = Loudness::new(&deep);
+        });
+        Loudness::new(&low.collect::<Vec<f32>>())
+    };
+    // Below 130 Hz a kick drum or a low tom is there, a snare hardly. Below 2500 Hz every drum is there, a hi-hat hardly.
+    let (deep, body) = (below(130.), below(2500.));
     let parts: Vec<f64> = (0..mono.len() * 1000 / SR / 50).map(|i| song.between(50. * i as f64, 50. * i as f64 + 50.)).collect();
     if parts.is_empty() {
         return Ok(vec![]);
@@ -152,12 +165,16 @@ fn struck(mono: &[f32], drums: &[f32]) -> Result<Vec<[f32; 6]>, String> {
             let ms = f64::from(row[0]) * 1000. / FINE as f64;
             let after = own.between(ms - 3., ms + 30.);
             let (level, share, rise) = (db(after / loud), after / song.between(ms - 3., ms + 30.), db(after / own.between(ms - 30., ms - 6.)));
-            // A soft snare under loud music is a small part of what is heard, but it starts out of nothing.
-            let real = level > -20. && share > 0.22 && rise > 5. || level > -17. && share > 0.09 && rise > 10.;
-            if deep.between(ms, ms + 60.) < 0.18 * own.between(ms, ms + 60.) {
+            // Nine tenths of a click take 4 to 7.5 thousandths of a second, of the shortest drum 9.6. Under a soft hit lie the remains
+            // of a note, so that only its first part tells: seven tenths of a click or a knock take 1.5 to 5, of a drum 5.7 or more.
+            let long = |part: f64| own.length(ms - 10., ms + 60., part);
+            let plain = level > -20. && share > 0.22 && rise > 5. && long(0.9) > 8.5;
+            let soft = level > -36. && share > 0.09 && rise > 10. && long(0.7) > 5.;
+            let part = |low: &Loudness| low.between(ms, ms + 60.) / own.between(ms, ms + 60.);
+            if part(&deep) < 0.18 {
                 row[3] = 0.;
             }
-            real.then_some((row, level))
+            ((plain || soft) && part(&body) > 0.09).then_some((row, level))
         })
         .collect();
     // How hard each was struck, next to the hard ones of the song.
@@ -232,6 +249,54 @@ mod tests {
         assert!(rows.len() == 4 && rows[0][3] == 0. && rows[2][3] > 0. && rows[3][3] > 0., "every tom counts, the low ones are deep: {rows:?}");
         assert_eq!(struck(&rest, &rest.iter().map(|v| 0.04 * v).collect::<Vec<_>>()).unwrap().len(), 0);
         assert_eq!(struck(&[0.; 4800], &[0.; 4800]).unwrap().len(), 0);
+    }
+
+    /// Drums struck softly in a soft opening count, though the song is far louder later. What its soft notes leave behind does not,
+    /// nor the short knock some of them start with.
+    #[test]
+    fn soft_drums_count_in_a_soft_opening() {
+        let (mut drums, mut rest) = (vec![0.; SR * 12], vec![0.; SR * 12]);
+        for i in 0..22 {
+            let (at, hard) = (0.5 + 0.5 * f64::from(i), if i < 14 { 0.05 } else { 1. });
+            put(&mut rest, at + 0.2, 0.25, |t| hard * note(t, 220. + 30. * f64::from(i % 5)));
+            if i % 2 == 0 {
+                put(&mut drums, at, 0.45, |t| hard * if i % 4 == 0 { kick(t) } else { snare(t) });
+            } else {
+                put(&mut rest, at, 0.25, |t| 2. * hard * note(t, 330.));
+                put(&mut drums, at, 0.1, |t| 1.1 * hard * (std::f64::consts::TAU * 1700. * t).sin() * (-t / 0.005).exp());
+            }
+        }
+        let song: Vec<f32> = drums.iter().zip(&rest).map(|(d, r)| d + r).collect();
+        let heard: Vec<f32> = drums.iter().zip(&rest).map(|(d, r)| d + 0.15 * r).collect();
+        let rows = struck(&song, &heard).unwrap();
+        let times: Vec<f64> = rows.iter().map(|r| f64::from(r[0]) / FINE as f64).collect();
+        assert!(times.len() == 11 && times.iter().enumerate().all(|(i, t)| (t - 0.5 - i as f64).abs() < 0.012), "{times:?}");
+        assert!(rows[0][1] < 0.6 * rows[8][1], "a soft one stays soft: {rows:?}");
+    }
+
+    /// A click, a metronome's too, and a hi-hat are no drums, however quiet it is around them. A rim shot is one, short as it is,
+    /// whenever it starts: hits are found in steps of four thousandths of a second.
+    #[test]
+    fn clicks_and_hats_are_no_drums() {
+        let (mut drums, mut want) = (vec![0.; SR * 16], vec![]);
+        for i in 0..20 {
+            let at = 0.5 + 0.5011 * f64::from(i);
+            match i % 5 {
+                0 => put(&mut drums, at, 0.02, |t| 0.5 * noise(t) * (-t / 0.002).exp()),
+                1 => put(&mut drums, at, 0.04, |t| 0.4 * (std::f64::consts::TAU * 1900. * t).sin() * (-t / 0.005).exp()),
+                2 => put(&mut drums, at, 0.1, |t| 0.3 * (noise(t) - noise(t + 1. / SR as f64)) * (-t / 0.03).exp()),
+                _ => {
+                    put(&mut drums, at, 0.1, |t| 0.4 * ((3000. * t).sin() + (10_800. * t).sin()) * (-t / 0.01).exp());
+                    want.push(at);
+                }
+            }
+        }
+        for i in 0..5 {
+            put(&mut drums, 11. + f64::from(i), 0.5, kick);
+            want.push(11. + f64::from(i));
+        }
+        let times: Vec<f64> = struck(&drums, &drums).unwrap().iter().map(|r| f64::from(r[0]) / FINE as f64).collect();
+        assert!(times.len() == want.len() && times.iter().zip(&want).all(|(t, w)| (t - w).abs() < 0.012), "{times:.2?}\n{want:.2?}");
     }
 
     #[test]

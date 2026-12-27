@@ -45,11 +45,27 @@ update handling", and mid-way "make sure we add options like manual drop (hard a
   four-minute song, no new library. Demucs is better known, but nobody grants a licence for its weights. The other three networks take
   four times as long and change about 4 % of the hits, so only the drum one is kept (39 MB of a download of 146 MB, in `%LOCALAPPDATA%\WaveForm\drums`).
   Its inner loop is written in the processor's own instructions: the compiler made it five times as slow in `WaveForm.exe` as in a small program. Time the real program.
-- `engine/src/drums.rs` decides what is a drum: a sudden sound in the drums that is loud enough, a large enough part of what is heard, and rises out of
-  nothing. Hats and clicks are left out on purpose. Its hits are kept for each song in `.cache/analysis-rs/drums-v1-*.json`: change the rule, change the number.
-- Measured on five made-up songs whose drums are known: 209 of 213 drums found, at most 4 ms off, with 1 false one in 781 notes and clicks.
-  Every sudden sound, as before: 207 of 213, with 387 false ones. The four it misses are toms.
-- On seven real songs, listened to and not rendered, about half of the strong hits the looks answered were no drums.
+- `engine/src/drums.rs` decides what is a drum: a sudden sound in the drums that is a large enough part of what is heard and rises out of what was there before.
+  A soft one counts too, but it must rise out of nothing. What is over in a hundredth of a second is a click, or the knock some notes start with, and what has
+  hardly anything below 2500 Hz is a hi-hat or a cymbal: they are left out on purpose. Its hits are kept for each song in
+  `.cache/analysis-rs/drums-v3-*.json`: change the rule, change the number.
+- The first rule (`f11de61`) missed soft drums and took clicks and hi-hats in quiet passages for drums; the user asked to "fix the Real Drums as needed" (2026-12-26).
+  Measured with `WaveForm.exe` on 78 made-up songs whose drums are known, with 11,100 notes, clicks and hi-hats among them:
+
+  | | Drums found | Other sounds taken for drums |
+  |---|---|---|
+  | First rule | 2698 of 3427 | 184 |
+  | Now | 3064 of 3427 | 37 |
+  | First rule, on the ten songs that nothing was chosen with (rooms with echo, voices, bells, knocks) | 295 of 512 | 24 |
+  | Now, on the same ten | 363 of 512 | 18 |
+
+  It misses drums of which the model leaves little or nothing (high toms, soft drums under other sounds) and some soft claps. What it still takes for a drum is
+  mostly a click together with a hard marimba or string note.
+- On seven real songs, listened to and not rendered: 48 soft hits more than with the first rule, 6 hi-hats and cymbals fewer, all others exactly as hard as before.
+  Without real drums, about half of the strong hits the looks answer there are no drums.
+- Tried and left out: looking further back for the quiet before a hit (9 more drums in the 78 songs for 3 more false ones); one limit of loudness for all hits (what
+  it adds in the real songs does not come back in the bars around it, as drums do); the length of only what a hit adds (it drops hits that fall on the same beat
+  of every bar).
 - The finder of drops and kicks (`structure.rs`, `drops.rs`, `beats.rs`, `hits.rs`, `onsets.rs`) is unchanged.
 - The user has not judged it on a song of their own yet.
 
