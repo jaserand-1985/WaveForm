@@ -120,6 +120,12 @@ pub enum Msg {
     },
     /// How much the speech files an older WaveForm left take, in bytes.
     OldSpeech(u64),
+    /// The model that tells drums from other sounds: here or not, and what is left to download (`drums`).
+    Drums(Result<Value, String>),
+    DrumsProgress {
+        done: f64,
+        total: f64,
+    },
 }
 
 /// The program that is the engine, and the folder it works in: `config.toml`, `shaders\` and `assets\`, and what it
@@ -719,6 +725,20 @@ impl Engine {
                 send(Msg::SpeechProgress { done: n("done"), total: n("total") });
             },
             Msg::Speech,
+        );
+    }
+
+    /// Whether the model that tells drums from other sounds is here; with `fetch`, downloads it first.
+    pub fn drums(&self, fetch: bool) {
+        let send = self.sender();
+        self.ask_with_progress(
+            "drums",
+            json!({"fetch": fetch}),
+            move |line| {
+                let n = |k: &str| line.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+                send(Msg::DrumsProgress { done: n("done"), total: n("total") });
+            },
+            Msg::Drums,
         );
     }
 

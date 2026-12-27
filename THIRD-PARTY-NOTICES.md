@@ -28,6 +28,15 @@ Not in the installer. When asked to (Settings, Lyrics), WaveForm downloads these
 | The Vulkan part of ggml, from [llama.cpp](https://github.com/ggml-org/llama.cpp) | b12359 | MIT |
 | Whisper large-v3 turbo with 8-bit weights ([ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp)) | commit 5359861 | MIT (OpenAI's Whisper weights) |
 
+## The drum model (downloaded on request)
+
+Not in the installer. When asked to (Settings, Real drums), WaveForm downloads this from Deezer's own release page, checks its
+SHA-256 (`engine/src/drums.rs`) and keeps the drum network of it in `%LOCALAPPDATA%\WaveForm\drums`:
+
+| Component | Version | Licence |
+|-----------|---------|---------|
+| [Spleeter](https://github.com/deezer/spleeter)'s 4-stem model (© 2019-present Deezer SA) | v1.4.0 | MIT, code and models: Hennequin, Khlif, Voituret and Moussallam, "Spleeter: a fast and efficient music source separation tool with pre-trained models", Journal of Open Source Software 5(50), 2020 |
+
 ## The app (WaveForm.exe)
 
 Built from Rust crates under MIT, Apache-2.0, BSD, Zlib and similar licences: for the window egui, eframe, egui_extras and
@@ -43,6 +52,7 @@ Parts of the engine are Rust versions of work by others, made to give the same r
 | `engine/src/pillow.rs` | the resizing, blur and grey conversion of Pillow (© 1997-2011 Secret Labs AB, 1995-2011 Fredrik Lundh and contributors, 2010 Jeffrey 'Alex' Clark and contributors) | MIT-CMU (HPND) |
 | `engine/src/listen.rs` | faster-whisper, and Whisper by OpenAI | MIT |
 | `engine/src/difflib.rs` | Python's `difflib` | PSF License |
+| `engine/src/separate.rs` | the network of Deezer's Spleeter, as its model expects it | MIT |
 | `engine/src/sampling.rs` | the random numbers of NumPy (© 2005-2025 NumPy Developers) | BSD-3-Clause |
 
 Portions of this software are copyright © The FreeType Project (<https://www.freetype.org>). All rights reserved.

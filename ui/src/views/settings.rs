@@ -44,7 +44,7 @@ impl App {
         self.settings_dirty = Some(std::time::Instant::now());
     }
 
-    fn get_bool(&self, path: &[&str], default: bool) -> bool {
+    pub fn get_bool(&self, path: &[&str], default: bool) -> bool {
         get(&self.settings, path).and_then(Value::as_bool).unwrap_or(default)
     }
 
@@ -426,6 +426,10 @@ impl App {
                     self.old_speech_row(ui);
                 });
             }
+        });
+
+        Self::section(ui, "Drums", "What moves with the drums, in every look.", |ui| {
+            Self::row(ui, "Real drums", "Only a song's drums move it: no notes, voices or clicks. Notes still light up the pictures", |ui| self.drums_row(ui));
         });
 
         Self::section(ui, "Start and end", "How each video begins and ends.", |ui| {

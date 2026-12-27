@@ -530,6 +530,7 @@ The scene file is compiled once more for each, with one name defined:
 - The camera: `u_eye`, `u_right`, `u_up`, `u_ahead`, `u_focal`. The ray through `p` goes along `u_focal * u_ahead + p.x * u_right + p.y * u_up`.
 - `u_tape` with `u_tape_pace` is the whole song, so a look can show what was heard at any moment (`heard()` in First Light): how hard the drums hit
   (against those within a few seconds, so a song that is loud all through still has drums), the bass, how loud it is, the number of the last hit.
+  With `[timing] real_drums` its drums and `u_kick` answer kicks and low toms, snares and high toms about half as much, and nothing else (`engine/src/drums.rs`).
 - A copy that is small against its way from one sub-frame to the next would be a trail of dots: it is left out. Where all of them rush by, as when
   the eye goes through the rings, the frame is made of up to four times as many pictures.
 - What it costs: 15 to 26 ms a frame at 1440p with 4 samples on an RTX 2060 SUPER, and about 3 s for the maps when the look is chosen.

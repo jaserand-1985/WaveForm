@@ -43,7 +43,9 @@ fn lift_runs(values: &mut [f32], times: &[f64]) {
     }
 }
 
-pub(crate) fn weights(hits: &[[f32; 6]], ticks: &[usize], bass: &[f32], beats: &BeatMap) -> Vec<Weight> {
+/// How much each hit moves a look: the deep ones do. Where the hits are the song's `real` drums, a snare or a high tom
+/// lights it too, softer than a kick and without a push of the camera.
+pub(crate) fn weights(hits: &[[f32; 6]], ticks: &[usize], bass: &[f32], beats: &BeatMap, real: bool) -> Vec<Weight> {
     let times: Vec<_> = ticks.iter().map(|&t| t as f64 / 240.).collect();
     let on: Vec<_> = times.iter().map(|&t| beats.offset(t).is_none_or(|d| d.abs() < 0.05)).collect();
     let jumps: Vec<_> = hits.iter().filter(|h| h[3] > 0.).map(|h| h[3] as f64).collect();
@@ -52,7 +54,7 @@ pub(crate) fn weights(hits: &[[f32; 6]], ticks: &[usize], bass: &[f32], beats: &
     let kicks: Vec<_> = hits
         .iter()
         .enumerate()
-        .map(|(i, h)| if h[3] <= 0. && on[i] && h[4] >= 15. && h[5] >= 12. { 0.4 + 0.5 * ((h[4] - 15.) / 15.).clamp(0., 1.) } else { h[3] })
+        .map(|(i, h)| if !real && h[3] <= 0. && on[i] && h[4] >= 15. && h[5] >= 12. { 0.4 + 0.5 * ((h[4] - 15.) / 15.).clamp(0., 1.) } else { h[3] })
         .collect();
     let peak: Vec<_> = ticks
         .iter()
@@ -76,6 +78,13 @@ pub(crate) fn weights(hits: &[[f32; 6]], ticks: &[usize], bass: &[f32], beats: &
             }
         })
         .collect();
+    let snares: Vec<_> = hits.iter().filter(|h| real && h[3] <= 0.).map(|h| h[1] as f64).collect();
+    if !snares.is_empty() {
+        let hard = quantile(&snares, 0.9).max(0.65) as f32;
+        for (light, h) in light.iter_mut().zip(hits).filter(|(_, h)| h[3] <= 0.) {
+            *light = 0.6 * ((h[1] - 0.4) / (hard - 0.4)).clamp(0., 1.);
+        }
+    }
     lift_runs(&mut light, &times);
     lift_runs(&mut zoom, &times);
     let mut out: Vec<Weight> = Vec::with_capacity(hits.len());
@@ -272,7 +281,7 @@ mod tests {
     #[test]
     fn quick_kicks_share_weight_but_wind_up_only_with_room() {
         let hits = [[60., 1., 1., 1., 0., 0.], [66., 0.5, 0.5, 0.42, 0., 0.], [72., 0.4, 0.2, 0.41, 0., 0.]];
-        let w = weights(&hits, &[240, 264, 288], &[1.; 90], &beat_map(&[], 60));
+        let w = weights(&hits, &[240, 264, 288], &[1.; 90], &beat_map(&[], 60), false);
         assert!(w[1].light >= 0.6 * w[0].light && w[2].light >= 0.6 * w[0].light);
         assert_eq!((w[0].snap, w[1].snap, w[2].snap), (0.4, 0.4, 1.));
         assert_eq!((w[0].wind, w[1].wind, w[2].wind), (1., 0., 0.));
@@ -282,8 +291,20 @@ mod tests {
     fn hidden_kicks_need_attack_decay_and_beat_alignment() {
         let drums: Vec<_> = (0..80).map(|i| [(i * 30) as f32, 1., 1., 1.]).collect();
         let hits = [[60., 0.5, 0.6, 0., 25., 22.], [69., 0.5, 0.6, 0., 25., 22.], [90., 0.5, 0.6, 0., 25., 8.]];
-        let w = weights(&hits, &[240, 276, 360], &[0.8; 120], &beat_map(&drums, 60));
+        let w = weights(&hits, &[240, 276, 360], &[0.8; 120], &beat_map(&drums, 60), false);
         assert!(w[0].zoom > 0.);
         assert_eq!((w[1].zoom, w[2].zoom), (0., 0.));
+    }
+
+    /// A kick, a hard snare and a soft one, struck on the beat. The snares are such that the test above would take them for hidden kicks.
+    #[test]
+    fn among_real_drums_a_snare_gives_light_and_no_push() {
+        let drums: Vec<_> = (0..80).map(|i| [(i * 30) as f32, 1., 1., 1.]).collect();
+        let hits = [[60., 1.4, 1., 1.4, 25., 22.], [90., 1., 1., 0., 25., 22.], [120., 0.6, 1., 0., 25., 22.]];
+        let w = |real| weights(&hits, &[240, 360, 480], &[0.8; 160], &beat_map(&drums, 60), real);
+        let [kick, hard, soft] = &w(true)[..] else { panic!() };
+        assert!(kick.light == 1. && (hard.light - 0.6).abs() < 0.07 && soft.light < 0.4 * hard.light && soft.light > 0., "{} {}", hard.light, soft.light);
+        assert!(kick.zoom > 0. && hard.zoom == 0. && soft.zoom == 0.);
+        assert!(w(false)[1].zoom > 0.);
     }
 }

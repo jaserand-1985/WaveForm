@@ -12,6 +12,7 @@ use sha1::{Digest, Sha1};
 
 use crate::config;
 use crate::cover;
+use crate::drums;
 use crate::encode::{self, GpuEncoder};
 use crate::flash::{self, CELLS};
 use crate::footage;
@@ -563,6 +564,7 @@ impl Film<'_> {
         let mut files = vec![self.song.path.clone(), lyrics::path_for(self.root, title), self.root.join("palettes.json")];
         files.extend(std::env::current_exe());
         files.extend(logo::wanted(self.root, self.cfg));
+        files.extend((self.cfg["timing"]["real_drums"] == true).then(drums::model));
         files.extend(footage::of(self.cfg, title).into_iter().map(|piece| piece.file));
         let mut folders = vec![self.root.join("shaders")];
         while let Some(folder) = folders.pop() {

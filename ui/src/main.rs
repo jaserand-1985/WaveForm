@@ -248,6 +248,8 @@ pub struct App {
     /// The timings kept on disk because they could not be saved (a crash, a close) were sent again this run.
     unsaved_sent: bool,
     pub speech: views::lyrics::Speech,
+    /// The model that tells drums from other sounds (Settings, Real drums).
+    pub drums: views::lyrics::Speech,
     screenshot: Option<(PathBuf, Instant)>,
     /// Renders started; the last one is `run`'s id.
     pub runs: u64,
@@ -426,6 +428,7 @@ impl App {
             was_typing: false,
             unsaved_sent: false,
             speech: views::lyrics::Speech::default(),
+            drums: views::lyrics::Speech::default(),
             screenshot: None,
             runs: 0,
             settings_in_flight: 0,
@@ -778,8 +781,10 @@ impl App {
             Msg::LyricTiming { song, result } => self.lyric_timing_saved(song, result),
             Msg::LyricsProgress { song, frac } => self.lyrics_progress(song, frac),
             Msg::Speech(result) => self.speech_arrived(result),
-            Msg::SpeechProgress { done, total } => self.speech_progress(done, total),
+            Msg::SpeechProgress { done, total } => self.speech.progress(done, total),
             Msg::OldSpeech(bytes) => self.speech.old = bytes,
+            Msg::Drums(result) => self.drums_arrived(result),
+            Msg::DrumsProgress { done, total } => self.drums.progress(done, total),
             Msg::CoversDone => {
                 // A song the engine gave no answer for (it stopped part way) has no cover: no endless shimmer.
                 if let Some(info) = &self.info {
@@ -2748,10 +2753,11 @@ mod screen {
         s.settle();
         assert_eq!(now(&s), before, "nothing has changed");
         type Change<'a> = &'a dyn Fn(&mut Screen);
-        let changes: [(&str, Change, bool); 3] = [
+        let changes: [(&str, Change, bool); 4] = [
             ("the clip", &|_| write(&clip, 300), false),
             ("the song", &|_| write(&song, 300), true),
             ("trim_silence", &|s| s.app.settings["timing"]["trim_silence"] = json!(false), true),
+            ("real_drums", &|s| s.app.settings["timing"]["real_drums"] = json!(true), true),
         ];
         for (what, change, others) in changes {
             change(&mut s);

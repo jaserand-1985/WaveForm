@@ -115,11 +115,16 @@ before there were pieces has its file's path alone, which begins with the song.
 | Key | What it holds |
 | --- | --- |
 | `fps`, `frames`, `seconds` | the frames that the video will have |
-| `drums` | `[seconds, how strong, 1 for a deep one … 0 for a high one]`, each hit |
+| `drums` | `[seconds, how strong, 1 for a deep one … 0 for a high one]`, each hit: every sudden sound, notes too, or the song's drums only (below) |
+| `real_drums` | whether `drums` and the curve `kick` are the song's real drums |
 | `drops`, `parts` | the drops (each with where it ends), and the song's parts from its opening to its ending |
 | `curves` | a number for each frame, 0 to about 1: `level`, `bass`, `mid`, `high`, `energy`, `loud`, `kick`, `hit`, `build`, `impact` |
 
 The drops are the ones the song's other looks use, those set by ear in the Drops sheet too.
+
+**A drum in the picture must move on drums only.** Ask for `"real_drums": true`: then `drums` holds the song's kicks, snares and toms, and no
+note, voice or click. Without it the switch in Settings (Real drums) decides. It needs the drum model, which `drums` with `"fetch": true`
+downloads once (146 MB). For light that should answer notes as well, write the song down a second time with `"real_drums": false`.
 
 ## What such a video needs
 

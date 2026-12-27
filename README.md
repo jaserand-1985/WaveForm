@@ -271,6 +271,8 @@ Everything is saved as you change it.
   that is sung from its first seconds has it at the end instead.
 - **Lyrics:** on or off, the style, and the speech model that times them. If an older WaveForm left its speech files
   (1.7 GB, no longer used), they are shown here with a button to delete them.
+- **Real drums:** what moves with the drums answers kicks, snares and toms only, and no notes, voices or clicks. The first time
+  it asks to download the model that tells them apart (146 MB, once; it runs on your PC and sends nothing anywhere).
 - **Start and end:** how long each video fades in from black and out to black.
 - **Encoding:** on the CPU (x264, the smallest files) or on the graphics card (NVIDIA, AMD or Intel): the same picture
   or better at every quality, in files about three times the size. 4K videos are made 1.4 to

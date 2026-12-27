@@ -537,6 +537,10 @@ if True:
         assert not T.write_if_unchanged(f, "auto again\n", "auto\n") and f.read_text(encoding="utf-8") == "[re:hand]\n", "a timing by hand was written over"
     code, out, _ = call("speech", {})                                       # a request on stdin: without one it waits for it
     assert code == 0 and isinstance(out[0]["ready"], bool) and out[0]["to_fetch"] >= 0, out
+    code, out, _ = call("drums", {})                                        # the drum model: here or not, never downloaded unasked
+    assert code == 0 and out[0]["ready"] == (out[0]["to_fetch"] == 0), out
+    code, out, _ = call("settings", {"timing": {"real_drums": True}})
+    assert code == 0 and out[0]["settings"]["timing"]["real_drums"] is True, out
     code, out, _ = call("settings", {"look": {"lyrics_room": False, "lyrics_style": "cinema"}})
     assert code == 0 and out[0]["settings"]["look"]["lyrics_room"] is False and out[0]["settings"]["look"]["lyrics_style"] == "cinema", out
     code, out, _ = call("settings", {"look": {"lyrics_style": "halo"}})

@@ -69,9 +69,14 @@ impl Download {
     }
 }
 
-fn folder() -> PathBuf {
+/// Where WaveForm keeps what it downloads.
+pub(crate) fn local() -> PathBuf {
     let base = ["LOCALAPPDATA", "USERPROFILE"].iter().find_map(|name| std::env::var_os(name).filter(|v| !v.is_empty()));
-    PathBuf::from(base.unwrap_or_default()).join("WaveForm").join("speech")
+    PathBuf::from(base.unwrap_or_default()).join("WaveForm")
+}
+
+fn folder() -> PathBuf {
+    local().join("speech")
 }
 
 /// The folder of the library that runs the model.
@@ -99,7 +104,7 @@ pub fn to_fetch() -> u64 {
 }
 
 /// `url` to `to`, checked against its SHA-256 before it takes that name. `got`: how many bytes came with each piece.
-fn download(url: &str, to: &Path, sha256: &str, got: &mut dyn FnMut(u64)) -> Result<(), String> {
+pub(crate) fn download(url: &str, to: &Path, sha256: &str, got: &mut dyn FnMut(u64)) -> Result<(), String> {
     let name = to.file_name().unwrap_or_default().to_string_lossy();
     let part = to.with_file_name(format!("{name}.part"));
     let mut file = fs::File::create(&part).map_err(|e| format!("{}: {e}", part.display()))?;
@@ -181,16 +186,21 @@ fn unzip(zip: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
     Some(files)
 }
 
+/// Runs a download and says four times a second how far it is.
+pub(crate) fn telling(fetch: impl FnOnce(&mut dyn FnMut(u64, u64)) -> Result<(), String>) -> Result<(), String> {
+    let mut last: Option<Instant> = None;
+    fetch(&mut |done, total| {
+        if done >= total || last.is_none_or(|t| t.elapsed() >= Duration::from_millis(250)) {
+            last = Some(Instant::now());
+            say(&json!({ "event": "progress", "done": done, "total": total }));
+        }
+    })
+}
+
 /// The `speech` command: is what times lyrics here. `"fetch": true` downloads what is missing first.
 pub fn command(req: &Value) -> Result<i32, String> {
-    if req.get("fetch").and_then(Value::as_bool) == Some(true) {
-        let mut last: Option<Instant> = None;
-        fetch(&mut |done, total| {
-            if done >= total || last.is_none_or(|t| t.elapsed() >= Duration::from_millis(250)) {
-                last = Some(Instant::now());
-                say(&json!({ "event": "progress", "done": done, "total": total }));
-            }
-        })?;
+    if req["fetch"] == true {
+        telling(fetch)?;
     }
     say(&json!({ "ready": ready(), "to_fetch": to_fetch() }));
     Ok(0)

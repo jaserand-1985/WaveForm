@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::api::{self, MB_PER_S, say};
 use crate::config;
 use crate::cover;
+use crate::drums;
 use crate::encode;
 use crate::looks::{self, Look, Want};
 use crate::pieces;
@@ -186,6 +187,9 @@ impl Batch<'_> {
         }
         let left = self.left(&title);
         let song = Song::open(root, path, &self.cfg)?;
+        if self.cfg["timing"]["real_drums"] == true && !drums::ready() {
+            eprintln!("{title}: moves with every sudden sound, not only the drums: the drum model is not downloaded (Settings, Real drums)");
+        }
         let (look, out) = match left {
             Some(left) => left,
             None => {

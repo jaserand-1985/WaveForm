@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::api::{self, say};
 use crate::config;
 use crate::cover;
+use crate::drums;
 use crate::looks::{self, Look};
 use crate::onsets::percentile;
 use crate::pillow;
@@ -62,7 +63,7 @@ pub(crate) struct Lane {
 }
 
 /// The file, its size and date, and whether silence at the end is cut off.
-type SongKey = (PathBuf, (u64, i64, i128), bool);
+type SongKey = (PathBuf, (u64, i64, i128), bool, bool);
 /// The picture's size, the samples and every shader file with its size and date.
 type StageKey = ((u32, u32), usize, Vec<(PathBuf, u64, Option<SystemTime>)>);
 
@@ -109,7 +110,8 @@ impl Lane {
     /// Keep the song when it is the same file, with the drops the settings give it now.
     fn hear(&mut self, root: &Path, path: &Path, cfg: &Value) -> Result<(), String> {
         let stat = config::stat_key(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let key = (config::real_path(path), stat, cfg["timing"]["trim_silence"].as_bool().unwrap_or(true));
+        let real_drums = cfg["timing"]["real_drums"] == true && drums::ready();
+        let key = (config::real_path(path), stat, cfg["timing"]["trim_silence"].as_bool().unwrap_or(true), real_drums);
         if let Some((held, song)) = &mut self.song
             && *held == key
         {

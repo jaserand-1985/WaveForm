@@ -150,7 +150,7 @@ Read `shaders/lib/common.glsl` once. It stands before every scene, and declares 
 
 | Name | Meaning | Use it for |
 |---|---|---|
-| `u_kick` | Jumps to 1 on every drum hit, gone in 0.18 s | light that strikes |
+| `u_kick` | Jumps to 1 on every deep hit, gone in 0.18 s. A hard bass note can be one too. With **Real drums** on (Settings, or `[timing] real_drums` in `config.toml`) only drums move it: a kick or a low tom to 1, a snare or a high tom to about half | light that strikes |
 | `u_hit` | The same for high sounds | sparkle |
 | `u_bass`, `u_mid`, `u_high` | How strong each band is, smooth | size, breathing |
 | `u_level`, `u_loud` | How loud, fast; how loud it sounds against the song's average (1 is average) | brightness |
@@ -420,7 +420,10 @@ WaveForm, so both move on the same drums:
 '{"song": "C:\\path\\to\\song.mp3", "fps": 60, "out": "C:\\path\\to\\score.json"}' | .\WaveForm.exe --engine --root . score
 ```
 
-`score.json` has every drum hit (`drums`), the `drops`, the `parts`, and ten `curves` with a number for each frame. `FOOTAGE.md` says what the file has to be.
+Ask for `"real_drums": true` when a drum, a hammer or a footstep in the picture moves with the drums: then `drums` holds real kicks, snares and toms only. Without it, `drums`
+holds every sudden sound, hard notes too, which is right for light.
+
+`score.json` has every hit (`drums`), the `drops`, the `parts`, and ten `curves` with a number for each frame. `FOOTAGE.md` says what the file has to be.
 
 ## 7. The toolbox, and a whole scene made with it
 

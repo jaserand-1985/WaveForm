@@ -32,7 +32,8 @@ pub struct Sheet {
     pub editor_on_start: bool,
 }
 
-/// The speech model that times lyrics: Settings and the Lyrics sheet both show it.
+/// A model that is downloaded on request: the speech model, which times lyrics (Settings and the Lyrics sheet both show it), and
+/// the one that tells drums from other sounds (Settings).
 #[derive(Default)]
 pub struct Speech {
     /// None until the engine has said.
@@ -46,6 +47,51 @@ pub struct Speech {
     /// "Delete them…" was clicked once: the second click deletes.
     delete_asked: bool,
     asked: bool,
+}
+
+impl Speech {
+    /// What the engine says of it. Whether that was the end of a download.
+    fn arrived(&mut self, result: Result<Value, String>) -> bool {
+        match result {
+            Ok(v) => {
+                self.ready = v.get("ready").and_then(Value::as_bool);
+                self.to_fetch = v.get("to_fetch").and_then(Value::as_f64).unwrap_or(0.0);
+            }
+            Err(message) => self.error = Some(message),
+        }
+        self.fetching.take().is_some()
+    }
+
+    pub fn progress(&mut self, done: f64, total: f64) {
+        if self.fetching.is_some() {
+            self.fetching = Some((done, total));
+        }
+    }
+
+    /// Its state in one line: how far the download is, or the way to start one. Whether that was clicked.
+    fn row(&self, ui: &mut egui::Ui, name: &str, about: &str, why: &str) -> bool {
+        if let Some((done, total)) = self.fetching {
+            ui.vertical(|ui| {
+                views::quiet(ui, format!("Downloading the {name}: {} of {}", gb(done), gb(total.max(done))));
+                ui.allocate_ui(Vec2::new(ui.available_width().min(260.0), 10.0), |ui| views::progress_bar(ui, (done / total.max(1.0)) as f32));
+            });
+            return false;
+        }
+        let mut clicked = false;
+        match self.ready {
+            Some(true) => {
+                ui.label(RichText::new("Downloaded").color(TEXT)).on_hover_text(about);
+            }
+            Some(false) => clicked = views::accent_button(ui, &format!("Download ({})", gb(self.to_fetch)), true).on_hover_text(why).clicked(),
+            None => {
+                views::quiet(ui, "Looking…");
+            }
+        }
+        if let Some(error) = &self.error {
+            ui.label(RichText::new(error).font(theme::small()).color(ERROR));
+        }
+        clicked
+    }
 }
 
 fn style_name(style: &str) -> &'static str {
@@ -237,55 +283,49 @@ impl App {
     }
 
     pub fn speech_arrived(&mut self, result: Result<Value, String>) {
-        let was_fetching = self.speech.fetching.take().is_some();
-        match result {
-            Ok(v) => {
-                self.speech.ready = v.get("ready").and_then(Value::as_bool);
-                self.speech.to_fetch = v.get("to_fetch").and_then(Value::as_f64).unwrap_or(0.0);
-            }
-            Err(message) => self.speech.error = Some(message),
-        }
-        if was_fetching && self.lyrics.open {
+        if self.speech.arrived(result) && self.lyrics.open {
             self.lyrics.state = None;
             self.change_lyrics(json!({}));
-        }
-    }
-
-    pub fn speech_progress(&mut self, done: f64, total: f64) {
-        if self.speech.fetching.is_some() {
-            self.speech.fetching = Some((done, total));
         }
     }
 
     /// The speech model's state and the way to get it: one line, for Settings and the sheet.
     pub fn speech_row(&mut self, ui: &mut egui::Ui) {
         self.ask_speech();
-        if let Some((done, total)) = self.speech.fetching {
-            ui.vertical(|ui| {
-                views::quiet(ui, format!("Downloading the speech model: {} of {}", gb(done), gb(total.max(done))));
-                ui.allocate_ui(Vec2::new(ui.available_width().min(260.0), 10.0), |ui| views::progress_bar(ui, (done / total.max(1.0)) as f32));
-            });
+        let why = "Once. It listens to a song to time its lyrics, on this PC; nothing is sent anywhere.";
+        if self.speech.row(ui, "speech model", "Whisper large-v3 turbo, run on this PC", why) {
+            self.fetch_speech();
+        }
+    }
+
+    /// Whether what moves on the drums answers real drums only: the switch, or before it the way to get the model for it.
+    pub fn drums_row(&mut self, ui: &mut egui::Ui) {
+        if !std::mem::replace(&mut self.drums.asked, true)
+            && let Some(engine) = &self.engine
+        {
+            engine.drums(false);
+        }
+        if self.drums.ready == Some(true) && self.drums.fetching.is_none() {
+            let mut on = self.get_bool(&["timing", "real_drums"], false);
+            if views::toggle(ui, &mut on, "Real drums").changed() {
+                self.set_setting(&["timing", "real_drums"], json!(on));
+            }
+            ui.label(RichText::new(if on { "Kicks, snares and toms only" } else { "Every sudden sound, notes too" }).color(TEXT));
             return;
         }
-        match self.speech.ready {
-            Some(true) => {
-                ui.label(RichText::new("Downloaded").color(TEXT)).on_hover_text("Whisper large-v3 turbo, run on this PC");
-            }
-            Some(false) => {
-                let label = format!("Download ({})", gb(self.speech.to_fetch));
-                if views::accent_button(ui, &label, true)
-                    .on_hover_text("Once. It listens to a song to time its lyrics, on this PC; nothing is sent anywhere.")
-                    .clicked()
-                {
-                    self.fetch_speech();
-                }
-            }
-            None => {
-                views::quiet(ui, "Looking…");
-            }
+        let why = "Once. It takes a song's drums out of the rest of its sound, on this PC; nothing is sent anywhere.";
+        if self.drums.row(ui, "drum model", "", why)
+            && let Some(engine) = &self.engine
+        {
+            (self.drums.fetching, self.drums.error) = (Some((0.0, self.drums.to_fetch)), None);
+            engine.drums(true);
         }
-        if let Some(error) = &self.speech.error {
-            ui.label(RichText::new(error).font(theme::small()).color(ERROR));
+    }
+
+    /// Who downloads the drum model wants real drums: they are on from then.
+    pub fn drums_arrived(&mut self, result: Result<Value, String>) {
+        if self.drums.arrived(result) && self.drums.ready == Some(true) {
+            self.set_setting(&["timing", "real_drums"], json!(true));
         }
     }
 

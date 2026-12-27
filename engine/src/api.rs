@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 use crate::config;
 use crate::cover;
 use crate::drops::{self, Mark};
+use crate::drums;
 use crate::encode;
 use crate::footage::{self, Footage, Piece};
 use crate::gpu;
@@ -86,6 +87,7 @@ const SETTINGS_RULES: &[(&[&str], SettingRule)] = &[
     (&["video", "quality"], SettingRule::Str),
     (&["video", "encoder"], SettingRule::StrEnum(&["cpu", "gpu"])),
     (&["timing", "drops"], SettingRule::Bool),
+    (&["timing", "real_drums"], SettingRule::Bool),
     (&["timing", "fade_in"], SettingRule::FloatRange(0.0, 10.0)),
     (&["timing", "fade_out"], SettingRule::FloatRange(0.0, 10.0)),
     (&["timing", "trim_silence"], SettingRule::Bool),
@@ -883,7 +885,8 @@ pub fn cmd_footage(root: &Path, req: &Value) -> Result<i32, String> {
     let quality = req.get("quality").and_then(Value::as_str).or(cfg["video"]["quality"].as_str()).unwrap_or("high");
     let fps = cfg["quality"][quality]["fps"].as_u64().ok_or_else(|| format!("no quality called \"{quality}\""))? as usize;
     let look = req.get("look").and_then(Value::as_str).map(|look| footage_look(root, &cfg, look, req)).transpose()?;
-    let track = Track::decode(&song, cfg["timing"]["trim_silence"].as_bool().unwrap_or(true))?;
+    let mut track = Track::decode(&song, cfg["timing"]["trim_silence"].as_bool().unwrap_or(true))?;
+    track.hear_drums(root, &song, &cfg)?;
     let (film, on_screen) = footage_in(root, &cfg, (&song, &track), look.as_ref(), fps, &pieces)?;
     let (told, seconds) = (film.told(), on_screen.len() as f64 / fps as f64);
     if req.get("set").is_some() {
@@ -977,12 +980,20 @@ pub fn cmd_score(root: &Path, req: &Value) -> Result<i32, String> {
     let asked = req.get("song").and_then(Value::as_str).ok_or("missing: 'song'")?;
     let out = PathBuf::from(req.get("out").and_then(Value::as_str).ok_or("missing: 'out'")?);
     let fps = req.get("fps").and_then(Value::as_u64).unwrap_or(RATE as u64) as usize;
-    let cfg = config::load(None, root, true)?;
+    let mut cfg = config::load(None, root, true)?;
+    if let Some(real) = req.get("real_drums").and_then(Value::as_bool) {
+        if real && !drums::ready() {
+            return Err("the drum model is not downloaded (Settings, Real drums, or the command drums with \"fetch\": true)".into());
+        }
+        cfg["timing"]["real_drums"] = json!(real);
+    }
+    let real_drums = cfg["timing"]["real_drums"] == true && drums::ready();
     let path = if Path::new(asked).is_file() { PathBuf::from(asked) } else { find_song_path(root, asked)? };
     let song = Song::open(root, &path, &cfg)?;
-    let score = score::write(&song.title, &song.track.analysis, &song.events, fps)?;
+    let mut score = score::write(&song.title, &song.track.analysis, &song.events, fps)?;
+    score["real_drums"] = json!(real_drums);
     config::write_atomic(&out, score.to_string().as_bytes()).map_err(|e| format!("{}: {e}", out.display()))?;
-    say(&json!({ "path": out.to_string_lossy(), "fps": fps, "frames": score["frames"], "seconds": score["seconds"] }));
+    say(&json!({ "path": out.to_string_lossy(), "fps": fps, "frames": score["frames"], "seconds": score["seconds"], "real_drums": real_drums }));
     Ok(0)
 }
 
@@ -1123,8 +1134,9 @@ pub fn dispatch(root: &Path, cmd: &str, req: &Value) -> i32 {
         "render" => run::render(root, req),
         "lyrics" => lyric_sheet::command(root, req),
         "speech" => speech::command(req),
+        "drums" => drums::command(req),
         listener::COMMAND => listener::command(req),
-        _ => Err("say what to do: info, render, still, stills, play, covers, settings, timeline, drops, audio, lyrics, speech, colors, footage, score, encoders or checks"
+        _ => Err("say what to do: info, render, still, stills, play, covers, settings, timeline, drops, audio, lyrics, speech, drums, colors, footage, score, encoders or checks"
             .to_string()),
     };
     match res {

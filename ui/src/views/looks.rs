@@ -754,7 +754,7 @@ impl App {
             let fps = info.qualities.get(&quality).map_or(0, |q| q.fps);
             (quality, fps)
         });
-        let timing = ["/timing/drops", "/timing/trim_silence"].map(|path| self.settings.pointer(path));
+        let timing = ["/timing/drops", "/timing/trim_silence", "/timing/real_drums"].map(|path| self.settings.pointer(path));
         let look = json!([set.look, set.drop, set.parts, song.drops, song.kept, timing, fps]).to_string();
         let file = (song.file.clone(), crate::cache::stamp(song.file.as_ref()));
         let asked = Question { song: song.title.clone(), file, pieces: song.footage.clone(), stamps: stamps(&song.footage), look };
@@ -1001,7 +1001,7 @@ impl App {
             mark.map_or(String::new(), |p| format!("{:?}", crate::cache::stamp(&waveform_engine::logo::place(&root, p)))),
             setting("/look/circle"),
             ring_of(&set.look, set.ring.as_ref()), // the ring chosen for this look: its pictures only
-            setting("/timing/drops") + &setting("/timing/trim_silence"),
+            setting("/timing/drops") + &setting("/timing/trim_silence") + &setting("/timing/real_drums"),
             setting("/react"), // camera, kick brightness and drop flash change the picture too
             song.drops.as_ref().map_or(String::new(), |d| d.to_string()),
             song.kept.as_ref().map_or(String::new(), |d| d.to_string()), // the finder's drops it keeps as found

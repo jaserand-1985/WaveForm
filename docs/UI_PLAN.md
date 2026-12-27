@@ -111,7 +111,7 @@ The settings object (all optional; anything else is refused with a sentence that
 
     {"songs_dir": "...", "output_dir": "...",
      "video":  {"quality": "high"},
-     "timing": {"drops": true, "fade_in": 1.5, "fade_out": 3.0, "trim_silence": true},
+     "timing": {"drops": true, "real_drums": false, "fade_in": 1.5, "fade_out": 3.0, "trim_silence": true},
      "react":  {"camera": 1.0, "kick_light": 1.0, "flash": 1.0},
      "look":   {"default": "emblem", "emblem_colors": "cover", "circle": true, "rings": {"clouds": "spikes"}, "title_pairing": false},
      "title":  {"show": "intro", "artist": "StaticTrapeze"}}
@@ -257,6 +257,7 @@ Drops are on or off per song, in the Drops sheet ("Drops in this song"): off sav
 | The default look | which version "Default" means (three tiles); its colours: From each cover / The channel's own | `look.default`, `look.emblem_colors` |
 | The picture | Ring round the cover (toggle); Title card: at the start (a song sung within its first 5 s has it at the end, after the last line) / always / never; artist name | `look.circle`, `title.show`, `title.artist` |
 | Glass logo | Its picture as it stands (a PNG with a clear background; Choose, Remove; why one cannot be used), then Opening, Circles, Ending and Colors, each on until switched off | `logo.picture`, `logo.opening`, `logo.circle`, `logo.credits`, `logo.recolor` |
+| Drums | Real drums: the download of its model, then the switch (`drums` command: `ready`, `to_fetch`; `"fetch": true` downloads) | `timing.real_drums` |
 | Start and end | Fade in, Fade out (seconds). The silent tail is cut by the engine, no switch (`timing.trim_silence` in config.toml) | `timing.fade_in`, `timing.fade_out` |
 | Encoding | Encoded on: CPU / Graphics card, and what this PC has (the engine's `encoders`, asked the first time Settings open: "This PC's: AMD", none, or looking) | `video.encoder` (`cpu`, `gpu`) |
 | Songs and videos | Songs come from, Videos go to, each with Change… and Open; the songs dropped on the window, with Take them off the list | `songs_dir`, `output_dir`, `added_songs` |

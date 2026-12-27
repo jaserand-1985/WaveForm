@@ -1,7 +1,7 @@
 //! Convert a single audio analysis into the frame data for each output quality.
 use crate::analyze::{Levels, RATE, follow};
 use crate::beats::{self, BeatMap};
-use crate::{api, config, drops, hits, onsets, structure};
+use crate::{api, config, drops, drums, hits, onsets, structure};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::Path;
@@ -23,6 +23,15 @@ pub struct Track {
 impl Track {
     pub fn decode(path: &Path, trim: bool) -> Result<Self, String> {
         Self::listen(crate::analyze::decode_stereo(path)?, trim)
+    }
+
+    /// Where the settings ask for real drums (`[timing] real_drums`), only those are the song's hits from here on. Without the model
+    /// for it all sudden sounds stay.
+    pub fn hear_drums(&mut self, root: &Path, song: &Path, cfg: &Value) -> Result<(), String> {
+        if cfg["timing"]["real_drums"] == true && drums::ready() {
+            self.analysis.only(drums::hits(root, song, &self.pcm)?);
+        }
+        Ok(())
     }
 
     pub fn listen(pcm: Vec<[f32; 2]>, trim: bool) -> Result<Self, String> {
@@ -76,6 +85,8 @@ pub struct Analysis {
     pub(crate) levels: Levels,
     pub(crate) music: structure::Music,
     pub(crate) hits: Vec<[f32; 6]>,
+    /// Whether the hits are the song's real drums and nothing else.
+    real: bool,
     high: Vec<(usize, f32)>,
     pub found: Vec<drops::Found>,
     beats: OnceLock<BeatMap>,
@@ -90,7 +101,15 @@ impl Analysis {
         let mut hits = hits::detect(mono)?;
         hits.retain(|h| frame_at(h[0] as usize, FINE, RATE) < n);
         let high = events.high.into_iter().filter(|h| h.0 < n).collect();
-        Ok(Self { levels, music, hits, high, found, beats: OnceLock::new() })
+        Ok(Self { levels, music, hits, real: false, high, found, beats: OnceLock::new() })
+    }
+
+    /// These are the hits, and no other sudden sounds. The beats stay those of all of them: the music goes on where the drums rest.
+    fn only(&mut self, hits: Vec<[f32; 6]>) {
+        self.picture_beats();
+        let n = self.levels.curve.len();
+        self.real = true;
+        self.hits = hits.into_iter().filter(|h| frame_at(h[0] as usize, FINE, RATE) < n).collect();
     }
 
     pub fn automatic(&self) -> Vec<ExactEvent> {
@@ -174,7 +193,7 @@ impl Analysis {
             build,
             impact,
         };
-        let weights = crate::rings::weights(&hits, &ticks, &self.levels.bass, self.picture_beats());
+        let weights = crate::rings::weights(&hits, &ticks, &self.levels.bass, self.picture_beats(), self.real);
         Ok(Frames { fps, n, events, hits, ticks, scalars, weights })
     }
 }
@@ -360,6 +379,7 @@ mod tests {
                 sections: vec![],
             },
             hits: vec![],
+            real: false,
             high: vec![],
             found: vec![],
             beats: OnceLock::new(),

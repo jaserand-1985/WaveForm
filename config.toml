@@ -147,3 +147,5 @@ fade_in      = 1.5                 # seconds from black
 fade_out     = 3.0                 # seconds to black
 trim_silence = true                # cut the silent tail the old square-video pipeline padded on
 drops        = true                # false: no drop finding at all (no ring, no flash, no build-up); kicks still show
+real_drums   = false               # true: what moves on the drums answers kicks, snares and toms only, not every sudden sound.
+                                   # Needs the drum model (Settings, Real drums)

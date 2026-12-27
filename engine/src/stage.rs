@@ -36,10 +36,11 @@ pub struct Song {
 impl Song {
     pub fn open(root: &Path, path: &Path, cfg: &Value) -> Result<Self, String> {
         let name = || path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let track = Track::decode(path, cfg["timing"]["trim_silence"].as_bool().unwrap_or(true)).map_err(|e| {
+        let mut track = Track::decode(path, cfg["timing"]["trim_silence"].as_bool().unwrap_or(true)).map_err(|e| {
             eprintln!("{}: {}", name(), e.trim_end());
             format!("ffmpeg could not read {}. Is the file whole and playable?", name())
         })?;
+        track.hear_drums(root, path, cfg)?;
         let events = track.analysis.events(path, cfg)?;
         Ok(Self::new(path, track, events, cover::cover_art_cached(root, path)?))
     }
