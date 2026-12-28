@@ -10,6 +10,7 @@
 //! `--at turns` the middle of each change of look, `--at climax-2,climax+0.5` seconds from the moment a look with "climax" in its
 //! meta waits for. `parts <look> --song a.mp3` says when they are,
 //! and `--parts open=ocean,end=ocean` gives looks to parts. `--drops "80.01 climax,113 soft"` puts the song's drops there.
+//! `--footage "film.mp4@42.5"` is the song's own video for the looks that show it, from that second on.
 //! `--palette all` is the 16 named ones, and `--stops "#0d0503,#7a1a0c,#ff5a1f,#ffb02e,#fff1c9"` the song's own five colors.
 //! A scene whose file starts with `_` can be drawn too.
 //!
@@ -444,6 +445,11 @@ fn main() -> Result<(), String> {
     let root = given.get("root").map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."), PathBuf::from);
     let root = config::real_path(&root);
     let mut cfg = config::load(None, &root, true)?;
+    if let (Some(films), Some(song)) = (given.get("footage"), given.get("song")) {
+        let film = |film: &str| film.rsplit_once('@').map(|(file, at)| Some(json!({ "file": file, "at": at.parse::<f64>().ok()? })))?;
+        let films: Option<Vec<Value>> = films.split(',').map(film).collect();
+        cfg["footage"][config::stem_str(Path::new(song))] = films.ok_or("--footage is file@second, with commas between")?.into();
+    }
     if let (Some(drops), Some(song)) = (given.get("drops"), given.get("song")) {
         cfg["drops"][config::stem_str(Path::new(song))] = drops.split(',').map(str::trim).collect();
     }

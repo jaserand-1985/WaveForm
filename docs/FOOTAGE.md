@@ -55,6 +55,28 @@ rest. Which of the two draws what is decided with [UNREAL_OR_WAVEFORM.md](UNREAL
 - Its own sound is not used.
 - No text or logo of its own at the beginning: the glass logo opens over the first seconds, if Settings have one.
 
+## WaveForm's own light in the film's sky
+
+The look **Footage, open sky** (`shaders/scenes/footage_sky.glsl`) shows the same files and draws two things into their sky: stars, some of
+which brighten with the notes, and lightning that comes down behind the hills. Everything that stands before the sky stays before them.
+Beside a file `night.mp4` it looks for two more, and shows a file that has none of them as it is:
+
+- `night.sky.mp4`: as long as the film, with as many frames a second. White where nothing stands before the open sky, black where
+  something does, gray for thin cloud and the edges of things. For stars a cloud is something; for lightning, which lights the clouds, it is not.
+- `night.sky.json`: `{"fps": 30, "view": [[93.5, 0.1, 0.64, 1.0], …], "bolts": [[2.06, 110, 23, 0.85], …]}`
+  - `view`, for each frame of the film: the way the camera looks round the horizon and up from it, in degrees; half the width of the
+    picture at a distance of one (18 mm / focal length for a film 36 mm wide); and how many of the stars are out, 0 to 1. Round the horizon
+    counts from the world's x to its y. A camera that is rolled sideways has no place in it.
+  - `bolts`: the second of the film when one strikes, where round the horizon and how high above it, in degrees, and how bright (1 is a
+    near one).
+
+A strike flashes three times: at once, after 0.085 s and after 0.205 s, then glows for a second. The formula is `struck()` in the look. Let
+the other program's light follow it too: a lamp from that side, as strong, so that ground, water and people light up in the same frame.
+The camera's exposure should not follow it.
+
+A film has to show how far the song is by itself (`docs/ART_DIRECTION.md`, 4b). A song without a film shows this sky alone, and a thin moon that
+crosses it once from the first second to the last.
+
 ## In the app
 
 Pick the look, or a story that has it. The row under the gallery names the song's files, each with its beginning, size, speed and length.

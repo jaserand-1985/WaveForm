@@ -48,6 +48,7 @@ pub mod scenes;
 pub mod score;
 mod separate;
 pub mod shaders;
+pub mod sky;
 pub mod solid;
 pub mod speech;
 pub mod stage;

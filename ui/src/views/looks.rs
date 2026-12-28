@@ -12,7 +12,7 @@ use eframe::egui::{self, Rect, Vec2};
 use serde_json::json;
 
 use crate::engine::StillItem;
-use crate::model::{Info, Song, Visual};
+use crate::model::{Info, Song, Visual, is_footage};
 use crate::sets::{self, Part, Set, part_label};
 use crate::theme::{self, QUIET, R_PANEL};
 use crate::views::{
@@ -22,9 +22,6 @@ use crate::views::{
     run::parse_clock,
 };
 use crate::{App, LookMode, Moment};
-
-/// The look that shows the song's footage (`shaders/scenes/footage.glsl`).
-const FOOTAGE: &str = "footage";
 
 /// All that the engine's answer about a song's footage depends on.
 #[derive(PartialEq)]
@@ -106,7 +103,7 @@ impl FootageRow {
 
 /// Whether a look, a set or a story shows the song's footage somewhere.
 fn shows_footage(set: &Set) -> bool {
-    set.look == FOOTAGE || set.drop.as_deref() == Some(FOOTAGE) || set.parts.values().any(|look| look == FOOTAGE)
+    is_footage(&set.look) || set.drop.as_deref().is_some_and(is_footage) || set.parts.values().any(|look| is_footage(look))
 }
 
 /// The piece that begins at this moment.
@@ -1156,6 +1153,21 @@ pub fn channel_looks(info: &crate::model::Info) -> Vec<&Visual> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_look_that_reads_footage_asks_for_it() {
+        let scenes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../shaders/scenes");
+        let mut found = vec![];
+        for file in std::fs::read_dir(scenes).unwrap().map(|file| file.unwrap().path()) {
+            let look = file.file_stem().unwrap().to_string_lossy().into_owned();
+            let reads = std::fs::read_to_string(&file).unwrap().contains("uniform sampler2D u_footage;");
+            assert_eq!(shows_footage(&Set::of(&look)), reads, "{look}");
+            found.extend(reads.then_some(look));
+        }
+        assert!(found.len() >= 2, "{found:?}");
+        let story = Set { parts: [(Part::Open, "footage_sky".to_string())].into(), ..Set::of("ocean") };
+        assert!(shows_footage(&story) && !shows_footage(&Set::of("ocean")));
+    }
 
     #[test]
     fn a_new_piece_of_footage_takes_its_place() {

@@ -423,6 +423,9 @@ WaveForm, so both move on the same drums:
 Ask for `"real_drums": true` when a drum, a hammer or a footstep in the picture moves with the drums: then `drums` holds real kicks, snares and toms only. Without it, `drums`
 holds every sudden sound, hard notes too, which is right for light.
 
+The look `footage_sky` plays the same video and draws WaveForm's own stars and lightning into its sky, behind the film's hills and people. The other program
+writes a black-and-white film of where the sky is open and a list of where the camera looks (`FOOTAGE.md`, "WaveForm's own light in the film's sky").
+
 `score.json` has every hit (`drums`), the `drops`, the `parts`, and ten `curves` with a number for each frame. `FOOTAGE.md` says what the file has to be.
 
 ## 7. The toolbox, and a whole scene made with it

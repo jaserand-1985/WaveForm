@@ -21,6 +21,7 @@ use crate::record;
 use crate::sampling::Stream;
 use crate::scenes;
 use crate::shaders::{self, FULL, RIBBON, STRIPS, Source};
+use crate::sky::{self, Sky};
 use crate::solid;
 use crate::story::{GONE, UNSEEN, Way};
 use crate::tape;
@@ -112,6 +113,7 @@ const SHUTTER: f64 = 0.5;
 pub const MAPS: usize = 4;
 const MAPS_AT: u32 = 9;
 const TAPE_AT: u32 = MAPS_AT + MAPS as u32;
+const SKY_AT: u32 = TAPE_AT + 1;
 
 /// The strength of the house reactions, 1 as WaveForm has them (`config.toml` [react], or the song's own).
 #[derive(Clone, Copy, Deserialize)]
@@ -316,6 +318,10 @@ pub struct Renderer {
     /// The song's own videos, for the look that shows them (`footage.rs`), and their frame of this moment.
     footage: RefCell<Footage>,
     film: Texture,
+    /// The films' skies, for the look that draws its own light into them (`sky.rs`): where they are open, and what is told of them.
+    open: RefCell<Footage>,
+    opened: Texture,
+    skies: Vec<Sky>,
     noise: Texture,
     black: Texture,
     /// Behind the scenes, and behind those that show another picture (`channel`).
@@ -412,6 +418,9 @@ impl Renderer {
             taped: Cell::new(0),
             footage: RefCell::new(Footage::open(root, &[], (width, height), 60, 0.)),
             film: context.texture(1, 1, Format::Rgba, Some(&[0; 4]))?,
+            open: RefCell::new(Footage::open(root, &[], (width, height), 60, 0.)),
+            opened: context.texture(1, 1, Format::Rgba, Some(&[0; 4]))?,
+            skies: vec![],
             noise: context.cube(64, &Stream::noise().bytes(4 * 64 * 64 * 64))?,
             black: context.texture(1, 1, Format::Rgba, Some(&[0; 4]))?,
             art: [None; 2],
@@ -484,7 +493,7 @@ impl Renderer {
     fn units(&self, program: &Program) {
         let running = self.context.start(program);
         let names =
-            ["u_spec", "u_wave", "u_prev", "u_art", "u_noise", "u_ring", "u_memory", "u_land", "u_footage", "u_map0", "u_map1", "u_map2", "u_map3", "u_tape"];
+            ["u_spec", "u_wave", "u_prev", "u_art", "u_noise", "u_ring", "u_memory", "u_land", "u_footage", "u_map0", "u_map1", "u_map2", "u_map3", "u_tape", "u_sky"];
         for (unit, name) in names.into_iter().enumerate() {
             running.set(name, unit as i32);
         }
@@ -556,6 +565,13 @@ impl Renderer {
         if !pieces.is_empty() {
             self.context.free(self.film);
             self.film = self.context.texture(self.size.0, self.size.1, Format::Rgba, None)?;
+        }
+        let masks = sky::masks(pieces);
+        *self.open.get_mut() = Footage::open(&self.root, &masks, self.size, fps, seconds);
+        self.skies = Sky::open(pieces)?;
+        if !masks.is_empty() {
+            self.context.free(self.opened);
+            self.opened = self.context.texture(self.size.0, self.size.1, Format::Rgba, None)?;
         }
         Ok(())
     }
@@ -856,6 +872,16 @@ impl Renderer {
             }
             filmed = Some(shown != Shown::Nothing);
         }
+        let mut sky = None;
+        if scene.reads("u_sky") {
+            gpu.bind(SKY_AT, self.opened); // first, as above
+            let mut open = self.open.borrow_mut();
+            let shown = open.at(now.time)?;
+            if let Shown::New(frame) = shown {
+                gpu.write(self.opened, self.size.0, self.size.1, Format::Rgba, frame);
+            }
+            sky = Sky::at(&self.skies, now.time).filter(|_| shown != Shown::Nothing);
+        }
         let climax = scene.reads("u_rise").then(|| show.climax());
         let strokes = scene.reads("u_strokes").then(|| show.wingbeat().at(now.time));
         let page = ["u_quill", "u_weather", "u_banner"].iter().any(|name| scene.reads(name)).then(|| show.quill().at(now.index, show.frames.fps));
@@ -905,6 +931,12 @@ impl Renderer {
             }
             if let Some(filmed) = filmed {
                 run.set("u_has_footage", f64::from(u8::from(filmed)));
+            }
+            if scene.reads("u_sky") {
+                run.set("u_has_sky", f64::from(u8::from(sky.is_some())));
+            }
+            if let Some(sky) = &sky {
+                run.set("u_view", sky.view).set("u_bolts", &sky.bolts[..]);
             }
             if let Some(climax) = climax {
                 run.set("u_rise", climax.at(now.index, fps)).set("u_again", climax.again(now.index, fps)).set("u_next", climax.next_ball(now.index, fps));

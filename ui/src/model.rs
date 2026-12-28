@@ -468,11 +468,16 @@ pub fn part_seconds([from, to]: [f64; 2]) -> f64 {
     to - from + 4.0
 }
 
+/// The looks that show a song's own video. The second draws light of its own into the video's sky.
+pub fn is_footage(look: &str) -> bool {
+    matches!(look, "footage" | "footage_sky")
+}
+
 impl Queued {
     /// Whether its video may show the song's footage. Which look a song keeps, and which one a part made again has, only the engine knows.
     pub fn may_show_footage(&self) -> bool {
         let looks = [&self.look].into_iter().chain(&self.drop_look).chain(self.parts.values());
-        self.part.is_some() || looks.into_iter().any(|look| matches!(look.as_str(), "footage" | "random" | "default"))
+        self.part.is_some() || looks.into_iter().any(|look| is_footage(look) || matches!(look.as_str(), "random" | "default"))
     }
 
     /// The engine job that makes it.
