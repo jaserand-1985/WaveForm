@@ -4,6 +4,10 @@ You are an AI that has been asked to make pictures or a film with WaveForm. This
 "You" is always the AI that reads this. "The user" is the person who asked. `SCENES.md` holds the history and the finer points of each
 part, `FOOTAGE.md` everything about videos from other programs, `UNREAL_OR_WAVEFORM.md` when to use Unreal Engine instead.
 
+**The first rule: how it looks comes before how long it takes.** You make a rendered film, not a game. Nothing has to be ready in real time, and no
+picture is ever made worse to save drawing time, whatever it shows: people, places, space, machines. Where this page speaks of making something
+faster, it means the same picture in less time. (`AGENTS.md` has the user's own words.)
+
 1. [What WaveForm is, and what it is not](#1-what-waveform-is-and-what-it-is-not)
 2. [Your first picture](#2-your-first-picture)
 3. [How a frame is made](#3-how-a-frame-is-made)
@@ -521,7 +525,7 @@ vec4 scene(vec2 p, vec2 uv){
 }
 ```
 
-**Then make it fast.** This star takes 216 ms a frame at 2560x1440 with 4 samples (RTX 2060 SUPER): fine for a still, too dear for a whole song. Nearly all of it is `height()`,
+**Then make it fast, without losing any of it.** This star takes 216 ms a frame at 2560x1440 with 4 samples (RTX 2060 SUPER): fine for a still, too dear for a whole song. Nearly all of it is `height()`,
 called again and again for a crust that never changes. Drawn once into a map it takes **12 to 16 ms** and looks nearly the same. Three changes: `"maps": [[4096, 2048]]` in the
 header; the lines below between `height()` and `surface()`, with `#endif` as the last line of the file; and `quick(` in place of `height(` everywhere after them.
 
@@ -714,7 +718,7 @@ Any part can be `footage` from Unreal. For each part of the song decide which of
 - `quality`: `draft`, `standard`, `high`, `4k`.
 
 **How long it takes**: milliseconds a frame (`look.exe bench`) × frames. A song of 3:15 at 60 a second is 11,700 frames: at 20 ms that is 4 minutes, at 500 ms an hour
-and a half, at 2.5 s eight hours. Measure before you promise. Under 60 ms is what WaveForm's own looks keep to.
+and a half, at 2.5 s eight hours. Measure before you promise. Under 60 ms is what WaveForm's own looks keep to, because they are drawn for any song at a click. For a film the user has asked for it is no limit: tell them the time and let it take that long.
 
 **Making a heavy scene faster**, in the order of what it brings: put noise that does not move into a map (section 7: about 14 times faster); walk rays only inside a box or ball round the thing; use a coarse shape for shadows and for
 the light inside; fewer octaves far away; `tnoise` instead of `nd` where no slope is taken; draw what is flat in the picture flat.
@@ -772,6 +776,7 @@ You cannot hear the song. Do not say that something is "on the beat" because it 
 
 **The user's wishes, which hold for every film**
 
+- **How it looks comes before how long it takes to draw.** It is a film, not a game. No coarser light, fewer samples or simpler shapes to save time.
 - Scenes blend into each other.
 - How far the song is shows somewhere in the picture, hidden in plain view.
 - Light answers drums and notes everywhere in the picture.

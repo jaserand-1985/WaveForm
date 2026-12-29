@@ -5,6 +5,9 @@ wanted in the video / visuals. That the app will be able to determine what to of
 submersion." WaveForm cannot read a description. Whoever plans a video decides with this page, for each part of the song, and says
 the choice and its reason in one line.
 
+**What decides is how good it looks, not how long it takes** (the user, 2026-12-28: "I am not playing a game. I am rendering a video I need the video to look
+good."). Time only settles it between two pictures that are equally good.
+
 ## Ask in this order
 
 1. **Is there a body, a face, or a place that one looks at from near by?** People, animals, cloth, hair, buildings, ships, machines,
