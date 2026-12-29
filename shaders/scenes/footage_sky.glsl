@@ -58,7 +58,7 @@ vec3 stars(vec3 d, float cell, float share, float bright, float px, float layer)
 vec3 night(vec3 d, float px){
     vec3 axis = normalize(vec3(0.45, -0.72, 0.53));                           // the band of the Milky Way goes round this
     float band = exp(-pow(dot(d, axis) / 0.20, 2.0)), dust = fbm3(d * 5.0);
-    vec3 c = stars(d, 0.0125, 0.42 + 0.40 * band, 0.34, px, 1.0) + stars(d, 0.029, 0.40, 0.95, px, 2.0) + stars(d, 0.085, 0.34, 2.6, px, 3.0);
+    vec3 c = stars(d, 0.0125, 0.42 + 0.40 * band, 0.44, px, 1.0) + stars(d, 0.029, 0.40, 1.30, px, 2.0) + stars(d, 0.085, 0.34, 3.6, px, 3.0);
     c += band * vec3(0.0065, 0.0080, 0.0125) * smoothstep(0.32, 0.72, dust) * 1.8;
     return c * smoothstep(0.0, 0.16, d.z);                                    // the haze over the horizon hides them
 }
