@@ -4,6 +4,9 @@ Start with `HANDOFF.md`. It says what this is, where things stand and what the o
 `docs/WORKING_WITH_THE_OWNER.md` is how they work and what they like; `docs/ART_DIRECTION.md` is the brief for
 every picture; `docs/UI_PLAN.md` is the plan for the desktop app.
 
+**The work folder** (the user of this fork, 2026-12-30): when `private\render_paths.json` is there, its `work` names a folder outside this repository. Read `START_HERE.md` in it
+first. Renders, tests, builds and temporary files go there; the lessons of every film, for all AIs that work here, are in its `docs\`.
+
 ## Rules the owner gave. They hold until the owner changes them.
 
 - **The songs folder is read-only**: `%USERPROFILE%\Videos\StaticTrapeze Youtube`. Never write, rename or delete

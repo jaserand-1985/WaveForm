@@ -16,6 +16,9 @@ science futuristic stuff."
 
 ## Where to go on
 
+- **The work folder**: when `private/render_paths.json` is there, its `work` names a folder outside this repository. Read `START_HERE.md` in it first: it has the
+  user's wishes, the lessons of every film so far, what to read for which task, and how several AIs share this computer. Everything large (renders, tests, builds,
+  temporary files) goes there, nothing of it into this repository.
 - `docs/GUIDE_FOR_AI.md`: how to use all of WaveForm, from the first picture to a whole film. Its last part has the other rules.
 - `docs/UNREAL_OR_WAVEFORM.md`: which of the two draws which part of a song.
 - `docs/ART_DIRECTION.md`, `docs/SCENES.md`, `docs/FOOTAGE.md`: the brief for every picture, the looks, and videos from other programs.
